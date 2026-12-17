@@ -23,6 +23,7 @@ internal object LibretroBridge {
     @JvmStatic external fun nativeLoadGame(romPath: String): DoubleArray?
     @JvmStatic external fun nativeRunFrame(pixels: IntArray, width: Int, height: Int, copy: Boolean)
     @JvmStatic external fun nativeDrainAudio(): ShortArray?
+    @JvmStatic external fun nativeFps(): Double
     @JvmStatic external fun nativeSetButtons(mask: Int)
     @JvmStatic external fun nativeSetTouch(x: Int, y: Int, pressed: Boolean)
     @JvmStatic external fun nativeGetMemory(type: Int): ByteArray?

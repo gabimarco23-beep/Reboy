@@ -33,10 +33,28 @@ fetch() {
   echo "  + $core ($abi) : $(du -h "$out/lib${core}_libretro.so" | cut -f1)"
 }
 
+# mkxp-z n'est pas sur le serveur libretro pour Android : il est compilé par
+# .github/workflows/mkxp-z.yml et rangé dans la version GitHub « moteur-mkxp-z » de ce dépôt.
+fetch_mkxpz_release() {
+  local abi="$1" out="$ROOT/app/src/main/jniLibs/$1"
+  local repo="${GITHUB_REPOSITORY:-gabimarco23-beep/reboy}"
+  command -v gh >/dev/null || { echo "  - mkxp-z ($abi) : outil gh absent"; return 1; }
+  mkdir -p "$TMP/mkxpz" "$out"
+  if ! gh release download moteur-mkxp-z --repo "$repo" --clobber -D "$TMP/mkxpz" \
+      -p "mkxp-z_libretro_${abi}.so" -p "libc++_shared_${abi}.so" 2>/dev/null; then
+    echo "  - mkxp-z ($abi) indisponible (lancer le workflow « Compiler le moteur RPG Maker »)"
+    return 1
+  fi
+  [ -f "$TMP/mkxpz/mkxp-z_libretro_${abi}.so" ] || { echo "  - mkxp-z ($abi) absent de la version"; return 1; }
+  mv "$TMP/mkxpz/mkxp-z_libretro_${abi}.so" "$out/libmkxp-z_libretro.so"
+  [ -f "$TMP/mkxpz/libc++_shared_${abi}.so" ] && mv "$TMP/mkxpz/libc++_shared_${abi}.so" "$out/libc++_shared.so"
+  echo "  + mkxp-z ($abi) : $(du -h "$out/libmkxp-z_libretro.so" | cut -f1)"
+}
+
 for abi in "${ABIS[@]}"; do
   echo "Moteurs pour $abi :"
   fetch "$abi" mgba
   fetch "$abi" sameboy || true
   fetch "$abi" melondsds || fetch "$abi" melonds || true
-  fetch "$abi" mkxp-z || true
+  fetch "$abi" mkxp-z 2>/dev/null || fetch_mkxpz_release "$abi" || true
 done

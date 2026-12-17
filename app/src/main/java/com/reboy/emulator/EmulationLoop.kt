@@ -51,7 +51,6 @@ class EmulationLoop(
     }
 
     private fun loop() {
-        val frameNs = (1_000_000_000.0 / core.fps.coerceIn(30.0, 120.0)).toLong()
         var next = System.nanoTime()
         var secondStart = next
         var frames = 0
@@ -76,8 +75,9 @@ class EmulationLoop(
             if (now - secondStart >= 1_000_000_000L) {
                 fps = frames; frames = 0; secondStart = now
             }
-            // Horloge de secours : jamais plus vite que la console (et rattrapage limité si on est en retard)
-            next += frameNs
+            // Horloge de secours : jamais plus vite que la console (et rattrapage limité si on est en retard).
+            // La cadence est relue à chaque image : un jeu RPG Maker peut la changer en cours de partie.
+            next += (1_000_000_000.0 / core.fps.coerceIn(20.0, 120.0)).toLong()
             val wait = next - System.nanoTime()
             if (wait > 0) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt())
             else if (wait < -100_000_000L) next = System.nanoTime()

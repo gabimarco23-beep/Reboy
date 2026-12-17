@@ -45,15 +45,15 @@ internal object RpgMakerFiles {
             DocumentsContract.Document.COLUMN_SIZE,
         )
         data class Entry(val id: String, val name: String, val isDir: Boolean, val size: Long)
-        val entries = resolver.query(children, columns, null, null, null)?.use { c ->
-            buildList {
-                while (c.moveToNext()) {
-                    val id = c.getString(0) ?: continue
-                    val name = c.getString(1)?.replace('/', '_') ?: continue
-                    add(Entry(id, name, c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR, if (c.isNull(3)) -1L else c.getLong(3)))
-                }
+        val entries = mutableListOf<Entry>()
+        val cursor = resolver.query(children, columns, null, null, null) ?: error("dossier du jeu illisible")
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val id: String = c.getString(0) ?: continue
+                val name: String = c.getString(1)?.replace('/', '_') ?: continue
+                entries += Entry(id, name, c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR, if (c.isNull(3)) -1L else c.getLong(3))
             }
-        } ?: error("dossier du jeu illisible")
+        }
 
         var count = 0
         dest.mkdirs()

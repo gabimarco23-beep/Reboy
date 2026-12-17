@@ -242,6 +242,13 @@ static bool hw_set(struct retro_hw_render_callback *cb) {
         LOGE("Impossible de créer le contexte OpenGL ES");
         return false;
     }
+    /* Le cœur demande d'abord ES 3.2, puis 3.1, puis 3.0 : on ne dit oui qu'à ce que le téléphone sait faire. */
+    if (cb->context_type == RETRO_HW_CONTEXT_OPENGLES_VERSION) {
+        int maj = 0, min = 0;
+        const char *v = (const char *)glGetString(GL_VERSION); /* « OpenGL ES 3.2 … » */
+        if (!v || sscanf(v, "OpenGL ES %d.%d", &maj, &min) != 2) return false;
+        if (maj < (int)cb->version_major || (maj == (int)cb->version_major && min < (int)cb->version_minor)) return false;
+    }
     cb->get_current_framebuffer = hw_get_current_framebuffer;
     cb->get_proc_address = hw_get_proc_address;
     hw = *cb;
@@ -274,6 +281,20 @@ static void hw_setup_framebuffer(unsigned w, unsigned h) {
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     if (hw.context_reset) hw.context_reset();
+}
+
+/* Le jeu a changé la taille de son écran (Graphics.resize_screen) : on agrandit l'image hors écran. */
+static void hw_grow(unsigned w, unsigned h) {
+    if (!hw_fbo || (w <= hw_w && h <= hw_h)) return;
+    if (w > hw_w) hw_w = w;
+    if (h > hw_h) hw_h = h;
+    glBindTexture(GL_TEXTURE_2D, hw_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)hw_w, (GLsizei)hw_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    if (hw_depth) {
+        glBindRenderbuffer(GL_RENDERBUFFER, hw_depth);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, (GLsizei)hw_w, (GLsizei)hw_h);
+    }
+    LOGI("Image hors écran agrandie : %ux%u", hw_w, hw_h);
 }
 
 static void hw_teardown(void) {
@@ -389,6 +410,7 @@ static int16_t *audio_in = NULL; /* stéréo entrelacé */
 static size_t audio_in_frames = 0, audio_in_cap = 0;
 static double audio_rate = 32768.0;
 static double resample_pos = 0.0;
+static volatile double current_fps = 60.0;
 
 static void audio_push(const int16_t *data, size_t frames) {
     if (audio_in_frames + frames > audio_in_cap) {
@@ -514,9 +536,23 @@ static bool environment(unsigned cmd, void *data) {
         *(bool *)data = options_dirty;
         options_dirty = false;
         return true;
+    case RETRO_ENVIRONMENT_SET_GEOMETRY: {
+        const struct retro_game_geometry *g = data;
+        hw_grow(g->max_width, g->max_height);
+        return true;
+    }
+    case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
+        const struct retro_system_av_info *av = data;
+        hw_grow(av->geometry.max_width, av->geometry.max_height);
+        if (av->timing.fps > 0) current_fps = av->timing.fps;
+        if (av->timing.sample_rate > 0 && av->timing.sample_rate != audio_rate) {
+            audio_rate = av->timing.sample_rate;
+            audio_in_frames = 0;
+            resample_pos = 0;
+        }
+        return true;
+    }
     case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
-    case RETRO_ENVIRONMENT_SET_GEOMETRY:
-    case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO:
     case RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL:
     case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
     case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
@@ -722,6 +758,7 @@ JNIEXPORT jdoubleArray JNICALL JNI(nativeLoadGame)(JNIEnv *env, jclass cls, jstr
     hw_setup_framebuffer(av.geometry.max_width, av.geometry.max_height);
     gl_unbind();
     audio_rate = av.timing.sample_rate > 0 ? av.timing.sample_rate : 32768.0;
+    current_fps = av.timing.fps > 0 ? av.timing.fps : 60.0;
     resample_pos = 0;
     audio_in_frames = 0;
 
@@ -777,6 +814,12 @@ JNIEXPORT jshortArray JNICALL JNI(nativeDrainAudio)(JNIEnv *env, jclass cls) {
     (*env)->SetShortArrayRegion(env, arr, 0, (jsize)(n * 2), out);
     free(out);
     return arr;
+}
+
+/** Images par seconde actuelles (un jeu RPG Maker peut changer Graphics.frame_rate en cours de partie). */
+JNIEXPORT jdouble JNICALL JNI(nativeFps)(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return current_fps;
 }
 
 JNIEXPORT void JNICALL JNI(nativeSetButtons)(JNIEnv *env, jclass cls, jint mask) {

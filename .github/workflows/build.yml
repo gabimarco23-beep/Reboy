@@ -21,7 +21,9 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Télécharger les moteurs (mGBA, SameBoy, melonDS)
+      - name: Télécharger les moteurs (mGBA, SameBoy, melonDS, mkxp-z)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash scripts/fetch-cores.sh
 
       # Chaque branche a son propre lien : main et v1-interface publient « dernier-apk ».

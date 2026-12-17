@@ -36,8 +36,11 @@ class LibretroCore(
     override var info = CoreInfo(spec.displayName, "", spec.license, isPlaceholder = false)
         private set
 
-    override var fps: Double = 60.0
-        private set
+    private var loadedFps = 60.0
+
+    /** Suit les changements de cadence en cours de partie (RPG Maker : Graphics.frame_rate). */
+    override val fps: Double
+        get() = if (loaded) LibretroBridge.nativeFps() else loadedFps
 
     private var saveFile: File? = null
     private var loaded = false
@@ -74,7 +77,7 @@ class LibretroCore(
             Log.i(TAG, "${info.name} ${info.version} : ${declared.size} options")
             applyOptions(baseRules(request.bios))
             val av = LibretroBridge.nativeLoadGame(rom.path) ?: error("le moteur n'a pas pu ouvrir ce jeu")
-            fps = av[0]
+            loadedFps = av[0]
             loaded = true
             saveFile = request.saveFile
             request.saveFile.takeIf { it.exists() }?.readBytes()?.let {

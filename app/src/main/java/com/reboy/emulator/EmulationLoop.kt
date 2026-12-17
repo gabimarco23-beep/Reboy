@@ -1,0 +1,82 @@
+package com.reboy.emulator
+
+import android.graphics.Bitmap
+
+/**
+ * Fait tourner le moteur sur son propre fil d'exécution, au rythme de la console
+ * (≈ 59,7 images par seconde pour GBA / GBC / NDS), pour que l'interface reste fluide.
+ *
+ * Le rythme est donné par le son quand il y en a (pas de craquements), sinon par une horloge.
+ */
+class EmulationLoop(
+    private val core: EmulatorCore,
+    private val frame: FrameBuffer,
+    private val audio: AudioOutput?,
+    /** Appelé à chaque nouvelle image (sur le fil d'émulation). */
+    private val onFrame: (IntArray) -> Unit,
+) {
+    @Volatile var paused = true
+    @Volatile var fastForward = false
+    @Volatile var fastForwardSpeed = 3
+
+    /** Images affichées pendant la dernière seconde. */
+    @Volatile var fps = 0
+        private set
+
+    @Volatile private var running = false
+    private var thread: Thread? = null
+
+    fun start() {
+        if (running) return
+        running = true
+        thread = Thread(::loop, "ReBoy-emulation").apply {
+            priority = Thread.MAX_PRIORITY
+            start()
+        }
+    }
+
+    /** Arrête le fil et attend qu'il ait fini l'image en cours. */
+    fun stop() {
+        running = false
+        thread?.join(2000)
+        thread = null
+    }
+
+    /** Copie de l'image actuelle (captures d'écran, aperçus des sauvegardes rapides). */
+    fun snapshot(): Bitmap = synchronized(frame) {
+        Bitmap.createBitmap(frame.pixels, frame.width, frame.height, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun loop() {
+        val frameNs = (1_000_000_000.0 / core.fps.coerceIn(30.0, 120.0)).toLong()
+        var next = System.nanoTime()
+        var secondStart = next
+        var frames = 0
+        while (running) {
+            if (paused) {
+                Thread.sleep(16)
+                next = System.nanoTime()
+                continue
+            }
+            val ff = fastForward
+            if (ff) repeat(fastForwardSpeed.coerceIn(2, 10) - 1) { core.runFrameNoCopy(frame) }
+            synchronized(frame) {
+                core.runFrame(frame)
+                onFrame(frame.pixels)
+            }
+            val samples = core.drainAudio()
+            if (!ff && samples != null && audio != null) audio.writePaced(samples)
+
+            frames++
+            val now = System.nanoTime()
+            if (now - secondStart >= 1_000_000_000L) {
+                fps = frames; frames = 0; secondStart = now
+            }
+            // Horloge de secours : jamais plus vite que la console (et rattrapage limité si on est en retard)
+            next += frameNs
+            val wait = next - System.nanoTime()
+            if (wait > 0) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt())
+            else if (wait < -100_000_000L) next = System.nanoTime()
+        }
+    }
+}

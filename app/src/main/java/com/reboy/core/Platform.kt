@@ -12,10 +12,12 @@ enum class EmuButton {
             DOWN -> KeyEvent.KEYCODE_DPAD_DOWN
             LEFT -> KeyEvent.KEYCODE_DPAD_LEFT
             RIGHT -> KeyEvent.KEYCODE_DPAD_RIGHT
-            A -> KeyEvent.KEYCODE_BUTTON_A
-            B -> KeyEvent.KEYCODE_BUTTON_B
-            X -> KeyEvent.KEYCODE_BUTTON_X
-            Y -> KeyEvent.KEYCODE_BUTTON_Y
+            // Disposition Nintendo par position : A = bouton de droite, B = bas, X = haut, Y = gauche
+            // (sur une manette Xbox/Android, le bouton du bas s'appelle « A » : il devient B, comme sur la console)
+            A -> KeyEvent.KEYCODE_BUTTON_B
+            B -> KeyEvent.KEYCODE_BUTTON_A
+            X -> KeyEvent.KEYCODE_BUTTON_Y
+            Y -> KeyEvent.KEYCODE_BUTTON_X
             L -> KeyEvent.KEYCODE_BUTTON_L1
             R -> KeyEvent.KEYCODE_BUTTON_R1
             START -> KeyEvent.KEYCODE_BUTTON_START

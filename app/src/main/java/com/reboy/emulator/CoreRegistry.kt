@@ -1,24 +1,45 @@
 package com.reboy.emulator
 
+import android.content.Context
 import com.reboy.core.Platform
+import java.io.File
 
 /**
- * Annuaire des moteurs. Tant qu'un vrai moteur n'est pas enregistré pour une console,
- * ReBoy utilise [TestPatternCore] pour que toute l'appli reste utilisable.
- *
- * Plus tard, dans ReBoyApp.onCreate :
- *   CoreRegistry.register(Platform.GBA) { MgbaCore() }
- *   CoreRegistry.register(Platform.GBC) { SameBoyCore() }
- *   CoreRegistry.register(Platform.NDS) { MelonDsCore() }
+ * Annuaire des moteurs. Au démarrage, ReBoy regarde quels moteurs libretro sont présents dans
+ * l'APK et choisit le meilleur pour chaque console. Si aucun n'est présent (compilation locale
+ * sans scripts/fetch-cores.sh), [TestPatternCore] prend le relais pour que l'appli reste utilisable.
  */
 object CoreRegistry {
-    private val factories = mutableMapOf<Platform, () -> EmulatorCore>()
+    /** Moteurs possibles par console, du préféré au moins préféré. */
+    private val candidates = mapOf(
+        Platform.GBA to listOf(
+            LibretroCoreSpec("mgba", "mGBA", "MPL-2.0", "https://github.com/libretro/mgba"),
+        ),
+        Platform.GBC to listOf(
+            LibretroCoreSpec("sameboy", "SameBoy", "MIT", "https://github.com/libretro/SameBoy"),
+            LibretroCoreSpec("mgba", "mGBA", "MPL-2.0", "https://github.com/libretro/mgba"),
+        ),
+        Platform.NDS to listOf(
+            LibretroCoreSpec("melondsds", "melonDS DS", "GPL-3.0", "https://github.com/JesseTG/melonds-ds"),
+            LibretroCoreSpec("melonds", "melonDS", "GPL-3.0", "https://github.com/libretro/melonDS"),
+        ),
+    )
 
-    fun register(platform: Platform, factory: () -> EmulatorCore) {
-        factories[platform] = factory
+    private val engines = mutableMapOf<Platform, LibretroCoreSpec>()
+
+    /** À appeler une fois dans Application.onCreate. */
+    fun init(context: Context) {
+        if (!LibretroBridge.available) return
+        val libDir = File(context.applicationInfo.nativeLibraryDir)
+        candidates.forEach { (platform, specs) ->
+            specs.firstOrNull { File(libDir, "lib${it.libName}_libretro.so").exists() }?.let { engines[platform] = it }
+        }
     }
 
-    fun isRealEngineAvailable(platform: Platform) = factories.containsKey(platform)
+    fun engineFor(platform: Platform): LibretroCoreSpec? = engines[platform]
 
-    fun create(platform: Platform): EmulatorCore = factories[platform]?.invoke() ?: TestPatternCore(platform)
+    fun isRealEngineAvailable(platform: Platform) = engines.containsKey(platform)
+
+    fun create(platform: Platform): EmulatorCore =
+        engines[platform]?.let { LibretroCore(platform, it) } ?: TestPatternCore(platform)
 }

@@ -1,6 +1,18 @@
 package com.reboy.ui.game
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import com.reboy.R
+import com.reboy.data.PadPlacement
+import kotlin.math.roundToInt
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -40,6 +52,10 @@ import com.reboy.core.Platform
 /**
  * Manette tactile affichée par-dessus le jeu. Chaque bouton gère son propre doigt,
  * donc on peut appuyer sur plusieurs boutons en même temps.
+ *
+ * Chaque groupe (croix, boutons d'action, L, R, Select, Start, avance rapide) peut être déplacé et
+ * agrandi par le joueur : en mode [editing], on fait glisser un groupe au doigt et on règle sa taille
+ * avec − / +. La disposition est gardée par console, séparément en portrait et en paysage.
  */
 @Composable
 fun VirtualGamepad(
@@ -51,67 +67,173 @@ fun VirtualGamepad(
     onButton: (EmuButton, Boolean) -> Unit,
     onFastForward: () -> Unit,
     modifier: Modifier = Modifier,
+    layout: Map<String, PadPlacement> = emptyMap(),
+    portrait: Boolean = true,
+    editing: Boolean = false,
+    onLayoutChange: (Map<String, PadPlacement>) -> Unit = {},
+    onEditDone: () -> Unit = {},
 ) {
     val unit = 56.dp * (sizePercent / 100f)
+    val style = padStyle(platform)
+    val dpad = unit * style.dpadScale
+    val action = unit * style.actionScale
     // Select / Start / avance rapide occupent la rangée du bas : la croix et les boutons d'action
     // sont posés au-dessus, pour qu'aucun bouton n'en recouvre un autre.
     val clusterLift = unit * 0.55f + 12.dp
     val has = { b: EmuButton -> b in platform.buttons }
+    val prefix = if (portrait) "p:" else "l:"
+    var selected by remember { mutableStateOf<String?>(null) }
+    val currentLayout by rememberUpdatedState(layout)
 
-    Box(modifier.fillMaxSize().safeDrawingPadding().padding(16.dp).alpha(opacity)) {
+    val group: @Composable BoxScope.(String, Modifier, @Composable () -> Unit) -> Unit = { id, place, content ->
+        val key = prefix + id
+        val p = layout[key] ?: PadPlacement()
+        val density = LocalDensity.current
+        Box(
+            place
+                .offset(p.dx.dp, p.dy.dp)
+                .graphicsLayer { scaleX = p.scale; scaleY = p.scale }
+                .then(if (editing && selected == id) Modifier.border(2.dp, Color.White, RoundedCornerShape(12.dp)) else Modifier),
+        ) {
+            content()
+            if (editing) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(Color.White.copy(alpha = if (selected == id) 0.18f else 0.06f), RoundedCornerShape(12.dp))
+                        .pointerInput(key) {
+                            detectDragGestures(onDragStart = { selected = id }) { change, amount ->
+                                change.consume()
+                                val cur = currentLayout[key] ?: PadPlacement()
+                                // Le déplacement arrive dans le repère agrandi du groupe : on le ramène en dp écran
+                                val dx = with(density) { (amount.x * cur.scale).toDp().value }
+                                val dy = with(density) { (amount.y * cur.scale).toDp().value }
+                                onLayoutChange(currentLayout + (key to cur.copy(dx = cur.dx + dx, dy = cur.dy + dy)))
+                            }
+                        }
+                        .pointerInput(key, "tap") { detectTapGestures { selected = id } },
+                )
+            }
+        }
+    }
+
+    Box(modifier.fillMaxSize().safeDrawingPadding().padding(16.dp).alpha(if (editing) 1f else opacity)) {
         // Gâchettes
-        if (has(EmuButton.L)) PadButton("L", EmuButton.L, unit * 1.6f, unit * 0.8f, RoundedCornerShape(12.dp), vibration, onButton, Modifier.align(Alignment.TopStart))
-        if (has(EmuButton.R)) PadButton("R", EmuButton.R, unit * 1.6f, unit * 0.8f, RoundedCornerShape(12.dp), vibration, onButton, Modifier.align(Alignment.TopEnd))
+        if (has(EmuButton.L)) group("L", Modifier.align(Alignment.TopStart)) {
+            PadButton("L", EmuButton.L, unit * 1.6f, unit * 0.8f, RoundedCornerShape(12.dp), vibration, onButton)
+        }
+        if (has(EmuButton.R)) group("R", Modifier.align(Alignment.TopEnd)) {
+            PadButton("R", EmuButton.R, unit * 1.6f, unit * 0.8f, RoundedCornerShape(12.dp), vibration, onButton)
+        }
 
         // Croix directionnelle
-        Column(Modifier.align(Alignment.BottomStart).padding(bottom = clusterLift), horizontalAlignment = Alignment.CenterHorizontally) {
-            PadButton("▲", EmuButton.UP, unit, unit, RoundedCornerShape(10.dp), vibration, onButton)
-            Row {
-                PadButton("◀", EmuButton.LEFT, unit, unit, RoundedCornerShape(10.dp), vibration, onButton)
-                Spacer(Modifier.size(unit))
-                PadButton("▶", EmuButton.RIGHT, unit, unit, RoundedCornerShape(10.dp), vibration, onButton)
+        group("dpad", Modifier.align(Alignment.BottomStart).padding(bottom = clusterLift)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                PadButton("▲", EmuButton.UP, dpad, dpad, RoundedCornerShape(10.dp), vibration, onButton)
+                Row {
+                    PadButton("◀", EmuButton.LEFT, dpad, dpad, RoundedCornerShape(10.dp), vibration, onButton)
+                    Spacer(Modifier.size(dpad))
+                    PadButton("▶", EmuButton.RIGHT, dpad, dpad, RoundedCornerShape(10.dp), vibration, onButton)
+                }
+                PadButton("▼", EmuButton.DOWN, dpad, dpad, RoundedCornerShape(10.dp), vibration, onButton)
             }
-            PadButton("▼", EmuButton.DOWN, unit, unit, RoundedCornerShape(10.dp), vibration, onButton)
         }
 
         // Boutons d'action
-        Box(Modifier.align(Alignment.BottomEnd).padding(bottom = clusterLift)) {
+        group("actions", Modifier.align(Alignment.BottomEnd).padding(bottom = clusterLift)) {
             if (platform == Platform.NDS) {
+                // NDS : losange X / Y / A / B comme sur la console
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    PadButton("X", EmuButton.X, unit, unit, CircleShape, vibration, onButton)
+                    PadButton("X", EmuButton.X, action, action, CircleShape, vibration, onButton)
                     Row {
-                        PadButton("Y", EmuButton.Y, unit, unit, CircleShape, vibration, onButton)
-                        Spacer(Modifier.size(unit))
-                        PadButton("A", EmuButton.A, unit, unit, CircleShape, vibration, onButton)
+                        PadButton("Y", EmuButton.Y, action, action, CircleShape, vibration, onButton)
+                        Spacer(Modifier.size(action))
+                        PadButton("A", EmuButton.A, action, action, CircleShape, vibration, onButton)
                     }
-                    PadButton("B", EmuButton.B, unit, unit, CircleShape, vibration, onButton)
+                    PadButton("B", EmuButton.B, action, action, CircleShape, vibration, onButton)
                 }
             } else {
+                // GBA / GBC : B en bas à gauche, A en haut à droite, en diagonale
                 Row(verticalAlignment = Alignment.Bottom) {
-                    PadButton("B", EmuButton.B, unit * 1.1f, unit * 1.1f, CircleShape, vibration, onButton)
-                    Spacer(Modifier.width(unit * 0.3f))
-                    PadButton("A", EmuButton.A, unit * 1.1f, unit * 1.1f, CircleShape, vibration, onButton, Modifier.padding(bottom = unit * 0.6f))
+                    PadButton("B", EmuButton.B, action, action, CircleShape, vibration, onButton)
+                    Spacer(Modifier.width(action * 0.3f))
+                    PadButton("A", EmuButton.A, action, action, CircleShape, vibration, onButton, Modifier.padding(bottom = action * 0.55f))
                 }
             }
         }
 
         // Select / Start / avance rapide
         Row(Modifier.align(Alignment.BottomCenter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            PadButton("SELECT", EmuButton.SELECT, unit * 1.4f, unit * 0.55f, RoundedCornerShape(50), vibration, onButton)
-            ToggleChip(if (fastForward) "▶▶ ON" else "▶▶", unit * 1.2f, unit * 0.55f, onFastForward)
-            PadButton("START", EmuButton.START, unit * 1.4f, unit * 0.55f, RoundedCornerShape(50), vibration, onButton)
+            Box { group("select", Modifier) { PadButton("SELECT", EmuButton.SELECT, unit * 1.4f, unit * 0.55f, RoundedCornerShape(50), vibration, onButton) } }
+            Box { group("ff", Modifier) { ToggleChip(if (fastForward) "▶▶ ON" else "▶▶", unit * 1.2f, unit * 0.55f, onFastForward) } }
+            Box { group("start", Modifier) { PadButton("START", EmuButton.START, unit * 1.4f, unit * 0.55f, RoundedCornerShape(50), vibration, onButton) } }
+        }
+
+        // Barre d'édition : taille du groupe choisi, remise à zéro, fin
+        if (editing) {
+            Column(
+                Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(16.dp)).padding(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(stringResource(R.string.pad_edit_hint), color = Color.White, fontSize = 13.sp)
+                val sel = selected
+                if (sel != null) {
+                    val key = prefix + sel
+                    val cur = layout[key] ?: PadPlacement()
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EditChip("−") { onLayoutChange(layout + (key to cur.copy(scale = (cur.scale - 0.1f).coerceAtLeast(0.5f)))) }
+                        Text("${(cur.scale * 100).roundToInt()} %", color = Color.White, fontSize = 13.sp)
+                        EditChip("+") { onLayoutChange(layout + (key to cur.copy(scale = (cur.scale + 0.1f).coerceAtMost(2.5f)))) }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EditChip(stringResource(R.string.pad_edit_reset)) { onLayoutChange(layout.filterKeys { !it.startsWith(prefix) }); selected = null }
+                    EditChip(stringResource(R.string.pad_edit_done)) { selected = null; onEditDone() }
+                }
+            }
         }
     }
 }
 
-/** Hauteur de la manette tactile (sans les gâchettes), pour réserver sa place sous l'image en portrait. */
-fun virtualPadBottomHeight(sizePercent: Int): Dp {
-    val unit = 56.dp * (sizePercent / 100f)
-    return unit * 3f + unit * 0.55f + 12.dp + 16.dp * 2
+@Composable
+private fun EditChip(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .background(Color.White.copy(alpha = 0.15f), RoundedCornerShape(50))
+            .border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) { Text(label, color = Color.White, fontSize = 14.sp) }
 }
 
-/** Hauteur des gâchettes L/R en haut de l'écran. */
-fun virtualPadTopHeight(sizePercent: Int): Dp = 56.dp * (sizePercent / 100f) * 0.8f + 16.dp * 2
+/**
+ * Disposition propre à chaque console :
+ * - GBC : grosse croix et gros boutons A / B, pas de gâchettes
+ * - GBA : A / B en diagonale et gâchettes L / R
+ * - NDS : quatre boutons en losange, plus compacts pour laisser de la place aux deux écrans
+ */
+private data class PadStyle(val dpadScale: Float, val actionScale: Float)
+
+private fun padStyle(platform: Platform) = when (platform) {
+    Platform.GBC -> PadStyle(dpadScale = 1.1f, actionScale = 1.3f)
+    Platform.GBA -> PadStyle(dpadScale = 1.0f, actionScale = 1.15f)
+    Platform.NDS -> PadStyle(dpadScale = 0.9f, actionScale = 0.9f)
+}
+
+/** Hauteur de la manette tactile (sans les gâchettes), pour réserver sa place sous l'image en portrait. */
+fun virtualPadBottomHeight(platform: Platform, sizePercent: Int): Dp {
+    val unit = 56.dp * (sizePercent / 100f)
+    val style = padStyle(platform)
+    val actions = if (platform == Platform.NDS) unit * style.actionScale * 3f else unit * style.actionScale * 1.55f
+    val cluster = maxOf(unit * style.dpadScale * 3f, actions)
+    return cluster + unit * 0.55f + 12.dp + 16.dp * 2
+}
+
+/** Hauteur des gâchettes L/R en haut de l'écran (rien à réserver pour la GBC, qui n'en a pas). */
+fun virtualPadTopHeight(platform: Platform, sizePercent: Int): Dp =
+    if (EmuButton.L in platform.buttons) 56.dp * (sizePercent / 100f) * 0.8f + 16.dp * 2 else 0.dp
 
 @Composable
 private fun PadButton(

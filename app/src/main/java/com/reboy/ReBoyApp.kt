@@ -6,6 +6,7 @@ import com.reboy.data.CoverFetcher
 import com.reboy.data.LibraryRepository
 import com.reboy.data.SaveManager
 import com.reboy.data.SettingsRepository
+import com.reboy.emulator.CoreRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,9 +32,7 @@ class ReBoyApp : Application() {
         bios = BiosManager(this)
         CoverFetcher(this, library, appScope).start()
 
-        // Les vrais moteurs seront branchés ici, par exemple :
-        // CoreRegistry.register(Platform.GBA) { MgbaCore() }
-        // CoreRegistry.register(Platform.GBC) { SameBoyCore() }
-        // CoreRegistry.register(Platform.NDS) { MelonDsCore() }
+        // Vrais moteurs : mGBA (GBA), SameBoy (GBC), melonDS (NDS), s'ils sont dans l'APK
+        CoreRegistry.init(this)
     }
 }

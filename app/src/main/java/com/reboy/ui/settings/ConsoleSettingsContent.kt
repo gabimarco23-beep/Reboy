@@ -19,6 +19,7 @@ import com.reboy.core.Platform
 import com.reboy.data.BiosMode
 import com.reboy.data.ConsoleSettings
 import com.reboy.data.GameOverrides
+import com.reboy.data.NdsLanguage
 import com.reboy.data.NdsLayout
 import com.reboy.data.ScaleMode
 import com.reboy.data.VideoFilter
@@ -52,15 +53,17 @@ fun ConsoleSettingsContent(platform: Platform) {
 
     Column {
         SectionHeader(stringResource(R.string.engine))
+        val spec = CoreRegistry.engineFor(platform)
         InfoRow(
             stringResource(R.string.engine),
-            if (CoreRegistry.isRealEngineAvailable(platform)) platform.plannedEngine
-            else stringResource(R.string.engine_pending, platform.plannedEngine),
+            if (spec != null) stringResource(R.string.engine_details, spec.displayName, spec.license)
+            else stringResource(R.string.engine_missing, platform.plannedEngine),
         )
 
         SectionHeader(stringResource(R.string.section_controls))
         KeyMappingList(platform, s.keyMap) { button, code -> update { it.copy(keyMap = it.keyMap + (button to code)) } }
         StepperRow(stringResource(R.string.pad_opacity), s.padOpacity, 10..100, step = 10, format = { "$it %" }) { v -> update { it.copy(padOpacity = v) } }
+        ToggleRow(stringResource(R.string.pad_overlay), s.padOverlay, subtitle = stringResource(R.string.pad_overlay_hint)) { v -> update { it.copy(padOverlay = v) } }
         StepperRow(stringResource(R.string.pad_size), s.padSize, 60..160, step = 10, format = { "$it %" }) { v -> update { it.copy(padSize = v) } }
 
         SectionHeader(stringResource(R.string.section_video))
@@ -68,9 +71,13 @@ fun ConsoleSettingsContent(platform: Platform) {
         ChoiceRow(stringResource(R.string.filter), VideoFilter.entries, s.filter, { stringResource(it.label()) }) { v -> update { it.copy(filter = v) } }
         if (platform != Platform.NDS) {
             ToggleRow(stringResource(R.string.color_correction), s.colorCorrection) { v -> update { it.copy(colorCorrection = v) } }
+            ToggleRow(stringResource(R.string.frame_blending), s.frameBlending, subtitle = stringResource(R.string.frame_blending_hint)) { v -> update { it.copy(frameBlending = v) } }
         }
         if (platform == Platform.NDS) {
-            ChoiceRow(stringResource(R.string.nds_layout), NdsLayout.entries, s.ndsLayout, { stringResource(it.label()) }) { v -> update { it.copy(ndsLayout = v) } }
+            ChoiceRow(stringResource(R.string.nds_layout_portrait), NdsLayout.entries, s.ndsLayout, { stringResource(it.label()) }) { v -> update { it.copy(ndsLayout = v) } }
+            ChoiceRow(stringResource(R.string.nds_layout_landscape), NdsLayout.entries, s.ndsLayoutLandscape, { stringResource(it.label()) }) { v -> update { it.copy(ndsLayoutLandscape = v) } }
+            ToggleRow(stringResource(R.string.nds_swap_screens), s.ndsSwapScreens) { v -> update { it.copy(ndsSwapScreens = v) } }
+            ChoiceRow(stringResource(R.string.nds_language), NdsLanguage.entries, s.ndsLanguage, { stringResource(it.label()) }) { v -> update { it.copy(ndsLanguage = v) } }
         }
         StepperRow(stringResource(R.string.frame_skip), s.frameSkip, 0..3) { v -> update { it.copy(frameSkip = v) } }
         StepperRow(stringResource(R.string.fast_forward_speed), s.fastForwardSpeed, 2..8, format = { "×$it" }) { v -> update { it.copy(fastForwardSpeed = v) } }

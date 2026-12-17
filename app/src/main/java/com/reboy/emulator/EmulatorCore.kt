@@ -45,8 +45,14 @@ interface EmulatorCore {
     /** Applique les réglages (image, son, touches…) ; peut être appelé en pleine partie. */
     fun applySettings(settings: EffectiveSettings)
 
+    /** Images par seconde de la console (connu après [load]). */
+    val fps: Double get() = 60.0
+
     /** Avance d'une image (1/60 s) et écrit le résultat dans [frame]. */
     fun runFrame(frame: FrameBuffer)
+
+    /** Comme [runFrame], sans recopier l'image (avance rapide : images jamais affichées). */
+    fun runFrameNoCopy(frame: FrameBuffer) = runFrame(frame)
 
     /** Son produit depuis le dernier appel (stéréo 16 bits, 48 kHz), ou null si aucun. */
     fun drainAudio(): ShortArray? = null

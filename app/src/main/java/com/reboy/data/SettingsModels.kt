@@ -5,8 +5,24 @@ import com.reboy.core.Platform
 import org.json.JSONObject
 
 enum class ScaleMode { FIT, STRETCH, INTEGER }
-enum class VideoFilter { SHARP, SMOOTH, LCD }
-enum class NdsLayout { VERTICAL, SIDE_BY_SIDE, TOP_FOCUS, BOTTOM_FOCUS }
+/** Rendu de l'image (shaders OpenGL de ReBoy). */
+enum class VideoFilter { SHARP, SMOOTH, HQ, LCD, CRT }
+
+/**
+ * Langue (et donc région du système) de la NDS. [coreValues] = valeurs acceptées par les cœurs
+ * melonDS, essayées dans l'ordre.
+ */
+enum class NdsLanguage(vararg val coreValues: String) {
+    AUTO("auto", "default"),
+    FRENCH("fr", "french", "français"),
+    ENGLISH("en", "english"),
+    SPANISH("es", "spanish", "español"),
+    GERMAN("de", "german", "deutsch"),
+    ITALIAN("it", "italian", "italiano"),
+    JAPANESE("ja", "jp", "japanese"),
+}
+/** Disposition des deux écrans NDS. [LARGE_SMALL] = grand écran + petit écran à droite (façon DraStic). */
+enum class NdsLayout { VERTICAL, SIDE_BY_SIDE, LARGE_SMALL, TOP_FOCUS, BOTTOM_FOCUS }
 enum class StartInterface { SIMPLE, REBOY }
 enum class BiosMode { BUILT_IN, CUSTOM }
 enum class BackgroundStyle { CUBES, GRID, STARS, CUSTOM_IMAGE, NONE }
@@ -62,12 +78,27 @@ data class GeneralSettings(
     }
 }
 
+/**
+ * Position personnalisée d'un groupe de boutons de la manette tactile : décalage (dp) par rapport à
+ * sa place par défaut, et taille relative. Clé : « p:dpad », « l:actions »… (p = portrait, l = paysage).
+ */
+data class PadPlacement(val dx: Float = 0f, val dy: Float = 0f, val scale: Float = 1f)
+
 /** Réglages propres à une console (GBA, GBC ou NDS). */
 data class ConsoleSettings(
     val scale: ScaleMode = ScaleMode.FIT,
     val filter: VideoFilter = VideoFilter.SHARP,
     val colorCorrection: Boolean = true,
+    /** Fusionne deux images successives : supprime le scintillement de certains jeux GBA / GBC. */
+    val frameBlending: Boolean = false,
+    val ndsLanguage: NdsLanguage = NdsLanguage.AUTO,
     val ndsLayout: NdsLayout = NdsLayout.VERTICAL,
+    /** Disposition quand le téléphone est à l'horizontale. */
+    val ndsLayoutLandscape: NdsLayout = NdsLayout.LARGE_SMALL,
+    /** Inverse les écrans : l'écran du bas devient le grand. */
+    val ndsSwapScreens: Boolean = false,
+    /** En portrait : la manette tactile se pose par-dessus l'image au lieu de réserver sa place (image plus grande). */
+    val padOverlay: Boolean = false,
     val fastForwardSpeed: Int = 3,
     val frameSkip: Int = 0,
     val volume: Int = 100,
@@ -76,13 +107,19 @@ data class ConsoleSettings(
     val keyMap: Map<EmuButton, Int> = defaultKeyMap(),
     val padOpacity: Int = 60,
     val padSize: Int = 100,
+    val padLayout: Map<String, PadPlacement> = emptyMap(),
 ) {
     fun toJson(): String = JSONObject().apply {
         put("scale", scale.name); put("filter", filter.name); put("colorCorrection", colorCorrection)
-        put("ndsLayout", ndsLayout.name); put("fastForwardSpeed", fastForwardSpeed); put("frameSkip", frameSkip)
+        put("frameBlending", frameBlending); put("ndsLanguage", ndsLanguage.name)
+        put("ndsLayout", ndsLayout.name); put("ndsLayoutLandscape", ndsLayoutLandscape.name)
+        put("ndsSwapScreens", ndsSwapScreens); put("padOverlay", padOverlay); put("fastForwardSpeed", fastForwardSpeed); put("frameSkip", frameSkip)
         put("volume", volume); put("biosMode", biosMode.name)
         put("customBiosName", customBiosName ?: JSONObject.NULL)
         put("keyMap", keyMapToJson(keyMap)); put("padOpacity", padOpacity); put("padSize", padSize)
+        put("padLayout", JSONObject().apply {
+            padLayout.forEach { (k, v) -> put(k, org.json.JSONArray(listOf(v.dx.toDouble(), v.dy.toDouble(), v.scale.toDouble()))) }
+        })
     }.toString()
 
     companion object {
@@ -97,7 +134,12 @@ data class ConsoleSettings(
                     scale = enumOr(o.optString("scale"), d.scale),
                     filter = enumOr(o.optString("filter"), d.filter),
                     colorCorrection = o.optBoolean("colorCorrection", d.colorCorrection),
+                    frameBlending = o.optBoolean("frameBlending", d.frameBlending),
+                    ndsLanguage = enumOr(o.optString("ndsLanguage"), d.ndsLanguage),
                     ndsLayout = enumOr(o.optString("ndsLayout"), d.ndsLayout),
+                    ndsLayoutLandscape = enumOr(o.optString("ndsLayoutLandscape"), d.ndsLayoutLandscape),
+                    ndsSwapScreens = o.optBoolean("ndsSwapScreens", d.ndsSwapScreens),
+                    padOverlay = o.optBoolean("padOverlay", d.padOverlay),
                     fastForwardSpeed = o.optInt("fastForwardSpeed", d.fastForwardSpeed),
                     frameSkip = o.optInt("frameSkip", d.frameSkip),
                     volume = o.optInt("volume", d.volume),
@@ -106,6 +148,12 @@ data class ConsoleSettings(
                     keyMap = o.optJSONObject("keyMap")?.let(::keyMapFromJson) ?: d.keyMap,
                     padOpacity = o.optInt("padOpacity", d.padOpacity),
                     padSize = o.optInt("padSize", d.padSize),
+                    padLayout = o.optJSONObject("padLayout")?.let { l ->
+                        l.keys().asSequence().mapNotNull { k ->
+                            val a = l.optJSONArray(k) ?: return@mapNotNull null
+                            k to PadPlacement(a.optDouble(0, 0.0).toFloat(), a.optDouble(1, 0.0).toFloat(), a.optDouble(2, 1.0).toFloat())
+                        }.toMap()
+                    } ?: emptyMap(),
                 )
             }.getOrDefault(d)
         }
@@ -156,7 +204,7 @@ data class EffectiveSettings(
 ) {
     val scale get() = game.scale ?: console.scale
     val filter get() = game.filter ?: console.filter
-    val ndsLayout get() = game.ndsLayout ?: console.ndsLayout
+    fun ndsLayout(portrait: Boolean) = game.ndsLayout ?: if (portrait) console.ndsLayout else console.ndsLayoutLandscape
     val keyMap get() = game.keyMap ?: console.keyMap
 
     /** Volume final de 0 à 1 (général × console × jeu). */

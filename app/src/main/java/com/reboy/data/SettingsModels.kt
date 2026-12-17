@@ -42,6 +42,10 @@ data class GeneralSettings(
     val autoSaveOnExit: Boolean = true,
     val activeProfileId: String = com.reboy.core.Profile.DEFAULT_ID,
     val onboardingDone: Boolean = false,
+    /** Dernier PC du mode ReBoy Remote (voir RemoteTarget) ; null = mode Remote arrêté. */
+    val remoteLast: String? = null,
+    /** En mode Remote, le son sort du PC (le téléphone se tait). */
+    val remoteAudioOnPc: Boolean = true,
 ) {
     fun toJson(): String = JSONObject().apply {
         put("masterVolume", masterVolume); put("muted", muted); put("uiSounds", uiSounds)
@@ -50,6 +54,7 @@ data class GeneralSettings(
         put("customBackgroundUri", customBackgroundUri ?: JSONObject.NULL)
         put("autoVirtualPad", autoVirtualPad); put("autoSaveOnExit", autoSaveOnExit)
         put("activeProfileId", activeProfileId); put("onboardingDone", onboardingDone)
+        put("remoteLast", remoteLast ?: JSONObject.NULL); put("remoteAudioOnPc", remoteAudioOnPc)
     }.toString()
 
     companion object {
@@ -72,6 +77,8 @@ data class GeneralSettings(
                     autoSaveOnExit = o.optBoolean("autoSaveOnExit", d.autoSaveOnExit),
                     activeProfileId = o.optString("activeProfileId", d.activeProfileId),
                     onboardingDone = o.optBoolean("onboardingDone", d.onboardingDone),
+                    remoteLast = o.optStringOrNull("remoteLast"),
+                    remoteAudioOnPc = o.optBoolean("remoteAudioOnPc", d.remoteAudioOnPc),
                 )
             }.getOrDefault(d)
         }

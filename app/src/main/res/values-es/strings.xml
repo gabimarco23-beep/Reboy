@@ -185,4 +185,35 @@
     <string name="nds_swap_screens">Intercambiar pantallas</string>
     <string name="pad_overlay">Controles sobre la imagen</string>
     <string name="pad_overlay_hint">En vertical, la imagen ocupa toda la pantalla y los botones van encima</string>
+
+    <!-- ReBoy Remote -->
+    <string name="remote_title">ReBoy Remote (pantalla en el PC)</string>
+    <string name="remote_menu_subtitle">El juego se ve en el PC, el teléfono se convierte en el mando</string>
+    <string name="remote_intro">El juego funciona en el teléfono; su imagen y su sonido van al PC. El teléfono conserva los controles táctiles.</string>
+    <string name="remote_intro_nds">El juego funciona en el teléfono. La pantalla superior se ve en el PC; la pantalla táctil inferior se queda en el teléfono con los botones.</string>
+    <string name="remote_off">Modo Remote desactivado: elige un PC abajo.</string>
+    <string name="remote_connecting">Conectando con %1$s…</string>
+    <string name="remote_connected">Conectado a %1$s</string>
+    <string name="remote_failed">No se pudo conectar con %1$s: %2$s</string>
+    <string name="remote_resume_hint">Reanuda la partida: la imagen está en el PC.</string>
+    <string name="remote_stop">Detener el modo Remote</string>
+    <string name="remote_audio_on_pc">Sonido en el PC</string>
+    <string name="remote_section_network">Wi-Fi y cable USB</string>
+    <string name="remote_via_wifi">Wi-Fi</string>
+    <string name="remote_via_usb_tethering">cable USB</string>
+    <string name="remote_none_found">No se encontró ningún PC. Abre ReBoy Remote en el PC en la misma Wi-Fi, o conecta el cable y activa el anclaje USB.</string>
+    <string name="remote_scanning">Buscando PC…</string>
+    <string name="remote_scan_again">Buscar de nuevo</string>
+    <string name="remote_usb_adb">Cable USB (adb)</string>
+    <string name="remote_usb_adb_hint">Depuración USB activada y adb en el PC: ReBoy Remote hace el resto</string>
+    <string name="remote_manual_ip">Dirección del PC (p. ej. 192.168.1.20)</string>
+    <string name="remote_connect">Conectar</string>
+    <string name="remote_section_bluetooth">Bluetooth</string>
+    <string name="remote_bt_allow">Permitir Bluetooth</string>
+    <string name="remote_bt_none">No hay dispositivos vinculados.</string>
+    <string name="remote_bt_hint">Primero vincula el PC en los ajustes Bluetooth del teléfono. El Bluetooth es más lento: la imagen puede ser menos fluida que por Wi-Fi o cable. Por ahora solo PC con Windows.</string>
+    <string name="remote_section_pc">Programa para el PC</string>
+    <string name="remote_pc_download">Descarga ReBoy Remote para Windows o Linux: %1$s</string>
+    <string name="remote_delay">retardo ≈ %1$d ms</string>
+    <string name="remote_on_pc">El juego se ve en %1$s</string>
 </resources>

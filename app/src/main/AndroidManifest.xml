@@ -5,6 +5,13 @@
     <!-- Téléchargement des jaquettes des jeux -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- ReBoy Remote : image et son du jeu envoyés au PC (Wi-Fi, câble USB, Bluetooth) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 

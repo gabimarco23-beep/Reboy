@@ -19,6 +19,9 @@ class EmulationLoop(
     @Volatile var fastForward = false
     @Volatile var fastForwardSpeed = 3
 
+    /** Copie du son de chaque image (mode ReBoy Remote : le son part aussi vers le PC). */
+    @Volatile var onAudio: ((ShortArray) -> Unit)? = null
+
     /** Images affichées pendant la dernière seconde. */
     @Volatile var fps = 0
         private set
@@ -65,6 +68,7 @@ class EmulationLoop(
                 onFrame(frame.pixels)
             }
             val samples = core.drainAudio()
+            if (!ff && samples != null) onAudio?.invoke(samples)
             if (!ff && samples != null && audio != null) audio.writePaced(samples)
 
             frames++

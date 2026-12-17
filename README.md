@@ -60,3 +60,21 @@ Pour ajouter un moteur : l'ajouter à `scripts/fetch-cores.sh` et à la liste de
 ## Licence
 
 GPL-3.0. Le code est ouvert : chacun peut le modifier à sa guise. melonDS étant sous GPL-3.0, toute version distribuée de ReBoy doit rester sous cette licence.
+
+## Mode ReBoy Remote (écran sur le PC)
+
+Le jeu continue de tourner sur le téléphone, mais son image et son son s'affichent sur le PC :
+
+- **GBA / GBC** : tout l'écran sur le PC, le téléphone devient la manette ;
+- **NDS** : l'écran du haut sur le PC, l'écran tactile du bas reste sur le téléphone.
+
+Sur le PC, lance **ReBoy Remote** ([téléchargement](https://github.com/gabimarco23-beep/reboy/releases/tag/reboy-remote-pc), code dans `remote-pc/`, en Rust).
+Sur le téléphone : menu en jeu > **ReBoy Remote**, puis choisis le PC :
+
+- **Wi-Fi** : PC et téléphone sur le même réseau, le PC apparaît tout seul ;
+- **câble USB** : active le *partage de connexion USB* du téléphone (le PC apparaît comme en Wi-Fi), ou utilise adb (débogage USB) ;
+- **Bluetooth** : jumelle d'abord le PC (Windows), puis choisis-le dans la liste.
+
+Le mode reste actif d'une partie à l'autre jusqu'à « Arrêter le mode Remote ». Le clavier du PC
+peut aussi jouer (flèches, X = A, Z/W = B, S = X, A/Q = Y, D = L, C = R, Entrée = Start, Retour = Select).
+Détails techniques : [docs/remote-protocol.md](docs/remote-protocol.md).

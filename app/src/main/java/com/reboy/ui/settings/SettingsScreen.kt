@@ -455,7 +455,19 @@ private fun SavesSection() {
 
 @Composable
 private fun AboutSection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var autoCheck by remember { mutableStateOf(com.reboy.update.UpdateManager.isAutoCheck(context)) }
     InfoRow(stringResource(R.string.app_name), com.reboy.BuildConfig.VERSION_NAME)
+    SectionHeader(stringResource(R.string.update_section))
+    ActionRow(stringResource(R.string.update_check_now), null, Icons.Filled.Refresh) {
+        com.reboy.update.UpdateManager.showPrompt()
+        scope.launch { com.reboy.update.UpdateManager.check(context, userAsked = true) }
+    }
+    ToggleRow(stringResource(R.string.update_auto), autoCheck, stringResource(R.string.update_auto_hint)) { v ->
+        autoCheck = v
+        com.reboy.update.UpdateManager.setAutoCheck(context, v)
+    }
     InfoRow(stringResource(R.string.license), "GPL-3.0")
     SectionHeader(stringResource(R.string.engines))
     Platform.entries.forEach { p ->

@@ -24,7 +24,36 @@ jobs:
       - name: Télécharger les moteurs (mGBA, SameBoy, melonDS)
         run: bash scripts/fetch-cores.sh
 
+      # Chaque branche a son propre lien : main et v1-interface publient « dernier-apk ».
+      # L'appli suit le lien de la branche d'où elle vient pour ses mises à jour.
+      - name: Préparer la version et la clé de signature
+        env:
+          KEYSTORE_B64: ${{ secrets.REBOY_KEYSTORE_B64 }}
+        run: |
+          TAG=dernier-apk
+          case "$GITHUB_REF_NAME" in
+            main|v1-interface) ;;
+            *) TAG="apk-${GITHUB_REF_NAME//\//-}" ;;
+          esac
+          echo "REBOY_UPDATE_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "REBOY_UPDATE_REPO=$GITHUB_REPOSITORY" >> "$GITHUB_ENV"
+          # Clé de signature fixe : sans elle, chaque APK aurait une signature différente
+          # et Android refuserait de l'installer par-dessus l'ancienne version.
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/reboy.keystore"
+            echo "REBOY_KEYSTORE_FILE=$RUNNER_TEMP/reboy.keystore" >> "$GITHUB_ENV"
+          elif [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            echo "::warning::Secret REBOY_KEYSTORE_B64 absent : APK signé avec une clé de test aléatoire, la mise à jour par-dessus ne marchera pas."
+          else
+            # Ne jamais publier un APK signé avec une autre clé : les téléphones ne pourraient plus le mettre à jour.
+            echo "::error::Secret REBOY_KEYSTORE_B64 absent : ajoute-le dans Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
       - name: Compiler l'APK de test
+        env:
+          REBOY_KEYSTORE_PASSWORD: ${{ secrets.REBOY_KEYSTORE_PASSWORD }}
+          REBOY_UPDATE_TOKEN: ${{ secrets.REBOY_UPDATE_TOKEN }}
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --stacktrace
@@ -43,15 +72,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # main et v1-interface publient « dernier-apk » ; les autres branches ont leur propre lien
-          TAG=dernier-apk
-          case "$GITHUB_REF_NAME" in
-            main|v1-interface) ;;
-            *) TAG="apk-${GITHUB_REF_NAME//\//-}" ;;
-          esac
+          TAG="$REBOY_UPDATE_TAG"
+          # L'appli lit « reboy-version-code » dans ce texte pour savoir si elle est à jour.
+          {
+            echo "$(git log -1 --format=%s)"
+            echo
+            echo "APK compilé automatiquement depuis la branche ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::7}). Ouvre ce lien sur ton téléphone, télécharge ReBoy.apk et installe-le."
+            echo
+            echo "reboy-version-code: ${GITHUB_RUN_NUMBER}"
+            echo "reboy-version-name: 0.2.${GITHUB_RUN_NUMBER}"
+          } > notes.md
           gh release delete "$TAG" --yes --cleanup-tag || true
           gh release create "$TAG" ReBoy.apk \
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "ReBoy, dernier APK (${GITHUB_REF_NAME})" \
-            --notes "APK de test compilé automatiquement depuis la branche ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::7}). Ouvre ce lien sur ton téléphone, télécharge ReBoy.apk et installe-le."
+            --notes-file notes.md

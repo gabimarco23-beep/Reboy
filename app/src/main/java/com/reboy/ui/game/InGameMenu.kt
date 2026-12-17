@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
@@ -86,6 +87,7 @@ fun InGameMenu(
     onSaveState: (Int) -> Unit,
     onLoadState: (Int) -> Unit,
     onScreenshot: () -> Unit,
+    onEditPad: () -> Unit,
     onReset: () -> Unit,
     onQuit: () -> Unit,
 ) {
@@ -116,6 +118,7 @@ fun InGameMenu(
                     ActionRow(stringResource(R.string.quick_load), icon = Icons.Filled.Download) { panel = Panel.LOAD }
                     ActionRow(stringResource(R.string.configure_console, game.platform.displayName), icon = Icons.Filled.SportsEsports) { panel = Panel.CONSOLE }
                     ActionRow(stringResource(R.string.quick_settings), icon = Icons.Filled.Tune) { panel = Panel.QUICK }
+                    ActionRow(stringResource(R.string.pad_edit), icon = Icons.Filled.OpenWith, onClick = onEditPad)
                     ActionRow(stringResource(R.string.screenshot), icon = Icons.Filled.CameraAlt, onClick = onScreenshot)
                     ActionRow(stringResource(R.string.restart_game), icon = Icons.Filled.RestartAlt, onClick = onReset)
                     ActionRow(stringResource(R.string.quit_to_library), icon = Icons.AutoMirrored.Filled.ExitToApp, onClick = onQuit)

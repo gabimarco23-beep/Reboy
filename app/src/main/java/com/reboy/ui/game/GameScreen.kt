@@ -58,6 +58,7 @@ import com.reboy.data.ConsoleSettings
 import com.reboy.data.EffectiveSettings
 import com.reboy.data.GameOverrides
 import com.reboy.data.GeneralSettings
+import com.reboy.data.PadPlacement
 import com.reboy.emulator.AudioOutput
 import com.reboy.emulator.CoreRegistry
 import com.reboy.emulator.EmulationLoop
@@ -117,8 +118,11 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     var lifecyclePaused by remember { mutableStateOf(false) }
     var fastForward by remember { mutableStateOf(false) }
+    // Édition de la disposition des touches tactiles : brouillon tant que le joueur n'a pas validé
+    var padDraft by remember { mutableStateOf<Map<String, PadPlacement>?>(null) }
+    val editingPad = padDraft != null
     val sessionStart = remember { System.currentTimeMillis() }
-    val paused = menuOpen || lifecyclePaused || loadError != null || !loaded
+    val paused = menuOpen || editingPad || lifecyclePaused || loadError != null || !loaded
 
     // Chargement du jeu (copie du fichier, ouverture du moteur) hors du fil de l'interface
     LaunchedEffect(core, profile.id) {
@@ -192,8 +196,8 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
 
     // ---- Manette physique ----
     val held = remember { mutableSetOf<Int>() }
-    DisposableEffect(core, menuOpen) {
-        if (!menuOpen) {
+    DisposableEffect(core, menuOpen, editingPad) {
+        if (!menuOpen && !editingPad) {
             val handler: (KeyEvent) -> Boolean = handler@{ event ->
                 val code = event.keyCode
                 val down = event.action == KeyEvent.ACTION_DOWN
@@ -222,6 +226,11 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
         }
     }
     BackHandler(enabled = menuOpen) { menuOpen = false }
+    BackHandler(enabled = editingPad) {
+        val done = padDraft ?: emptyMap()
+        padDraft = null
+        scope.launch { app.settings.updateConsole(platform) { it.copy(padLayout = done) } }
+    }
 
     val showPad = remember(general.autoVirtualPad) {
         !general.autoVirtualPad || !InputHub.isGamepadConnected(context)
@@ -230,7 +239,7 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
     // En portrait, l'image du jeu se place entre les gâchettes et la manette tactile
     // au lieu d'être recouverte par les boutons (et l'écran tactile NDS reste accessible).
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
-    val reservePadSpace = showPad && portrait
+    val reservePadSpace = (showPad || editingPad) && portrait
 
     // ---- Affichage ----
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -298,8 +307,17 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
         )
         }
 
-        if (showPad && !menuOpen) {
+        if ((showPad || editingPad) && !menuOpen) {
             VirtualGamepad(
+                layout = padDraft ?: console.padLayout,
+                portrait = portrait,
+                editing = editingPad,
+                onLayoutChange = { padDraft = it },
+                onEditDone = {
+                    val done = padDraft ?: emptyMap()
+                    padDraft = null
+                    scope.launch { app.settings.updateConsole(platform) { it.copy(padLayout = done) } }
+                },
                 platform = platform,
                 opacity = console.padOpacity / 100f,
                 sizePercent = console.padSize,
@@ -310,7 +328,7 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
             )
         }
 
-        if (!menuOpen) {
+        if (!menuOpen && !editingPad) {
             IconButton(
                 onClick = { menuOpen = true },
                 modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding().background(Color.Black.copy(alpha = 0.4f), RoundedCornerShape(50)),
@@ -360,6 +378,7 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
                         Toast.makeText(context, R.string.screenshot_saved, Toast.LENGTH_SHORT).show()
                     }
                 },
+                onEditPad = { padDraft = console.padLayout; menuOpen = false },
                 onReset = { core.reset(); menuOpen = false },
                 onQuit = { menuOpen = false; onExit() },
             )

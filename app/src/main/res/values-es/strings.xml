@@ -175,4 +175,8 @@
     <string name="nds_language">Idioma y región de la consola</string>
     <string name="engine_details">%1$s, licencia %2$s</string>
     <string name="engine_missing">%1$s no está en este APK, motor de prueba activo</string>
+    <string name="pad_edit">Disposición de los controles táctiles</string>
+    <string name="pad_edit_hint">Arrastra un grupo de botones para moverlo. Tócalo y usa − / + para su tamaño.</string>
+    <string name="pad_edit_reset">Restablecer</string>
+    <string name="pad_edit_done">Listo</string>
 </resources>

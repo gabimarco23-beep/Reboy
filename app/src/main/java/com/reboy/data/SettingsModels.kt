@@ -77,6 +77,12 @@ data class GeneralSettings(
     }
 }
 
+/**
+ * Position personnalisée d'un groupe de boutons de la manette tactile : décalage (dp) par rapport à
+ * sa place par défaut, et taille relative. Clé : « p:dpad », « l:actions »… (p = portrait, l = paysage).
+ */
+data class PadPlacement(val dx: Float = 0f, val dy: Float = 0f, val scale: Float = 1f)
+
 /** Réglages propres à une console (GBA, GBC ou NDS). */
 data class ConsoleSettings(
     val scale: ScaleMode = ScaleMode.FIT,
@@ -94,6 +100,7 @@ data class ConsoleSettings(
     val keyMap: Map<EmuButton, Int> = defaultKeyMap(),
     val padOpacity: Int = 60,
     val padSize: Int = 100,
+    val padLayout: Map<String, PadPlacement> = emptyMap(),
 ) {
     fun toJson(): String = JSONObject().apply {
         put("scale", scale.name); put("filter", filter.name); put("colorCorrection", colorCorrection)
@@ -102,6 +109,9 @@ data class ConsoleSettings(
         put("volume", volume); put("biosMode", biosMode.name)
         put("customBiosName", customBiosName ?: JSONObject.NULL)
         put("keyMap", keyMapToJson(keyMap)); put("padOpacity", padOpacity); put("padSize", padSize)
+        put("padLayout", JSONObject().apply {
+            padLayout.forEach { (k, v) -> put(k, org.json.JSONArray(listOf(v.dx.toDouble(), v.dy.toDouble(), v.scale.toDouble()))) }
+        })
     }.toString()
 
     companion object {
@@ -127,6 +137,12 @@ data class ConsoleSettings(
                     keyMap = o.optJSONObject("keyMap")?.let(::keyMapFromJson) ?: d.keyMap,
                     padOpacity = o.optInt("padOpacity", d.padOpacity),
                     padSize = o.optInt("padSize", d.padSize),
+                    padLayout = o.optJSONObject("padLayout")?.let { l ->
+                        l.keys().asSequence().mapNotNull { k ->
+                            val a = l.optJSONArray(k) ?: return@mapNotNull null
+                            k to PadPlacement(a.optDouble(0, 0.0).toFloat(), a.optDouble(1, 0.0).toFloat(), a.optDouble(2, 1.0).toFloat())
+                        }.toMap()
+                    } ?: emptyMap(),
                 )
             }.getOrDefault(d)
         }

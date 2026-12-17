@@ -29,6 +29,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -231,6 +239,34 @@ private fun TouchScreenPad(game: CastGame) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(stringResource(R.string.cast_touch_screen), color = ReBoyColors.Muted, textAlign = TextAlign.Center, modifier = Modifier.padding(12.dp))
+        val pixels = game.bottomScreen
+        if (pixels == null) {
+            Text(stringResource(R.string.cast_touch_screen), color = ReBoyColors.Muted, textAlign = TextAlign.Center, modifier = Modifier.padding(12.dp))
+        } else {
+            // Écran du bas de la DS, mis à jour à chaque image du téléphone
+            val bitmap = remember { android.graphics.Bitmap.createBitmap(256, 192, android.graphics.Bitmap.Config.ARGB_8888) }
+            val image = remember { bitmap.asImageBitmap() }
+            var tick by remember { mutableLongStateOf(0L) }
+            LaunchedEffect(game) {
+                var last = -1L
+                while (true) {
+                    withFrameNanos { }
+                    val v = game.bottomVersion.get()
+                    if (v != last) {
+                        last = v
+                        synchronized(pixels) { bitmap.setPixels(pixels, 0, 256, 0, 0, 256, 192) }
+                        tick = v
+                    }
+                }
+            }
+            Canvas(Modifier.fillMaxSize()) {
+                tick // redessine à chaque nouvelle image
+                drawImage(
+                    image,
+                    dstSize = IntSize(size.width.toInt(), size.height.toInt()),
+                    filterQuality = FilterQuality.None,
+                )
+            }
+        }
     }
 }

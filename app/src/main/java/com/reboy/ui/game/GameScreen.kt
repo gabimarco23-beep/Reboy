@@ -1,0 +1,450 @@
+package com.reboy.ui.game
+
+import android.content.res.Configuration
+import android.opengl.GLSurfaceView
+import android.view.KeyEvent
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.reboy.R
+import com.reboy.core.EmuButton
+import com.reboy.core.Game
+import com.reboy.data.ConsoleSettings
+import com.reboy.data.EffectiveSettings
+import com.reboy.data.GameOverrides
+import com.reboy.data.GeneralSettings
+import com.reboy.data.PadPlacement
+import com.reboy.emulator.AudioOutput
+import com.reboy.emulator.CoreRegistry
+import com.reboy.emulator.EmulationLoop
+import com.reboy.emulator.FrameBuffer
+import com.reboy.emulator.LaunchRequest
+import com.reboy.input.InputHub
+import com.reboy.remote.CastGame
+import com.reboy.remote.LocalCastScreen
+import com.reboy.remote.ReBoyCast
+import com.reboy.remote.RemoteSession
+import com.reboy.remote.RemoteTarget
+import com.reboy.ui.components.findActivity
+import com.reboy.ui.components.rememberActiveProfile
+import com.reboy.ui.navigation.rememberApp
+import com.reboy.ui.theme.ReBoyColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** Écran de jeu : attend que le jeu soit trouvé dans la bibliothèque, puis lance la partie. */
+@Composable
+fun GameScreen(gameId: String, onExit: () -> Unit) {
+    val app = rememberApp()
+    val games by app.library.games.collectAsStateWithLifecycle()
+    val game = games.firstOrNull { it.id == gameId }
+    if (game == null) {
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Color.White)
+        }
+        return
+    }
+    GameSession(game, onExit)
+}
+
+@Composable
+private fun GameSession(game: Game, onExit: () -> Unit) {
+    val app = rememberApp()
+    val context = LocalContext.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val profile = rememberActiveProfile()
+    val platform = game.platform
+
+    val general by app.settings.general.collectAsStateWithLifecycle(GeneralSettings())
+    val console by app.settings.console(platform).collectAsStateWithLifecycle(ConsoleSettings())
+    val overrides by app.settings.game(game.id).collectAsStateWithLifecycle(GameOverrides())
+    val effective = EffectiveSettings(platform, general, console, overrides)
+    val settingsState = rememberUpdatedState(effective)
+
+    // ---- Moteur ----
+    val core = remember(game.id) { CoreRegistry.create(platform) }
+    val frame = remember(game.id) { FrameBuffer(platform.frameWidth, platform.frameHeight) }
+    val renderer = remember(game.id) { GameRenderer(frame.width, frame.height) }
+    val audio = remember(game.id) { runCatching { AudioOutput() }.getOrNull() }
+    // Mode ReBoy Remote : l'image et le son partent aussi vers le PC ; le clavier du PC joue ici
+    val remote = remember(game.id) { RemoteSession(platform, game.title) { b, p -> core.setButton(b, p) } }
+    // Toute l'appli diffusée sur le PC : cet écran y est déjà, le son des jeux part avec l'image
+    val casting = LocalCastScreen.current
+    val loop = remember(game.id) {
+        EmulationLoop(core, frame, audio) { renderer.submit(it); remote.submitFrame(it) }
+            .also { it.onAudio = if (casting) ReBoyCast.session::submitAudio else remote::submitAudio }
+    }
+    val remoteState by remote.state.collectAsStateWithLifecycle()
+    val remoteOn = remoteState is RemoteSession.State.Connected
+    var glView by remember { mutableStateOf<GLSurfaceView?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var fps by remember { mutableIntStateOf(0) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var lifecyclePaused by remember { mutableStateOf(false) }
+    var fastForward by remember { mutableStateOf(false) }
+    // Édition de la disposition des touches tactiles : brouillon tant que le joueur n'a pas validé
+    var padDraft by remember { mutableStateOf<Map<String, PadPlacement>?>(null) }
+    val editingPad = padDraft != null
+    val sessionStart = remember { System.currentTimeMillis() }
+    val paused = menuOpen || editingPad || lifecyclePaused || loadError != null || !loaded
+
+    // Chargement du jeu (copie du fichier, ouverture du moteur) hors du fil de l'interface
+    LaunchedEffect(core, profile.id) {
+        val request = LaunchRequest(
+            rom = game.uri,
+            bios = app.bios.choice(platform, console),
+            saveFile = app.saves.saveFile(game, profile),
+        )
+        withContext(Dispatchers.IO) { core.load(context, request) }
+            .onSuccess {
+                core.applySettings(settingsState.value)
+                loaded = true
+                loop.start()
+            }
+            .onFailure { loadError = it.message ?: "?" }
+    }
+    LaunchedEffect(effective, loaded) {
+        if (loaded) withContext(Dispatchers.IO) { core.applySettings(effective) }
+    }
+    LaunchedEffect(effective.volume, remoteOn, general.remoteAudioOnPc) {
+        // En mode Remote, le son sort du PC : le téléphone se tait (le son continue de rythmer le jeu)
+        audio?.setVolume(if ((remoteOn || casting) && general.remoteAudioOnPc) 0f else effective.volume)
+    }
+    LaunchedEffect(effective.console.fastForwardSpeed) {
+        loop.fastForwardSpeed = effective.console.fastForwardSpeed
+    }
+    // Mode Remote resté actif à la dernière partie : on se reconnecte tout seul au même PC
+    LaunchedEffect(loaded) {
+        if (!loaded || casting) return@LaunchedEffect
+        val target = RemoteTarget.parse(app.settings.general.first().remoteLast) ?: return@LaunchedEffect
+        if (target is RemoteTarget.Bluetooth && !hasBluetoothPermission(context)) return@LaunchedEffect
+        withContext(Dispatchers.IO) { remote.connect(context, target) }
+    }
+    LaunchedEffect(paused) { loop.paused = paused }
+    LaunchedEffect(fastForward) { loop.fastForward = fastForward }
+    LaunchedEffect(general.showFps) {
+        while (general.showFps) { fps = loop.fps; delay(500) }
+    }
+
+    // ---- Plein écran, écran allumé, pause quand l'appli passe en arrière-plan ----
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val window = context.findActivity()?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        view.keepScreenOn = true
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> if (!settingsState.value.general.playInBackground) {
+                    lifecyclePaused = true; loop.paused = true; audio?.pause(); core.flushSave(); glView?.onPause()
+                }
+                Lifecycle.Event.ON_RESUME -> { lifecyclePaused = false; audio?.resume(); glView?.onResume() }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            // Les barres Android sont réaffichées par ReBoyNavHost selon l'écran suivant.
+            view.keepScreenOn = false
+        }
+    }
+
+    // ---- Fin de partie : sauvegarde, temps de jeu, libération du moteur ----
+    DisposableEffect(core) {
+        onDispose {
+            loop.stop()
+            remote.release()
+            core.flushSave()
+            if (loaded && settingsState.value.general.autoSaveOnExit) {
+                val slot0 = app.saves.stateFile(game, profile, 0)
+                if (core.saveState(slot0)) {
+                    val thumb = loop.snapshot()
+                    app.appScope.launch { app.saves.writeThumbnail(app.saves.stateThumbnail(game, profile, 0), thumb) }
+                }
+            }
+            core.release()
+            audio?.release()
+            val played = System.currentTimeMillis() - sessionStart
+            app.appScope.launch { app.library.recordSession(game.id, played) }
+        }
+    }
+
+    // ---- Manette physique ----
+    val held = remember { mutableSetOf<Int>() }
+    DisposableEffect(core, menuOpen, editingPad) {
+        if (!menuOpen && !editingPad) {
+            val handler: (KeyEvent) -> Boolean = handler@{ event ->
+                val code = event.keyCode
+                val down = event.action == KeyEvent.ACTION_DOWN
+                if (event.action == KeyEvent.ACTION_DOWN) held += code else if (event.action == KeyEvent.ACTION_UP) held -= code
+                // Ouvrir le menu : bouton Mode/Home de la manette, Retour, ou Select + Start
+                val combo = KeyEvent.KEYCODE_BUTTON_SELECT in held && KeyEvent.KEYCODE_BUTTON_START in held
+                if (code == KeyEvent.KEYCODE_BUTTON_MODE || code == KeyEvent.KEYCODE_BACK || combo) {
+                    if (down || combo) {
+                        held.clear()
+                        EmuButton.entries.forEach { core.setButton(it, false) }
+                        menuOpen = true
+                    }
+                    return@handler true
+                }
+                val button = settingsState.value.keyMap.entries.firstOrNull { it.value == code }?.key
+                    ?: return@handler false
+                if (button !in platform.buttons) return@handler false
+                if (event.repeatCount == 0) core.setButton(button, down)
+                true
+            }
+            InputHub.interceptor = handler
+            // Ne retire que notre propre récepteur : l'écran suivant a pu poser le sien entre-temps.
+            onDispose { if (InputHub.interceptor === handler) InputHub.interceptor = null }
+        } else {
+            onDispose { }
+        }
+    }
+    BackHandler(enabled = menuOpen) { menuOpen = false }
+    BackHandler(enabled = editingPad) {
+        val done = padDraft ?: emptyMap()
+        padDraft = null
+        scope.launch { app.settings.updateConsole(platform) { it.copy(padLayout = done) } }
+    }
+
+    // En diffusion, la manette est sur le téléphone et pas sur l'image envoyée au PC
+    val showPad = remember(general.autoVirtualPad) {
+        !casting && (!general.autoVirtualPad || !InputHub.isGamepadConnected(context))
+    }
+    // En diffusion, le téléphone (manette) pilote la partie tant que le menu est fermé
+    if (casting) {
+        DisposableEffect(core, menuOpen, editingPad, loaded) {
+            if (loaded && !menuOpen && !editingPad) {
+                ReBoyCast.setGame(
+                    CastGame(
+                        platform = platform,
+                        setButton = { b, p -> core.setButton(b, p) },
+                        touch = { x, y, p -> core.touch(x, y, p) },
+                        openMenu = {
+                            EmuButton.entries.forEach { core.setButton(it, false) }
+                            menuOpen = true
+                        },
+                        toggleFastForward = { fastForward = !fastForward },
+                    ),
+                )
+            }
+            onDispose { ReBoyCast.setGame(null) }
+        }
+    }
+
+    // En portrait, l'image du jeu se place entre les gâchettes et la manette tactile
+    // au lieu d'être recouverte par les boutons (et l'écran tactile NDS reste accessible).
+    val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
+    val reservePadSpace = (showPad || editingPad) && portrait && !console.padOverlay
+
+    // ---- Affichage ----
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        var area by remember { mutableStateOf(IntSize.Zero) }
+        val ndsLayout = effective.ndsLayout(portrait)
+        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens, remoteOn) {
+            val size = Size(area.width.toFloat(), area.height.toFloat())
+            when {
+                area == IntSize.Zero -> emptyList()
+                remoteOn -> computeRemoteLayout(platform, size, effective.scale)
+                else -> computeLayout(platform, size, effective.scale, ndsLayout, console.ndsSwapScreens)
+            }
+        }
+        SideEffect {
+            renderer.parts = layoutParts
+            renderer.filter = effective.filter
+            glView?.requestRender()
+        }
+        // Zone de l'image (réduite en portrait pour laisser la place à la manette tactile)
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(
+                    if (reservePadSpace) {
+                        Modifier.safeDrawingPadding().padding(
+                            top = virtualPadTopHeight(platform, console.padSize),
+                            bottom = virtualPadBottomHeight(platform, console.padSize),
+                        )
+                    } else Modifier,
+                )
+                .onSizeChanged { area = it },
+        ) {
+        // Image de la console : OpenGL + filtres graphiques (voir GameRenderer)
+        AndroidView(
+            factory = { ctx ->
+                GLSurfaceView(ctx).apply {
+                    setEGLContextClientVersion(2)
+                    setRenderer(renderer)
+                    renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+                    renderer.view = this
+                    glView = this
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        // Écran tactile de la NDS
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(platform, layoutParts) {
+                    if (!platform.isDualScreen) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val part = layoutParts.firstOrNull { it.isTouchScreen && it.dst.contains(down.position) }
+                            ?: return@awaitEachGesture
+                        fun send(pos: Offset, pressed: Boolean) {
+                            val x = ((pos.x - part.dst.left) / part.dst.width * part.src.width).toInt().coerceIn(0, part.src.width.toInt() - 1)
+                            val y = ((pos.y - part.dst.top) / part.dst.height * part.src.height).toInt().coerceIn(0, part.src.height.toInt() - 1)
+                            core.touch(x, y, pressed)
+                        }
+                        send(down.position, true)
+                        do {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.pressed) send(change.position, true)
+                        } while (change.pressed)
+                        core.touch(0, 0, false)
+                    }
+                },
+        )
+        }
+
+        // GBA / GBC en mode Remote : l'image est sur le PC, le téléphone n'est plus que la manette
+        (remoteState as? RemoteSession.State.Connected)?.let { st ->
+            if (!platform.isDualScreen && !menuOpen && !editingPad) {
+                RemoteBanner(st, Modifier.align(Alignment.Center))
+            }
+        }
+
+        if ((showPad || editingPad) && !menuOpen) {
+            VirtualGamepad(
+                layout = padDraft ?: console.padLayout,
+                portrait = portrait,
+                editing = editingPad,
+                onLayoutChange = { padDraft = it },
+                onEditDone = {
+                    val done = padDraft ?: emptyMap()
+                    padDraft = null
+                    scope.launch { app.settings.updateConsole(platform) { it.copy(padLayout = done) } }
+                },
+                platform = platform,
+                opacity = console.padOpacity / 100f,
+                sizePercent = console.padSize,
+                vibration = general.vibration,
+                fastForward = fastForward,
+                onButton = { b, p -> core.setButton(b, p) },
+                onFastForward = { fastForward = !fastForward },
+            )
+        }
+
+        if (!menuOpen && !editingPad) {
+            IconButton(
+                onClick = { menuOpen = true },
+                modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding().background(Color.Black.copy(alpha = 0.4f), RoundedCornerShape(50)),
+            ) { Icon(Icons.Filled.Menu, stringResource(R.string.ingame_menu), tint = Color.White) }
+        }
+
+        if (general.showFps) {
+            Text("$fps FPS", color = Color.White, modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(start = 90.dp, top = 8.dp))
+        }
+
+        if (core.info.isPlaceholder && !menuOpen) {
+            Text(
+                stringResource(R.string.test_engine_banner, platform.plannedEngine),
+                color = ReBoyColors.Muted,
+                modifier = Modifier.align(Alignment.Center).padding(top = 220.dp),
+            )
+        }
+
+        if (!loaded && loadError == null) {
+            CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
+        }
+
+        loadError?.let {
+            Text(stringResource(R.string.load_error, it), color = Color.White, modifier = Modifier.align(Alignment.Center))
+        }
+
+        if (menuOpen) {
+            InGameMenu(
+                game = game,
+                profile = profile,
+                general = general,
+                remote = remote,
+                showRemote = !casting,
+                onResume = { menuOpen = false },
+                onSaveState = { slot ->
+                    val ok = core.saveState(app.saves.stateFile(game, profile, slot))
+                    if (ok) scope.launch { app.saves.writeThumbnail(app.saves.stateThumbnail(game, profile, slot), loop.snapshot()) }
+                    Toast.makeText(context, if (ok) R.string.state_saved else R.string.state_failed, Toast.LENGTH_SHORT).show()
+                },
+                onLoadState = { slot ->
+                    val ok = core.loadState(app.saves.stateFile(game, profile, slot))
+                    Toast.makeText(context, if (ok) R.string.state_loaded else R.string.state_failed, Toast.LENGTH_SHORT).show()
+                    if (ok) menuOpen = false
+                },
+                onScreenshot = {
+                    val file = File(app.saves.screenshotDir(), "${game.title}_${System.currentTimeMillis()}.png")
+                    scope.launch {
+                        app.saves.writeThumbnail(file, loop.snapshot())
+                        Toast.makeText(context, R.string.screenshot_saved, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onEditPad = { padDraft = console.padLayout; menuOpen = false },
+                onReset = { core.reset(); menuOpen = false },
+                onQuit = { menuOpen = false; onExit() },
+            )
+        }
+    }
+}

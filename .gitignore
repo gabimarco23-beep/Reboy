@@ -10,3 +10,4 @@
 .cxx/
 *.apk
 *.keystore
+app/src/main/jniLibs/

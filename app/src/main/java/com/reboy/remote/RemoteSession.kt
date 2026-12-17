@@ -1,0 +1,397 @@
+package com.reboy.remote
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothSocket
+import android.content.Context
+import android.util.Log
+import com.reboy.core.EmuButton
+import com.reboy.core.Platform
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.BufferedOutputStream
+import java.io.Closeable
+import java.io.DataInputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.zip.Deflater
+
+/**
+ * Mode ReBoy Remote : le jeu continue de tourner sur le téléphone, mais son image et son son partent
+ * vers le logiciel ReBoy Remote du PC. Pour la NDS, seul l'écran du haut part : l'écran tactile
+ * reste sur le téléphone.
+ *
+ * Deux fils par connexion : l'envoi (image, son, ping) et la réception (pong, touches du clavier du PC).
+ * L'envoi garde toujours la dernière image seulement : si la liaison est lente (Bluetooth), on saute
+ * des images au lieu de prendre du retard.
+ */
+class RemoteSession(
+    /** Contenu annoncé au PC : 0 GBA, 1 GBC, 2 NDS, 3 interface de ReBoy (diffusion complète). */
+    private val kind: Int,
+    /** Taille de l'image envoyée. */
+    val width: Int,
+    val height: Int,
+    private val gameTitle: String,
+    /** Touches que le clavier du PC peut actionner. */
+    private val buttons: List<EmuButton>,
+    /** Touche du clavier du PC appuyée / relâchée (appelé sur le fil de réception). */
+    private val onPcButton: (EmuButton, Boolean) -> Unit,
+) {
+    /** En jeu : tout l'écran (GBA, GBC) ou l'écran du haut (NDS, l'écran tactile reste sur le téléphone). */
+    constructor(platform: Platform, gameTitle: String, onPcButton: (EmuButton, Boolean) -> Unit) : this(
+        kind = when (platform) { Platform.GBA -> 0; Platform.GBC -> 1; Platform.NDS -> 2 },
+        width = platform.frameWidth,
+        height = if (platform.isDualScreen) platform.frameHeight / 2 else platform.frameHeight,
+        gameTitle = gameTitle,
+        buttons = platform.buttons,
+        onPcButton = onPcButton,
+    )
+
+    sealed interface State {
+        data object Off : State
+        data class Connecting(val target: RemoteTarget) : State
+        data class Connected(val target: RemoteTarget, val pcName: String, val rttMs: Int = -1, val fps: Int = 0) : State
+        data class Failed(val target: RemoteTarget, val message: String) : State
+    }
+
+    private val _state = MutableStateFlow<State>(State.Off)
+    val state: StateFlow<State> = _state.asStateFlow()
+
+    val isConnected get() = _state.value is State.Connected
+
+    private val lock = Object()
+    private val pending = IntArray(width * height)
+    private var hasFrame = false
+    private val audioQueue = ArrayBlockingQueue<ShortArray>(48)
+    @Volatile private var needKeyframe = true
+    @Volatile private var connection: Connection? = null
+    @Volatile private var generation = 0
+
+    private class Connection(val socket: Closeable, val input: InputStream, val output: OutputStream, val lowBandwidth: Boolean)
+
+    /** Se connecte au PC (bloquant : à appeler hors du fil de l'interface). Remplace la connexion en cours. */
+    @SuppressLint("MissingPermission") // BLUETOOTH_CONNECT est demandée par l'écran avant d'arriver ici
+    fun connect(context: Context, target: RemoteTarget) {
+        disconnect(sendEnd = true)
+        val gen = ++generation
+        _state.value = State.Connecting(target)
+        val conn = runCatching {
+            when (target) {
+                is RemoteTarget.Network -> tcp(target.host, target.port, lowBandwidth = false)
+                RemoteTarget.UsbAdb -> tcp("127.0.0.1", RemoteProtocol.TCP_PORT, lowBandwidth = false)
+                is RemoteTarget.Bluetooth -> {
+                    val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+                        ?: error("pas de Bluetooth sur ce téléphone")
+                    val socket: BluetoothSocket = adapter.getRemoteDevice(target.address)
+                        .createRfcommSocketToServiceRecord(RemoteProtocol.BT_SERVICE_UUID)
+                    socket.connect()
+                    Connection(socket, socket.inputStream, BufferedOutputStream(socket.outputStream, 1 shl 15), lowBandwidth = true)
+                }
+            }
+        }.getOrElse {
+            if (gen == generation) _state.value = State.Failed(target, it.message ?: it.javaClass.simpleName)
+            return
+        }
+        val pcName = runCatching { handshake(conn) }.getOrElse {
+            runCatching { conn.socket.close() }
+            if (gen == generation) _state.value = State.Failed(target, it.message ?: "le PC ne répond pas")
+            return
+        }
+        if (gen != generation) { runCatching { conn.socket.close() }; return }
+        connection = conn
+        needKeyframe = true
+        audioQueue.clear()
+        synchronized(lock) { hasFrame = false }
+        _state.value = State.Connected(target, pcName)
+        Thread({ sendLoop(conn, gen) }, "ReBoy-remote-send").apply { priority = Thread.MAX_PRIORITY - 1 }.start()
+        Thread({ receiveLoop(conn, gen) }, "ReBoy-remote-recv").start()
+    }
+
+    private fun tcp(host: String, port: Int, lowBandwidth: Boolean): Connection {
+        val socket = Socket()
+        socket.tcpNoDelay = true
+        socket.connect(InetSocketAddress(host, port), 3000)
+        socket.soTimeout = 0
+        return Connection(socket, socket.getInputStream(), BufferedOutputStream(socket.getOutputStream(), 1 shl 16), lowBandwidth)
+    }
+
+    private fun handshake(conn: Connection): String {
+        conn.output.write(RemoteProtocol.MAGIC)
+        conn.output.write(RemoteProtocol.VERSION)
+        conn.output.flush()
+        val input = DataInputStream(conn.input)
+        val head = ByteArray(6)
+        input.readFully(head)
+        check(head.copyOf(4).contentEquals(RemoteProtocol.MAGIC)) { "ce n'est pas ReBoy Remote" }
+        check(head[4].toInt() == RemoteProtocol.VERSION) { "version différente : mets ReBoy Remote à jour sur le PC" }
+        val name = ByteArray(head[5].toInt() and 0xff)
+        input.readFully(name)
+        return String(name, Charsets.UTF_8).ifBlank { "PC" }
+    }
+
+    /**
+     * Arrête le mode Remote (l'image revient sur le téléphone). Ne bloque pas : le message de fin
+     * et la fermeture se font sur un autre fil (Android interdit le réseau sur le fil de l'interface).
+     */
+    fun disconnect(sendEnd: Boolean = true) {
+        generation++
+        val conn = connection
+        connection = null
+        synchronized(lock) { lock.notifyAll() }
+        if (_state.value !is State.Off) _state.value = State.Off
+        if (conn == null) return
+        releasePcButtons()
+        Thread({
+            if (sendEnd) runCatching {
+                synchronized(conn.output) {
+                    writeMessage(conn.output, RemoteProtocol.MSG_END, ByteArray(0))
+                    conn.output.flush()
+                }
+            }
+            runCatching { conn.socket.close() }
+        }, "ReBoy-remote-close").start()
+    }
+
+    // ---- Appelé par la boucle d'émulation ----
+
+    /** Nouvelle image complète de la console (ARGB). On ne garde que la dernière. */
+    fun submitFrame(argb: IntArray) {
+        if (connection == null) return
+        synchronized(lock) {
+            System.arraycopy(argb, 0, pending, 0, pending.size) // NDS : l'écran du haut = première moitié
+            hasFrame = true
+            lock.notify()
+        }
+    }
+
+    /** Variante sans copie intermédiaire : [fill] écrit l'image (ARGB, width × height) directement. */
+    fun submitFrame(fill: (IntArray) -> Unit) {
+        if (connection == null) return
+        synchronized(lock) {
+            fill(pending)
+            hasFrame = true
+            lock.notify()
+        }
+    }
+
+    fun submitAudio(samples: ShortArray) {
+        if (connection == null) return
+        if (!audioQueue.offer(samples)) {
+            audioQueue.poll()
+            audioQueue.offer(samples)
+        }
+        synchronized(lock) { lock.notify() }
+    }
+
+    // ---- Envoi ----
+
+    private fun sendLoop(conn: Connection, gen: Int) {
+        val deflater = Deflater(1)
+        val work = IntArray(width * height)
+        val cur = ByteArray(width * height * 2)
+        val prev = ByteArray(width * height * 2)
+        val delta = ByteArray(width * height * 2)
+        var packed = ByteArray(64 * 1024)
+        var seq = 0
+        var lastPing = 0L
+        var frames = 0
+        var second = System.nanoTime()
+        try {
+            writeMessage(conn.output, RemoteProtocol.MSG_SESSION, sessionPayload(conn.lowBandwidth))
+            conn.output.flush()
+            while (gen == generation) {
+                var frameReady: Boolean
+                synchronized(lock) {
+                    if (!hasFrame && audioQueue.isEmpty()) lock.wait(100)
+                    frameReady = hasFrame
+                    if (frameReady) {
+                        System.arraycopy(pending, 0, work, 0, work.size)
+                        hasFrame = false
+                    }
+                }
+                if (gen != generation) break
+                synchronized(conn.output) {
+                    // Le son d'abord : un trou dans le son s'entend plus qu'une image en retard
+                    while (true) {
+                        val chunk = audioQueue.poll() ?: break
+                        writeMessage(conn.output, RemoteProtocol.MSG_AUDIO, audioBytes(chunk, conn.lowBandwidth))
+                    }
+                    val now = System.nanoTime()
+                    if (now - lastPing > 500_000_000L) {
+                        lastPing = now
+                        val st = _state.value as? State.Connected
+                        val rttUs = if (st != null && st.rttMs >= 0) st.rttMs * 1000 else 0
+                        val p = ByteArray(12)
+                        putLong(p, 0, now)
+                        putInt(p, 8, rttUs)
+                        writeMessage(conn.output, RemoteProtocol.MSG_PING, p)
+                    }
+                    if (frameReady) {
+                        for (i in work.indices) {
+                            val c = work[i]
+                            val v = ((c shr 8) and 0xF800) or ((c shr 5) and 0x07E0) or ((c shr 3) and 0x001F)
+                            cur[2 * i] = v.toByte()
+                            cur[2 * i + 1] = (v shr 8).toByte()
+                        }
+                        val key = needKeyframe || seq % 300 == 0
+                        val input = if (key) cur else {
+                            for (i in cur.indices) delta[i] = (cur[i].toInt() xor prev[i].toInt()).toByte()
+                            delta
+                        }
+                        needKeyframe = false
+                        System.arraycopy(cur, 0, prev, 0, cur.size)
+                        deflater.reset()
+                        deflater.setInput(input)
+                        deflater.finish()
+                        var n = 5
+                        while (!deflater.finished()) {
+                            if (n == packed.size) packed = packed.copyOf(packed.size * 2)
+                            n += deflater.deflate(packed, n, packed.size - n)
+                        }
+                        packed[0] = if (key) RemoteProtocol.VIDEO_KEYFRAME.toByte() else 0
+                        putInt(packed, 1, seq++)
+                        writeMessage(conn.output, RemoteProtocol.MSG_VIDEO, packed, n)
+                        frames++
+                    }
+                    conn.output.flush()
+                }
+                val now = System.nanoTime()
+                if (now - second >= 1_000_000_000L) {
+                    val fps = frames
+                    frames = 0
+                    second = now
+                    _state.compareAndSetConnected(gen) { it.copy(fps = fps) }
+                }
+            }
+        } catch (e: Exception) {
+            Log.i(TAG, "envoi arrêté : ${e.message}")
+            lost(conn, gen, e)
+        } finally {
+            deflater.end()
+        }
+    }
+
+    private fun sessionPayload(lowBandwidth: Boolean): ByteArray {
+        val title = gameTitle.toByteArray(Charsets.UTF_8).let { if (it.size > 1000) it.copyOf(1000) else it }
+        val p = ByteArray(12 + title.size)
+        p[0] = kind.toByte()
+        putShort(p, 1, width)
+        putShort(p, 3, height)
+        putInt(p, 5, if (lowBandwidth) 24_000 else 48_000)
+        p[9] = if (lowBandwidth) 1 else 2
+        putShort(p, 10, title.size)
+        System.arraycopy(title, 0, p, 12, title.size)
+        return p
+    }
+
+    /** Stéréo 48 kHz ; en Bluetooth, mono 24 kHz (4 fois moins de données). */
+    private fun audioBytes(s: ShortArray, lowBandwidth: Boolean): ByteArray {
+        if (!lowBandwidth) {
+            val out = ByteArray(s.size * 2)
+            for (i in s.indices) {
+                out[2 * i] = s[i].toInt().toByte()
+                out[2 * i + 1] = (s[i].toInt() shr 8).toByte()
+            }
+            return out
+        }
+        val frames = s.size / 4
+        val out = ByteArray(frames * 2)
+        for (i in 0 until frames) {
+            val v = (s[4 * i] + s[4 * i + 1] + s[4 * i + 2] + s[4 * i + 3]) / 4
+            out[2 * i] = v.toByte()
+            out[2 * i + 1] = (v shr 8).toByte()
+        }
+        return out
+    }
+
+    // ---- Réception ----
+
+    private fun receiveLoop(conn: Connection, gen: Int) {
+        val input = DataInputStream(conn.input)
+        var mask = 0
+        try {
+            while (gen == generation) {
+                val kind = input.readUnsignedByte()
+                val len = Integer.reverseBytes(input.readInt())
+                if (len < 0 || len > 1 shl 20) error("message invalide")
+                val payload = ByteArray(len)
+                input.readFully(payload)
+                when (kind) {
+                    RemoteProtocol.MSG_PONG -> if (len >= 8) {
+                        val rttMs = ((System.nanoTime() - getLong(payload, 0)) / 1_000_000L).toInt()
+                        _state.compareAndSetConnected(gen) { it.copy(rttMs = rttMs) }
+                    }
+                    RemoteProtocol.MSG_BUTTONS -> if (len >= 2) {
+                        val m = (payload[0].toInt() and 0xff) or ((payload[1].toInt() and 0xff) shl 8)
+                        val changed = m xor mask
+                        mask = m
+                        EmuButton.entries.forEachIndexed { i, b ->
+                            if (changed and (1 shl i) != 0 && b in buttons) onPcButton(b, m and (1 shl i) != 0)
+                        }
+                    }
+                    RemoteProtocol.MSG_KEYFRAME -> needKeyframe = true
+                }
+            }
+        } catch (e: Exception) {
+            lost(conn, gen, e)
+        }
+    }
+
+    private fun lost(conn: Connection, gen: Int, e: Exception) {
+        if (gen != generation) return
+        generation++
+        connection = null
+        runCatching { conn.socket.close() }
+        val target = (_state.value as? State.Connected)?.target
+        _state.value = if (target != null) State.Failed(target, "connexion perdue") else State.Off
+        Log.i(TAG, "connexion perdue : ${e.message}")
+        releasePcButtons()
+    }
+
+    private fun releasePcButtons() {
+        buttons.forEach { onPcButton(it, false) }
+    }
+
+    fun release() = disconnect(sendEnd = true)
+
+    private inline fun MutableStateFlow<State>.compareAndSetConnected(gen: Int, f: (State.Connected) -> State.Connected) {
+        while (gen == generation) {
+            val cur = value as? State.Connected ?: return
+            if (compareAndSet(cur, f(cur))) return
+        }
+    }
+
+    private companion object {
+        const val TAG = "ReBoyRemote"
+
+        fun writeMessage(out: OutputStream, kind: Int, payload: ByteArray, length: Int = payload.size) {
+            val head = ByteArray(5)
+            head[0] = kind.toByte()
+            putInt(head, 1, length)
+            out.write(head)
+            out.write(payload, 0, length)
+        }
+
+        fun putShort(b: ByteArray, at: Int, v: Int) {
+            b[at] = v.toByte(); b[at + 1] = (v shr 8).toByte()
+        }
+
+        fun putInt(b: ByteArray, at: Int, v: Int) {
+            for (i in 0 until 4) b[at + i] = (v shr (8 * i)).toByte()
+        }
+
+        fun putLong(b: ByteArray, at: Int, v: Long) {
+            for (i in 0 until 8) b[at + i] = (v shr (8 * i)).toByte()
+        }
+
+        fun getLong(b: ByteArray, at: Int): Long {
+            var v = 0L
+            for (i in 7 downTo 0) v = (v shl 8) or (b[at + i].toLong() and 0xff)
+            return v
+        }
+    }
+}

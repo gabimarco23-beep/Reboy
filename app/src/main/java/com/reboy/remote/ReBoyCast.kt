@@ -44,6 +44,7 @@ import java.nio.ByteOrder
 /** true quand l'interface est affichée sur le PC (écran virtuel), et non sur le téléphone. */
 val LocalCastScreen = staticCompositionLocalOf { false }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 private object KeyboardInputMode : InputModeManager {
     override val inputMode: InputMode get() = InputMode.Keyboard
     override fun requestInputMode(inputMode: InputMode): Boolean = inputMode == InputMode.Keyboard

@@ -66,8 +66,8 @@ class SettingsRepository(context: Context) {
         parseProfiles(prefs[profilesKey]).ifEmpty { listOf(Profile(Profile.DEFAULT_ID, "Joueur 1")) }
     }.distinctUntilChanged()
 
-    suspend fun addProfile(name: String, avatar: Int): Profile {
-        val profile = Profile(UUID.randomUUID().toString(), name.trim().ifBlank { "Joueur" }, avatar)
+    suspend fun addProfile(name: String, avatar: Int, photo: String? = null): Profile {
+        val profile = Profile(UUID.randomUUID().toString(), name.trim().ifBlank { "Joueur" }, avatar, photo)
         store.edit { it[profilesKey] = writeProfiles(currentProfiles(it) + profile) }
         return profile
     }
@@ -98,12 +98,18 @@ class SettingsRepository(context: Context) {
             val arr = JSONArray(json)
             (0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
-                Profile(o.getString("id"), o.getString("name"), o.optInt("avatar", 0))
+                Profile(
+                    o.getString("id"), o.getString("name"), o.optInt("avatar", 0),
+                    o.optString("photo").takeIf { it.isNotBlank() && it != "null" },
+                )
             }
         }.getOrDefault(emptyList())
     }
 
     private fun writeProfiles(list: List<Profile>): String = JSONArray().apply {
-        list.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("avatar", it.avatar)) }
+        list.forEach { put(
+                JSONObject().put("id", it.id).put("name", it.name).put("avatar", it.avatar)
+                    .put("photo", it.photo ?: JSONObject.NULL),
+            ) }
     }.toString()
 }

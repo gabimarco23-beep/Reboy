@@ -1,6 +1,21 @@
 package com.reboy.ui.components
 
 import android.net.Uri
+import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
+import android.media.MediaPlayer
+import android.view.Surface
+import android.view.TextureView
+import android.widget.ImageView
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -145,12 +160,106 @@ private fun StarsBackground() {
     }
 }
 
+/** Fond perso : image fixe (zoom lent), GIF / WebP animé, ou vidéo en boucle sans le son. */
 @Composable
 private fun CustomImageBackground(uri: Uri?) {
+    if (uri == null) return
+    val context = LocalContext.current
+    val mime = remember(uri) { runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty() }
+    when {
+        mime.startsWith("video/") -> VideoBackground(uri)
+        mime == "image/gif" || mime == "image/webp" -> AnimatedImageBackground(uri)
+        else -> StaticImageBackground(uri)
+    }
+}
+
+@Composable
+private fun StaticImageBackground(uri: Uri) {
     val image by rememberUriImage(uri, maxSize = 1600)
     val elapsed = rememberElapsedMillis()
     image?.let {
         val zoom = 1.05f + sin(elapsed / 6000.0).toFloat() * 0.05f
         Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().scale(zoom))
     }
+}
+
+@Composable
+private fun AnimatedImageBackground(uri: Uri) {
+    val context = LocalContext.current
+    val drawable by produceState<Drawable?>(null, uri) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                ImageDecoder.decodeDrawable(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+                    val longest = maxOf(info.size.width, info.size.height)
+                    if (longest > 1280) decoder.setTargetSampleSize(longest / 1280 + 1)
+                }
+            }.getOrNull()
+        }
+    }
+    val d = drawable
+    if (d != null) {
+        AndroidView(
+            factory = { ImageView(it).apply { scaleType = ImageView.ScaleType.CENTER_CROP } },
+            update = { view ->
+                if (view.drawable !== d) {
+                    view.setImageDrawable(d)
+                    (d as? AnimatedImageDrawable)?.apply {
+                        repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+                        start()
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        DisposableEffect(d) { onDispose { (d as? AnimatedImageDrawable)?.stop() } }
+    }
+}
+
+@Composable
+private fun VideoBackground(uri: Uri) {
+    val player = remember(uri) { MediaPlayer() }
+    DisposableEffect(player) { onDispose { runCatching { player.release() } } }
+    AndroidView(
+        factory = { ctx ->
+            TextureView(ctx).apply {
+                val texture = this
+                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                        runCatching {
+                            player.reset()
+                            player.setDataSource(ctx, uri)
+                            player.setSurface(Surface(st))
+                            player.isLooping = true
+                            player.setVolume(0f, 0f)
+                            player.setOnVideoSizeChangedListener { _, vw, vh -> centerCrop(texture, vw, vh) }
+                            player.setOnPreparedListener { it.start() }
+                            player.prepareAsync()
+                        }
+                    }
+
+                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                        runCatching { centerCrop(texture, player.videoWidth, player.videoHeight) }
+                    }
+
+                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                        runCatching { player.reset() }
+                        return true
+                    }
+
+                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                }
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+    )
+}
+
+/** Remplit l'écran avec la vidéo sans la déformer (les bords qui dépassent sont coupés). */
+private fun centerCrop(view: TextureView, videoW: Int, videoH: Int) {
+    if (videoW <= 0 || videoH <= 0 || view.width == 0 || view.height == 0) return
+    val vw = view.width.toFloat()
+    val vh = view.height.toFloat()
+    val scale = maxOf(vw / videoW, vh / videoH)
+    val matrix = Matrix().apply { setScale(videoW * scale / vw, videoH * scale / vh, vw / 2f, vh / 2f) }
+    view.setTransform(matrix)
 }

@@ -16,6 +16,13 @@ object InputHub {
     @Volatile
     var interceptor: ((KeyEvent) -> Boolean)? = null
 
+    /**
+     * Raccourcis d'un écran (Start, Select, L, R du mode ReBoy). Reçus même quand aucun élément
+     * n'a le focus, par exemple juste après un toucher ou au retour d'une partie.
+     */
+    @Volatile
+    var shortcuts: ((KeyEvent) -> Boolean)? = null
+
     fun isGamepadConnected(context: Context): Boolean {
         val manager = context.getSystemService(Context.INPUT_SERVICE) as InputManager
         return manager.inputDeviceIds.any { id ->

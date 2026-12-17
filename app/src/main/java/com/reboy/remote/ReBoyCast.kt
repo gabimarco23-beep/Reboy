@@ -245,13 +245,11 @@ object ReBoyCast {
                     }
                 }
             }
-            // Parent avec son propre identifiant : la sauvegarde d'état de Compose est rangée sous
-            // l'identifiant du parent, qui serait sinon le même que celui de l'écran du téléphone.
-            val frame = android.widget.FrameLayout(context).apply {
-                id = android.view.View.generateViewId()
-                addView(view)
-            }
-            setContentView(frame)
+            // Identifiant propre à cette vue : Compose range sa sauvegarde d'état sous l'identifiant de
+            // la ComposeView ; sans lui, la clé serait la même que celle de l'écran du téléphone
+            // (« SaveableStateRegistry:-1 ») et Android refuse la deuxième : l'appli plantait.
+            view.id = android.view.View.generateViewId()
+            setContentView(view)
             window?.decorView?.let { decor ->
                 decor.setViewTreeLifecycleOwner(owner)
                 decor.setViewTreeViewModelStoreOwner(owner)

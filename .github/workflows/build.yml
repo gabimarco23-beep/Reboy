@@ -2,9 +2,11 @@ name: Construire l'APK
 
 on:
   push:
-    branches: [ main ]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -23,9 +25,24 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk ReBoy.apk
 
-      - name: Publier l'APK
+      - name: Publier l'APK (artefact)
         uses: actions/upload-artifact@v4
         with:
           name: ReBoy-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: ReBoy.apk
+
+      # Lien de téléchargement direct, à ouvrir depuis le téléphone :
+      # https://github.com/<propriétaire>/Reboy/releases/tag/dernier-apk
+      - name: Mettre à jour la version « dernier-apk »
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete dernier-apk --yes --cleanup-tag || true
+          gh release create dernier-apk ReBoy.apk \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "ReBoy, dernier APK (${GITHUB_REF_NAME})" \
+            --notes "APK de test compilé automatiquement depuis la branche ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::7}). Ouvre ce lien sur ton téléphone, télécharge ReBoy.apk et installe-le."

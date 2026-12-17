@@ -60,6 +60,7 @@ fun ReBoyNavHost(nav: NavHostController = rememberNavController()) {
     val view = LocalView.current
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
     LaunchedEffect(route) {
+        if (casting) return@LaunchedEffect // écran du PC : ne pas toucher aux barres du téléphone
         val window = view.context.findActivity()?.window ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, view)
         if (route == Routes.REBOY || route == Routes.GAME) {

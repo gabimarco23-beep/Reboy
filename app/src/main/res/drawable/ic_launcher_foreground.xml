@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Logo ReBoy : un R en pixels, noir sur blanc -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#000000"
+        android:pathData="M39,33h6v6h-6zM45,33h6v6h-6zM51,33h6v6h-6zM57,33h6v6h-6zM39,39h6v6h-6zM63,39h6v6h-6zM39,45h6v6h-6zM63,45h6v6h-6zM39,51h6v6h-6zM45,51h6v6h-6zM51,51h6v6h-6zM57,51h6v6h-6zM39,57h6v6h-6zM51,57h6v6h-6zM39,63h6v6h-6zM57,63h6v6h-6zM39,69h6v6h-6zM63,69h6v6h-6z" />
+</vector>

@@ -1,0 +1,337 @@
+package com.reboy.ui.settings
+
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.reboy.R
+import com.reboy.core.Platform
+import com.reboy.core.Profile
+import com.reboy.data.BackgroundStyle
+import com.reboy.data.GeneralSettings
+import com.reboy.data.StartInterface
+import com.reboy.ui.components.ActionRow
+import com.reboy.ui.components.ChoiceRow
+import com.reboy.ui.components.InfoRow
+import com.reboy.ui.components.ProfileAvatar
+import com.reboy.ui.components.SectionHeader
+import com.reboy.ui.components.StepperRow
+import com.reboy.ui.components.ToggleRow
+import com.reboy.ui.components.label
+import com.reboy.ui.components.reboyFocus
+import com.reboy.ui.navigation.rememberApp
+import com.reboy.ui.theme.ReBoyColors
+import com.reboy.util.AppLanguage
+import kotlinx.coroutines.launch
+
+/**
+ * Paramètres. Même contenu dans l'interface simple et dans le mode ReBoy ([immersive] = fond transparent).
+ * Sections : général, profils, bibliothèque, sauvegardes, GBA, GBC, NDS, jeu, à propos.
+ */
+@Composable
+fun SettingsScreen(initialSection: String, gameId: String?, immersive: Boolean, onBack: () -> Unit) {
+    var section by rememberSaveable(initialSection, gameId) { mutableStateOf(initialSection) }
+    val goBack: () -> Unit = { if (section.isNotEmpty() && section != initialSection) section = "" else onBack() }
+    BackHandler(onBack = goBack)
+
+    val app = rememberApp()
+    val games by app.library.games.collectAsStateWithLifecycle()
+    val game = gameId?.let { id -> games.firstOrNull { it.id == id } }
+
+    val title = when (section) {
+        "general" -> stringResource(R.string.settings_general)
+        "profiles" -> stringResource(R.string.profiles)
+        "library" -> stringResource(R.string.library)
+        "saves" -> stringResource(R.string.saves)
+        "about" -> stringResource(R.string.about)
+        "game" -> game?.title ?: stringResource(R.string.game_settings)
+        else -> Platform.fromId(section)?.let { stringResource(R.string.settings_console, it.displayName) }
+            ?: stringResource(R.string.settings)
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .then(if (immersive) Modifier else Modifier.background(Color.Black).safeDrawingPadding()),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White) }
+                Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
+            }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                Column(
+                    Modifier
+                        .widthIn(max = 760.dp)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 8.dp)
+                        .focusGroup(),
+                ) {
+                    when (section) {
+                        "general" -> GeneralSection()
+                        "profiles" -> ProfilesSection()
+                        "library" -> LibrarySection()
+                        "saves" -> SavesSection()
+                        "about" -> AboutSection()
+                        "game" -> if (game != null) GameSettingsContent(game) else Text(stringResource(R.string.game_not_found), color = ReBoyColors.Muted)
+                        else -> {
+                            val platform = Platform.fromId(section)
+                            if (platform != null) ConsoleSettingsContent(platform) else RootSection(onOpen = { section = it })
+                        }
+                    }
+                    Spacer(Modifier.padding(24.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RootSection(onOpen: (String) -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    SectionHeader(stringResource(R.string.settings_general))
+    Box(Modifier.focusRequester(first)) {
+        ActionRow(stringResource(R.string.settings_general), stringResource(R.string.settings_general_hint), Icons.Filled.Tune) { onOpen("general") }
+    }
+    ActionRow(stringResource(R.string.profiles), stringResource(R.string.profiles_hint), Icons.Filled.Person) { onOpen("profiles") }
+    ActionRow(stringResource(R.string.library), stringResource(R.string.library_hint), Icons.Filled.FolderOpen) { onOpen("library") }
+    ActionRow(stringResource(R.string.saves), stringResource(R.string.saves_hint), Icons.Filled.Save) { onOpen("saves") }
+    SectionHeader(stringResource(R.string.consoles))
+    Platform.entries.forEach { p ->
+        ActionRow(stringResource(R.string.settings_console, p.displayName), stringResource(R.string.console_hint), Icons.Filled.SportsEsports) { onOpen(p.id) }
+    }
+    SectionHeader("")
+    ActionRow(stringResource(R.string.about), null, Icons.Filled.Info) { onOpen("about") }
+}
+
+@Composable
+private fun GeneralSection() {
+    val app = rememberApp()
+    val scope = rememberCoroutineScope()
+    val g by app.settings.general.collectAsStateWithLifecycle(GeneralSettings())
+    val update: ((GeneralSettings) -> GeneralSettings) -> Unit = { t -> scope.launch { app.settings.updateGeneral(t) } }
+    val context = LocalContext.current
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            update { it.copy(background = BackgroundStyle.CUSTOM_IMAGE, customBackgroundUri = uri.toString()) }
+        }
+    }
+
+    SectionHeader(stringResource(R.string.section_sound))
+    StepperRow(stringResource(R.string.volume), g.masterVolume, 0..100, step = 5, format = { "$it %" }) { v -> update { it.copy(masterVolume = v) } }
+    ToggleRow(stringResource(R.string.mute), g.muted) { v -> update { it.copy(muted = v) } }
+    ToggleRow(stringResource(R.string.ui_sounds), g.uiSounds) { v -> update { it.copy(uiSounds = v) } }
+    ToggleRow(stringResource(R.string.play_in_background), g.playInBackground) { v -> update { it.copy(playInBackground = v) } }
+
+    SectionHeader(stringResource(R.string.section_display))
+    ChoiceRow(stringResource(R.string.settings_language), AppLanguage.entries, AppLanguage.current(), { stringResource(it.label) }) { AppLanguage.apply(it) }
+    ChoiceRow(stringResource(R.string.settings_start_interface), StartInterface.entries, g.startInterface, { stringResource(it.label()) }) { v -> update { it.copy(startInterface = v) } }
+    ChoiceRow(stringResource(R.string.background), BackgroundStyle.entries, g.background, { stringResource(it.label()) }) { v ->
+        if (v == BackgroundStyle.CUSTOM_IMAGE && g.customBackgroundUri == null) imagePicker.launch(arrayOf("image/*"))
+        else update { it.copy(background = v) }
+    }
+    ActionRow(stringResource(R.string.background_choose_image), icon = Icons.Filled.Wallpaper) { imagePicker.launch(arrayOf("image/*")) }
+    ToggleRow(stringResource(R.string.show_fps), g.showFps) { v -> update { it.copy(showFps = v) } }
+
+    SectionHeader(stringResource(R.string.section_controllers))
+    ToggleRow(stringResource(R.string.vibration), g.vibration) { v -> update { it.copy(vibration = v) } }
+    ToggleRow(stringResource(R.string.auto_virtual_pad), g.autoVirtualPad, stringResource(R.string.auto_virtual_pad_hint)) { v -> update { it.copy(autoVirtualPad = v) } }
+}
+
+@Composable
+private fun ProfilesSection() {
+    val app = rememberApp()
+    val scope = rememberCoroutineScope()
+    val g by app.settings.general.collectAsStateWithLifecycle(GeneralSettings())
+    val profiles by app.settings.profiles.collectAsStateWithLifecycle(emptyList())
+    var editing by remember { mutableStateOf<Profile?>(null) }
+    var creating by remember { mutableStateOf(false) }
+
+    SectionHeader(stringResource(R.string.profiles_active))
+    profiles.forEach { p ->
+        val shape = RoundedCornerShape(12.dp)
+        val active = p.id == g.activeProfileId || (profiles.none { it.id == g.activeProfileId } && p == profiles.first())
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 3.dp)
+                .reboyFocus(shape)
+                .background(if (active) Color.White.copy(alpha = 0.12f) else ReBoyColors.Surface, shape)
+                .clickable { scope.launch { app.settings.updateGeneral { it.copy(activeProfileId = p.id) } } }
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ProfileAvatar(p.avatar)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(p.name, color = Color.White, style = MaterialTheme.typography.titleMedium)
+                if (active) Text(stringResource(R.string.profile_in_use), color = ReBoyColors.Muted, style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = { editing = p }) { Text(stringResource(R.string.edit), color = Color.White) }
+        }
+    }
+    ActionRow(stringResource(R.string.profile_add), icon = Icons.Filled.Add) { creating = true }
+
+    if (creating || editing != null) {
+        ProfileDialog(
+            initial = editing,
+            canDelete = editing != null && profiles.size > 1,
+            onSave = { name, avatar ->
+                scope.launch {
+                    val e = editing
+                    if (e != null) app.settings.updateProfile(e.copy(name = name, avatar = avatar))
+                    else app.settings.addProfile(name, avatar)
+                }
+                creating = false; editing = null
+            },
+            onDelete = { editing?.let { p -> scope.launch { app.settings.deleteProfile(p.id) } }; editing = null },
+            onDismiss = { creating = false; editing = null },
+        )
+    }
+}
+
+@Composable
+private fun ProfileDialog(initial: Profile?, canDelete: Boolean, onSave: (String, Int) -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    var avatar by remember { mutableIntStateOf(initial?.avatar ?: 0) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ReBoyColors.Surface,
+        title = { Text(stringResource(if (initial == null) R.string.profile_add else R.string.profile_edit)) },
+        text = {
+            Column {
+                OutlinedTextField(name, { name = it.take(24) }, label = { Text(stringResource(R.string.profile_name)) }, singleLine = true)
+                Spacer(Modifier.padding(8.dp))
+                Text(stringResource(R.string.profile_avatar), color = ReBoyColors.Muted)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                    (0 until Profile.AVATAR_COUNT).forEach { i ->
+                        Box(
+                            Modifier
+                                .background(if (i == avatar) Color.White.copy(alpha = 0.3f) else Color.Transparent, RoundedCornerShape(50))
+                                .clickable { avatar = i }
+                                .padding(3.dp),
+                        ) { ProfileAvatar(i, size = 30.dp) }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(name, avatar) }, enabled = name.isNotBlank()) { Text(stringResource(R.string.save), color = Color.White) }
+        },
+        dismissButton = {
+            Row {
+                if (canDelete) TextButton(onClick = onDelete) { Icon(Icons.Filled.Delete, null, tint = Color.White); Text(stringResource(R.string.delete), color = Color.White) }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = Color.White) }
+            }
+        },
+    )
+}
+
+@Composable
+private fun LibrarySection() {
+    val app = rememberApp()
+    val scope = rememberCoroutineScope()
+    var pickFor by remember { mutableStateOf<Platform?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val p = pickFor
+        if (uri != null && p != null) scope.launch { app.library.addFolder(p, uri) }
+    }
+    val games by app.library.games.collectAsStateWithLifecycle()
+
+    Platform.entries.forEach { platform ->
+        val folders by app.library.folders(platform).collectAsStateWithLifecycle(emptySet())
+        SectionHeader("${platform.displayName} · ${stringResource(R.string.games_count, games.count { it.platform == platform })}")
+        folders.forEach { folder ->
+            val label = android.net.Uri.decode(folder).substringAfterLast(':').ifBlank { folder }
+            ActionRow(label, stringResource(R.string.folder_remove_hint), Icons.Filled.Delete) {
+                scope.launch { app.library.removeFolder(platform, folder) }
+            }
+        }
+        ActionRow(stringResource(R.string.add_folder_for, platform.displayName), icon = Icons.Filled.Add) {
+            pickFor = platform; picker.launch(null)
+        }
+    }
+    SectionHeader("")
+    ActionRow(stringResource(R.string.rescan), icon = Icons.Filled.Refresh) { scope.launch { app.library.refresh() } }
+}
+
+@Composable
+private fun SavesSection() {
+    val app = rememberApp()
+    val scope = rememberCoroutineScope()
+    val g by app.settings.general.collectAsStateWithLifecycle(GeneralSettings())
+    ToggleRow(stringResource(R.string.auto_save_on_exit), g.autoSaveOnExit, stringResource(R.string.auto_save_on_exit_hint)) { v ->
+        scope.launch { app.settings.updateGeneral { it.copy(autoSaveOnExit = v) } }
+    }
+    SectionHeader(stringResource(R.string.saves_location))
+    Text(stringResource(R.string.saves_location_hint), color = ReBoyColors.Muted, modifier = Modifier.padding(horizontal = 4.dp))
+    Spacer(Modifier.padding(6.dp))
+    Text(stringResource(R.string.saves_export_hint), color = ReBoyColors.Muted, modifier = Modifier.padding(horizontal = 4.dp))
+}
+
+@Composable
+private fun AboutSection() {
+    InfoRow(stringResource(R.string.app_name), "0.1.0")
+    InfoRow(stringResource(R.string.license), "GPL-3.0")
+    SectionHeader(stringResource(R.string.engines))
+    Platform.entries.forEach { InfoRow(it.displayName, it.plannedEngine) }
+    SectionHeader("")
+    Text(stringResource(R.string.about_text), color = ReBoyColors.Muted, modifier = Modifier.padding(horizontal = 4.dp))
+}

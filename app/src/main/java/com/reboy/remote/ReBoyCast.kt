@@ -211,12 +211,21 @@ object ReBoyCast {
             KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> KeyEvent.KEYCODE_BACK
             else -> event.keyCode
         }
+        val e = KeyEvent(event.downTime, event.eventTime, event.action, code, event.repeatCount, event.metaState)
+        // Une fenêtre ouverte par-dessus l'interface (boîte de dialogue : profil, renommer, mise à jour…)
+        // reçoit les touches à la place de l'écran principal, retour compris (il la ferme).
+        val top = topWindow()
+        if (top != null && top !== presentation?.window?.decorView) {
+            if (code == KeyEvent.KEYCODE_BACK) return top.dispatchKeyEvent(e)
+            val inner = findCompose(top) ?: return top.dispatchKeyEvent(e)
+            focus(inner)
+            return inner.dispatchKeyEvent(e)
+        }
         if (code == KeyEvent.KEYCODE_BACK) {
             if (event.action == KeyEvent.ACTION_UP) back()
             return true
         }
         val target = focusCompose() ?: return false
-        val e = KeyEvent(event.downTime, event.eventTime, event.action, code, event.repeatCount, event.metaState)
         return target.dispatchKeyEvent(e)
     }
 
@@ -225,13 +234,35 @@ object ReBoyCast {
      * ComposeView) a le focus. L'écran virtuel n'est jamais touché : on lui donne le focus nous-mêmes.
      */
     private fun focusCompose(): android.view.View? {
-        val inner = composeView?.getChildAt(0) ?: return null
-        if (!inner.isFocused) {
-            inner.isFocusable = true
-            inner.isFocusableInTouchMode = true
-            inner.requestFocus()
-        }
+        val inner = composeView?.let { findCompose(it) } ?: return null
+        focus(inner)
         return inner
+    }
+
+    private fun focus(v: android.view.View) {
+        if (!v.isFocused) {
+            v.isFocusable = true
+            v.isFocusableInTouchMode = true
+            v.requestFocus()
+        }
+    }
+
+    /** La vue interne de Compose (AndroidComposeView) sous [root]. */
+    private fun findCompose(root: android.view.View): android.view.View? {
+        if (root.javaClass.name.endsWith("AndroidComposeView")) return root
+        if (root is android.view.ViewGroup) {
+            for (i in 0 until root.childCount) findCompose(root.getChildAt(i))?.let { return it }
+        }
+        return null
+    }
+
+    /** Fenêtre la plus haute affichée sur l'écran du PC (la dernière ouverte). */
+    private fun topWindow(): android.view.View? {
+        val id = display?.display?.displayId ?: return null
+        return runCatching {
+            android.view.inspector.WindowInspector.getGlobalWindowViews()
+                .lastOrNull { it.isAttachedToWindow && it.isShown && it.display?.displayId == id }
+        }.getOrNull()
     }
 
     /** Retour : géré par la navigation de l'interface. Jamais de fermeture de l'appli depuis la manette. */

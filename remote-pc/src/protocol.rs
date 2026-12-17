@@ -118,6 +118,7 @@ impl SessionInfo {
             0 => "GBA",
             1 => "GBC",
             2 => "NDS",
+            3 => "ReBoy",
             _ => "?",
         }
     }

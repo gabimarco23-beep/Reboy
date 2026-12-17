@@ -75,7 +75,11 @@ fn main() {
 
         let title = match &connected {
             Some(c) => {
-                let game = c.session.as_ref().map(|s| format!("{} ({})", s.title, s.platform_name())).unwrap_or_else(|| "menu".into());
+                let game = match c.session.as_ref() {
+                    Some(s) if s.platform == 3 => "interface ReBoy".to_string(),
+                    Some(s) => format!("{} ({})", s.title, s.platform_name()),
+                    None => "menu".into(),
+                };
                 let ms = c.rtt_us as f32 / 2000.0;
                 format!("ReBoy Remote · {game} · {} · {} i/s · délai réseau ≈ {ms:.0} ms", c.transport.label(), c.fps)
             }
@@ -175,7 +179,9 @@ fn draw_idle(
         None => {
             t.text(16, y, "En attente du téléphone...", WARN);
             y += 14;
-            t.text(16, y, "Sur le téléphone : menu en jeu > ReBoy Remote.", WHITE);
+            t.text(16, y, "Téléphone : Paramètres > ReBoy sur le PC", WHITE);
+            y += 12;
+            t.text(16, y, "ou, en jeu : menu > ReBoy Remote.", WHITE);
         }
     }
     y += 22;

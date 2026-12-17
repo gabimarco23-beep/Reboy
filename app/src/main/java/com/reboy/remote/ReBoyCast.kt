@@ -1,0 +1,271 @@
+package com.reboy.remote
+
+import android.app.Presentation
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Display
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.ComposeView
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.reboy.core.EmuButton
+import com.reboy.core.Platform
+import com.reboy.input.InputHub
+import com.reboy.ui.navigation.ReBoyNavHost
+import com.reboy.ui.theme.ReBoyTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.nio.ByteOrder
+
+/** true quand l'interface est affichée sur le PC (écran virtuel), et non sur le téléphone. */
+val LocalCastScreen = staticCompositionLocalOf { false }
+
+/** Partie en cours pendant la diffusion : le téléphone (manette) la pilote directement. */
+class CastGame(
+    val platform: Platform,
+    val setButton: (EmuButton, Boolean) -> Unit,
+    /** Écran tactile NDS, en pixels de l'écran du bas (256 × 192). */
+    val touch: (Int, Int, Boolean) -> Unit,
+    val openMenu: () -> Unit,
+    val toggleFastForward: () -> Unit,
+)
+
+/**
+ * Diffusion de tout ReBoy sur le PC (accueil, menus, paramètres et jeux).
+ *
+ * L'appli est dessinée sur un écran virtuel Android (960 × 540) au lieu de l'écran du téléphone ;
+ * chaque image de cet écran part vers ReBoy Remote sur le PC. Le téléphone affiche à la place une
+ * manette : hors jeu elle sert à naviguer (A = valider, B = retour), en jeu elle joue directement
+ * (et pour la NDS, l'écran tactile du bas reste sur le téléphone).
+ */
+object ReBoyCast {
+    const val WIDTH = 960
+    const val HEIGHT = 540
+    private const val DPI = 160
+
+    private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    /** Connexion au PC : image de l'écran virtuel + son des jeux ; le clavier du PC pilote comme la manette. */
+    val session = RemoteSession(
+        kind = 3, width = WIDTH, height = HEIGHT, gameTitle = "ReBoy",
+        buttons = EmuButton.entries,
+    ) { b, p -> main.post { button(b, p) } }
+
+    private val _active = MutableStateFlow(false)
+    /** true pendant la diffusion : l'appli est sur le PC, le téléphone montre la manette. */
+    val active: StateFlow<Boolean> = _active.asStateFlow()
+
+    private val _game = MutableStateFlow<CastGame?>(null)
+    val game: StateFlow<CastGame?> = _game.asStateFlow()
+
+    private var activity: ComponentActivity? = null
+    private var display: VirtualDisplay? = null
+    private var reader: ImageReader? = null
+    private var thread: HandlerThread? = null
+    private var presentation: CastPresentation? = null
+    private var composeView: ComposeView? = null
+    private var watch: Job? = null
+
+    /** Se connecte au PC puis y déplace l'appli. Renvoie true si la diffusion a démarré. */
+    suspend fun start(activity: ComponentActivity, target: RemoteTarget): Boolean {
+        withContext(Dispatchers.IO) { session.connect(activity, target) }
+        if (!session.isConnected) return false
+        show(activity)
+        // Connexion perdue : l'appli revient sur le téléphone
+        watch?.cancel()
+        watch = scope.launch {
+            session.state.collect { if (it !is RemoteSession.State.Connected && _active.value) stop() }
+        }
+        return true
+    }
+
+    private fun show(activity: ComponentActivity) {
+        hide()
+        this.activity = activity
+        val t = HandlerThread("ReBoy-cast").apply { start() }
+        thread = t
+        val r = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 2)
+        reader = r
+        r.setOnImageAvailableListener({ ir ->
+            val image = runCatching { ir.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
+            try {
+                val plane = image.planes[0]
+                val ints = plane.buffer.order(ByteOrder.LITTLE_ENDIAN).asIntBuffer()
+                val stride = plane.rowStride / 4
+                session.submitFrame { dst ->
+                    for (y in 0 until HEIGHT) {
+                        ints.position(y * stride)
+                        ints.get(dst, y * WIDTH, WIDTH)
+                    }
+                    // Mémoire R, G, B, A → entier 0xAABBGGRR ; on veut 0xAARRGGBB
+                    for (i in dst.indices) {
+                        val v = dst[i]
+                        dst[i] = (v and 0xFF00FF00.toInt()) or ((v and 0xFF) shl 16) or ((v ushr 16) and 0xFF)
+                    }
+                }
+            } finally {
+                image.close()
+            }
+        }, Handler(t.looper))
+        val dm = activity.getSystemService(DisplayManager::class.java)
+        val vd = dm.createVirtualDisplay(
+            "ReBoy Remote", WIDTH, HEIGHT, DPI, r.surface,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
+        )
+        display = vd
+        presentation = CastPresentation(activity, vd.display).also { it.show() }
+        _active.value = true
+    }
+
+    /** Arrête la diffusion : l'appli revient sur l'écran du téléphone. */
+    fun stop() {
+        watch?.cancel()
+        watch = null
+        hide()
+        session.disconnect()
+    }
+
+    private fun hide() {
+        _active.value = false
+        _game.value = null
+        runCatching { presentation?.dismiss() }
+        presentation = null
+        composeView = null
+        display?.release()
+        display = null
+        reader?.close()
+        reader = null
+        thread?.quitSafely()
+        thread = null
+        activity = null
+    }
+
+    /** Appelé par l'écran de jeu (sur le PC) quand une partie peut être pilotée, null sinon. */
+    fun setGame(game: CastGame?) {
+        _game.value = game
+    }
+
+    // ---- Manette du téléphone / clavier du PC ----
+
+    /** Une touche de la manette du téléphone (ou du clavier du PC). Fil principal. */
+    fun button(b: EmuButton, pressed: Boolean) {
+        val g = _game.value
+        if (g != null) {
+            g.setButton(b, pressed)
+            return
+        }
+        val code = when (b) {
+            EmuButton.UP -> KeyEvent.KEYCODE_DPAD_UP
+            EmuButton.DOWN -> KeyEvent.KEYCODE_DPAD_DOWN
+            EmuButton.LEFT -> KeyEvent.KEYCODE_DPAD_LEFT
+            EmuButton.RIGHT -> KeyEvent.KEYCODE_DPAD_RIGHT
+            EmuButton.A -> KeyEvent.KEYCODE_BUTTON_A
+            EmuButton.B -> KeyEvent.KEYCODE_BUTTON_B
+            EmuButton.X -> KeyEvent.KEYCODE_BUTTON_X
+            EmuButton.Y -> KeyEvent.KEYCODE_BUTTON_Y
+            EmuButton.L -> KeyEvent.KEYCODE_BUTTON_L1
+            EmuButton.R -> KeyEvent.KEYCODE_BUTTON_R1
+            EmuButton.START -> KeyEvent.KEYCODE_BUTTON_START
+            EmuButton.SELECT -> KeyEvent.KEYCODE_BUTTON_SELECT
+        }
+        key(code, pressed)
+    }
+
+    /** Envoie une touche à l'interface affichée sur le PC (répétition comprise : [repeat] > 0). */
+    fun key(code: Int, pressed: Boolean, repeat: Int = 0) {
+        val now = SystemClock.uptimeMillis()
+        dispatchKey(KeyEvent(now, now, if (pressed) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, code, repeat))
+    }
+
+    /**
+     * Même traitement que MainActivity pour une manette physique : écran de jeu et raccourcis d'abord,
+     * puis A = valider, B = retour, le reste va à l'interface (déplacement du focus).
+     */
+    fun dispatchKey(event: KeyEvent): Boolean {
+        InputHub.interceptor?.let { if (it(event)) return true }
+        InputHub.shortcuts?.let { if (it(event)) return true }
+        val code = when (event.keyCode) {
+            KeyEvent.KEYCODE_BUTTON_A -> KeyEvent.KEYCODE_DPAD_CENTER
+            KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> KeyEvent.KEYCODE_BACK
+            else -> event.keyCode
+        }
+        if (code == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_UP) back()
+            return true
+        }
+        val view = composeView ?: return false
+        if (!view.hasFocus()) view.requestFocus()
+        val e = KeyEvent(event.downTime, event.eventTime, event.action, code, event.repeatCount, event.metaState)
+        return view.dispatchKeyEvent(e)
+    }
+
+    /** Retour : géré par la navigation de l'interface. Jamais de fermeture de l'appli depuis la manette. */
+    private fun back() {
+        val dispatcher = activity?.onBackPressedDispatcher ?: return
+        if (dispatcher.hasEnabledCallbacks()) dispatcher.onBackPressed()
+    }
+
+    /** Fenêtre posée sur l'écran virtuel : toute l'appli ReBoy, comme sur le téléphone. */
+    private class CastPresentation(private val owner: ComponentActivity, display: Display) : Presentation(owner, display) {
+        override fun onCreate(savedInstanceState: Bundle?) {
+            super.onCreate(savedInstanceState)
+            setCancelable(false)
+            val view = ComposeView(context).apply {
+                isFocusable = true
+                isFocusableInTouchMode = true
+                setContent {
+                    CompositionLocalProvider(
+                        LocalCastScreen provides true,
+                        LocalOnBackPressedDispatcherOwner provides owner,
+                        LocalActivityResultRegistryOwner provides owner,
+                    ) {
+                        ReBoyTheme { ReBoyNavHost() }
+                    }
+                }
+            }
+            // Parent avec son propre identifiant : la sauvegarde d'état de Compose est rangée sous
+            // l'identifiant du parent, qui serait sinon le même que celui de l'écran du téléphone.
+            val frame = android.widget.FrameLayout(context).apply {
+                id = android.view.View.generateViewId()
+                addView(view)
+            }
+            setContentView(frame)
+            window?.decorView?.let { decor ->
+                decor.setViewTreeLifecycleOwner(owner)
+                decor.setViewTreeViewModelStoreOwner(owner)
+                decor.setViewTreeSavedStateRegistryOwner(owner)
+                decor.setViewTreeOnBackPressedDispatcherOwner(owner)
+            }
+            composeView = view
+            view.post { view.requestFocus() }
+        }
+
+        @Deprecated("Remplacé par OnBackPressedDispatcher, gardé pour les anciennes versions d'Android")
+        override fun onBackPressed() {
+            // Ne jamais fermer la fenêtre du PC : le retour va à la navigation de l'interface
+            if (owner.onBackPressedDispatcher.hasEnabledCallbacks()) owner.onBackPressedDispatcher.onBackPressed()
+        }
+    }
+}

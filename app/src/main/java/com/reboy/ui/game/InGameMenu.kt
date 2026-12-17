@@ -87,6 +87,7 @@ fun InGameMenu(
     profile: Profile,
     general: GeneralSettings,
     remote: RemoteSession,
+    showRemote: Boolean = true,
     onResume: () -> Unit,
     onSaveState: (Int) -> Unit,
     onLoadState: (Int) -> Unit,
@@ -123,7 +124,7 @@ fun InGameMenu(
                     ActionRow(stringResource(R.string.configure_console, game.platform.displayName), icon = Icons.Filled.SportsEsports) { panel = Panel.CONSOLE }
                     ActionRow(stringResource(R.string.quick_settings), icon = Icons.Filled.Tune) { panel = Panel.QUICK }
                     val remoteState by remote.state.collectAsStateWithLifecycle()
-                    ActionRow(
+                    if (showRemote) ActionRow(
                         stringResource(R.string.remote_title),
                         subtitle = (remoteState as? RemoteSession.State.Connected)?.let { stringResource(R.string.remote_connected, it.pcName) }
                             ?: stringResource(R.string.remote_menu_subtitle),

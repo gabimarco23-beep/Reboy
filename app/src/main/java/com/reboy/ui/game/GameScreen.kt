@@ -65,6 +65,9 @@ import com.reboy.emulator.EmulationLoop
 import com.reboy.emulator.FrameBuffer
 import com.reboy.emulator.LaunchRequest
 import com.reboy.input.InputHub
+import com.reboy.remote.CastGame
+import com.reboy.remote.LocalCastScreen
+import com.reboy.remote.ReBoyCast
 import com.reboy.remote.RemoteSession
 import com.reboy.remote.RemoteTarget
 import com.reboy.ui.components.findActivity
@@ -115,9 +118,11 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
     val audio = remember(game.id) { runCatching { AudioOutput() }.getOrNull() }
     // Mode ReBoy Remote : l'image et le son partent aussi vers le PC ; le clavier du PC joue ici
     val remote = remember(game.id) { RemoteSession(platform, game.title) { b, p -> core.setButton(b, p) } }
+    // Toute l'appli diffusée sur le PC : cet écran y est déjà, le son des jeux part avec l'image
+    val casting = LocalCastScreen.current
     val loop = remember(game.id) {
         EmulationLoop(core, frame, audio) { renderer.submit(it); remote.submitFrame(it) }
-            .also { it.onAudio = remote::submitAudio }
+            .also { it.onAudio = if (casting) ReBoyCast.session::submitAudio else remote::submitAudio }
     }
     val remoteState by remote.state.collectAsStateWithLifecycle()
     val remoteOn = remoteState is RemoteSession.State.Connected
@@ -154,14 +159,14 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
     }
     LaunchedEffect(effective.volume, remoteOn, general.remoteAudioOnPc) {
         // En mode Remote, le son sort du PC : le téléphone se tait (le son continue de rythmer le jeu)
-        audio?.setVolume(if (remoteOn && general.remoteAudioOnPc) 0f else effective.volume)
+        audio?.setVolume(if ((remoteOn || casting) && general.remoteAudioOnPc) 0f else effective.volume)
     }
     LaunchedEffect(effective.console.fastForwardSpeed) {
         loop.fastForwardSpeed = effective.console.fastForwardSpeed
     }
     // Mode Remote resté actif à la dernière partie : on se reconnecte tout seul au même PC
     LaunchedEffect(loaded) {
-        if (!loaded) return@LaunchedEffect
+        if (!loaded || casting) return@LaunchedEffect
         val target = RemoteTarget.parse(app.settings.general.first().remoteLast) ?: return@LaunchedEffect
         if (target is RemoteTarget.Bluetooth && !hasBluetoothPermission(context)) return@LaunchedEffect
         withContext(Dispatchers.IO) { remote.connect(context, target) }
@@ -255,8 +260,29 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
         scope.launch { app.settings.updateConsole(platform) { it.copy(padLayout = done) } }
     }
 
+    // En diffusion, la manette est sur le téléphone et pas sur l'image envoyée au PC
     val showPad = remember(general.autoVirtualPad) {
-        !general.autoVirtualPad || !InputHub.isGamepadConnected(context)
+        !casting && (!general.autoVirtualPad || !InputHub.isGamepadConnected(context))
+    }
+    // En diffusion, le téléphone (manette) pilote la partie tant que le menu est fermé
+    if (casting) {
+        DisposableEffect(core, menuOpen, editingPad, loaded) {
+            if (loaded && !menuOpen && !editingPad) {
+                ReBoyCast.setGame(
+                    CastGame(
+                        platform = platform,
+                        setButton = { b, p -> core.setButton(b, p) },
+                        touch = { x, y, p -> core.touch(x, y, p) },
+                        openMenu = {
+                            EmuButton.entries.forEach { core.setButton(it, false) }
+                            menuOpen = true
+                        },
+                        toggleFastForward = { fastForward = !fastForward },
+                    ),
+                )
+            }
+            onDispose { ReBoyCast.setGame(null) }
+        }
     }
 
     // En portrait, l'image du jeu se place entre les gâchettes et la manette tactile
@@ -396,6 +422,7 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
                 profile = profile,
                 general = general,
                 remote = remote,
+                showRemote = !casting,
                 onResume = { menuOpen = false },
                 onSaveState = { slot ->
                     val ok = core.saveState(app.saves.stateFile(game, profile, slot))

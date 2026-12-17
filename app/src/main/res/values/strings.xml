@@ -199,4 +199,27 @@
         <item quantity="other">%1$d jeux dans ta collection</item>
     </plurals>
     <string name="hint_jump">Sauter</string>
+
+    <!-- Mises à jour intégrées -->
+    <string name="update_section">Mises à jour</string>
+    <string name="update_channel">Mises à jour de ReBoy</string>
+    <string name="update_checking">Recherche d\'une mise à jour…</string>
+    <string name="update_up_to_date">ReBoy est à jour</string>
+    <string name="update_up_to_date_text">Vous avez la dernière version (%1$s).</string>
+    <string name="update_failed">Mise à jour impossible</string>
+    <string name="update_failed_hint">Vérifiez la connexion Internet puis réessayez. (%1$s)</string>
+    <string name="update_available_title">Mise à jour disponible</string>
+    <string name="update_notification_text">ReBoy %1$s est prête. Touchez pour l\'installer.</string>
+    <string name="update_versions">Version installée : %1$s
+Nouvelle version : %2$s</string>
+    <string name="update_keeps_data">Elle s\'installe par-dessus : vos jeux, sauvegardes et réglages sont conservés.</string>
+    <string name="update_allow_install">Autorisez ReBoy à installer des applis dans la page qui s\'est ouverte, puis revenez et touchez Installer.</string>
+    <string name="update_install">Télécharger et installer</string>
+    <string name="update_retry">Réessayer</string>
+    <string name="update_later">Plus tard</string>
+    <string name="update_open_github">Ouvrir sur GitHub</string>
+    <string name="update_check_now">Rechercher une mise à jour</string>
+    <string name="update_auto">Rechercher automatiquement</string>
+    <string name="update_auto_hint">Notification quand une nouvelle version sort</string>
+    <string name="update_installed_version">Version installée</string>
 </resources>

@@ -10,6 +10,9 @@ import com.reboy.emulator.CoreRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import com.reboy.update.UpdateManager
+import com.reboy.update.UpdateWorker
 
 /** Point de départ de l'appli : crée les services partagés par tous les écrans. */
 class ReBoyApp : Application() {
@@ -34,5 +37,9 @@ class ReBoyApp : Application() {
 
         // Vrais moteurs : mGBA (GBA), SameBoy (GBC), melonDS (NDS), s'ils sont dans l'APK
         CoreRegistry.init(this)
+
+        // Mises à jour : vérification au démarrage, puis en arrière-plan toutes les 6 h
+        UpdateWorker.schedule(this)
+        if (UpdateManager.isAutoCheck(this)) appScope.launch { UpdateManager.check(this@ReBoyApp) }
     }
 }

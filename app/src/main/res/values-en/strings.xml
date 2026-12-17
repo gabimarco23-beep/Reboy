@@ -198,4 +198,27 @@
         <item quantity="other">%1$d games in your collection</item>
     </plurals>
     <string name="hint_jump">Skip</string>
+
+    <!-- Mises à jour intégrées -->
+    <string name="update_section">Updates</string>
+    <string name="update_channel">ReBoy updates</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_up_to_date">ReBoy is up to date</string>
+    <string name="update_up_to_date_text">You have the latest version (%1$s).</string>
+    <string name="update_failed">Update failed</string>
+    <string name="update_failed_hint">Check your Internet connection and try again. (%1$s)</string>
+    <string name="update_available_title">Update available</string>
+    <string name="update_notification_text">ReBoy %1$s is ready. Tap to install it.</string>
+    <string name="update_versions">Installed version: %1$s
+New version: %2$s</string>
+    <string name="update_keeps_data">It installs over the current app: your games, saves and settings are kept.</string>
+    <string name="update_allow_install">Allow ReBoy to install apps on the page that opened, then come back and tap Install.</string>
+    <string name="update_install">Download and install</string>
+    <string name="update_retry">Retry</string>
+    <string name="update_later">Later</string>
+    <string name="update_open_github">Open on GitHub</string>
+    <string name="update_check_now">Check for updates</string>
+    <string name="update_auto">Check automatically</string>
+    <string name="update_auto_hint">Notification when a new version is out</string>
+    <string name="update_installed_version">Installed version</string>
 </resources>

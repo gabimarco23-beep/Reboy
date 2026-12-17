@@ -29,6 +29,7 @@ import com.reboy.ui.reboy.ReBoyModeScreen
 import com.reboy.ui.settings.SettingsScreen
 import com.reboy.ui.simple.SimpleHomeScreen
 import com.reboy.ui.splash.SplashScreen
+import com.reboy.update.UpdateDialog
 
 object Routes {
     const val SPLASH = "splash"
@@ -121,5 +122,7 @@ fun ReBoyNavHost(nav: NavHostController = rememberNavController()) {
                 )
             }
         }
+        // Fenêtre « Mise à jour disponible », jamais par-dessus une partie en cours ni l'écran de démarrage
+        if (route != null && route != Routes.GAME && route != Routes.SPLASH) UpdateDialog()
     }
 }

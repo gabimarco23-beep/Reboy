@@ -23,6 +23,18 @@
 - **Moteurs** : avant de compiler, lancer `scripts/fetch-cores.sh` (Linux, macOS ou Git Bash sous Windows). Il télécharge les cœurs libretro déjà compilés pour Android dans `app/src/main/jniLibs/`. Sans eux, l'APK fonctionne avec le moteur de test.
 - **GitHub** : chaque envoi compile l'APK automatiquement, moteurs compris (onglet *Actions*, artefact `ReBoy-debug-apk`).
 
+## Mises à jour intégrées
+
+L'appli vérifie au démarrage, puis toutes les 6 h, si une nouvelle version a été publiée sur GitHub (la release `dernier-apk`, ou celle de la branche d'où vient l'APK). Si oui : notification, puis fenêtre *Mise à jour disponible* qui télécharge l'APK et ouvre l'installateur d'Android. La nouvelle version s'installe **par-dessus** : rien n'est désinstallé, les jeux, sauvegardes et réglages restent. Réglages dans *Paramètres > À propos > Mises à jour*.
+
+Pour que ça marche, chaque APK doit avoir **la même signature**. Le CI signe avec la clé stockée dans les secrets du dépôt (*Settings > Secrets and variables > Actions*) :
+
+- `REBOY_KEYSTORE_B64` : le fichier `reboy.keystore` encodé en base64 (alias `reboy`) ;
+- `REBOY_KEYSTORE_PASSWORD` : son mot de passe ;
+- `REBOY_UPDATE_TOKEN` (seulement si le dépôt est privé) : jeton GitHub en lecture seule (*fine-grained*, ce dépôt uniquement, permission *Contents : Read*), pour que l'appli puisse lire les releases.
+
+Ne perdez pas la clé : avec une autre clé, il faudrait désinstaller l'appli une fois.
+
 ## Organisation du code
 
 ```
@@ -31,6 +43,7 @@ app/src/main/java/com/reboy/
 ├── data/        Réglages, bibliothèque, sauvegardes, BIOS
 ├── emulator/    Contrat moteur (EmulatorCore), moteurs libretro (LibretroCore), boucle de jeu, annuaire, son
 ├── input/       Manettes et touches physiques
+├── update/      Mises à jour intégrées (GitHub, notification, installation)
 ├── ui/
 │   ├── simple/      Interface simple
 │   ├── reboy/       Mode ReBoy (immersif)

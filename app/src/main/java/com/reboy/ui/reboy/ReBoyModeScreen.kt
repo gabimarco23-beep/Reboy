@@ -48,6 +48,7 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Settings
@@ -275,6 +276,7 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
                 onSelect = { tab = it; sideMenu = false; if (it == Tab.SETTINGS) { settingsSection = ""; settingsGameId = null } },
                 onProfiles = { settingsSection = "profiles"; settingsGameId = null; tab = Tab.SETTINGS; sideMenu = false },
                 onExitMode = onExitMode,
+                onCast = { settingsSection = "cast"; settingsGameId = null; tab = Tab.SETTINGS; sideMenu = false },
                 onDismiss = { sideMenu = false },
             )
         }
@@ -381,6 +383,7 @@ private fun SideMenu(
     onSelect: (Tab) -> Unit,
     onProfiles: () -> Unit,
     onExitMode: () -> Unit,
+    onCast: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -408,6 +411,7 @@ private fun SideMenu(
             MenuItem(Icons.AutoMirrored.Filled.ViewList, stringResource(R.string.library), current == Tab.LIBRARY) { onSelect(Tab.LIBRARY) }
             MenuItem(Icons.Filled.Settings, stringResource(R.string.settings), current == Tab.SETTINGS) { onSelect(Tab.SETTINGS) }
             MenuItem(Icons.Filled.Person, stringResource(R.string.profiles), false, onClick = onProfiles)
+            MenuItem(Icons.Filled.Cast, stringResource(R.string.cast_title), false, onClick = onCast)
             Spacer(Modifier.weight(1f))
             MenuItem(Icons.AutoMirrored.Filled.ExitToApp, stringResource(R.string.exit_reboy_mode), false, onClick = onExitMode)
             MenuItem(Icons.Filled.PowerSettingsNew, stringResource(R.string.quit_app), false) { context.findActivity()?.finishAffinity() }

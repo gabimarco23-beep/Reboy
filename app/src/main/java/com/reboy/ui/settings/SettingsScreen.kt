@@ -72,6 +72,8 @@ import com.reboy.data.BackgroundStyle
 import com.reboy.data.GeneralSettings
 import com.reboy.data.StartInterface
 import com.reboy.ui.components.ActionRow
+import com.reboy.ui.cast.CastSetupContent
+import androidx.compose.material.icons.filled.Cast
 import com.reboy.ui.components.ChoiceRow
 import com.reboy.ui.components.InfoRow
 import com.reboy.ui.components.ProfileAvatar
@@ -115,6 +117,7 @@ fun SettingsScreen(initialSection: String, gameId: String?, immersive: Boolean, 
         "library" -> stringResource(R.string.library)
         "saves" -> stringResource(R.string.saves)
         "about" -> stringResource(R.string.about)
+        "cast" -> stringResource(R.string.cast_title)
         "game" -> game?.title ?: stringResource(R.string.game_settings)
         else -> Platform.fromId(section)?.let { stringResource(R.string.settings_console, it.displayName) }
             ?: stringResource(R.string.settings)
@@ -148,6 +151,7 @@ fun SettingsScreen(initialSection: String, gameId: String?, immersive: Boolean, 
                         "library" -> LibrarySection()
                         "saves" -> SavesSection()
                         "about" -> AboutSection()
+                        "cast" -> CastSetupContent()
                         "game" -> if (game != null) GameSettingsContent(game) else Text(stringResource(R.string.game_not_found), color = ReBoyColors.Muted)
                         else -> {
                             val platform = Platform.fromId(section)
@@ -172,6 +176,7 @@ private fun RootSection(onOpen: (String) -> Unit) {
     ActionRow(stringResource(R.string.profiles), stringResource(R.string.profiles_hint), Icons.Filled.Person) { onOpen("profiles") }
     ActionRow(stringResource(R.string.library), stringResource(R.string.library_hint), Icons.Filled.FolderOpen) { onOpen("library") }
     ActionRow(stringResource(R.string.saves), stringResource(R.string.saves_hint), Icons.Filled.Save) { onOpen("saves") }
+    ActionRow(stringResource(R.string.cast_title), stringResource(R.string.cast_hint), Icons.Filled.Cast) { onOpen("cast") }
     SectionHeader(stringResource(R.string.consoles))
     Platform.entries.forEach { p ->
         ActionRow(stringResource(R.string.settings_console, p.displayName), stringResource(R.string.console_hint), Icons.Filled.SportsEsports) { onOpen(p.id) }

@@ -286,4 +286,16 @@
     <string name="update_auto">Check automatically</string>
     <string name="update_auto_hint">Notification when a new version is out</string>
     <string name="update_installed_version">Installed version</string>
+
+    <!-- ReBoy sur le PC (diffusion de toute l'interface) -->
+    <string name="cast_title">ReBoy on the PC</string>
+    <string name="cast_hint">The whole interface on the PC screen, the phone becomes the controller</string>
+    <string name="cast_intro">All of ReBoy shows on the PC: home, library, settings and games. The phone becomes the controller to navigate (D-pad to move, A to confirm, B to go back), then to play. On DS, the bottom touch screen stays on the phone.</string>
+    <string name="cast_on">ReBoy is showing on %1$s</string>
+    <string name="cast_stop">Stop casting</string>
+    <string name="cast_hint_menu">Navigate ReBoy from the phone.
+D-pad: move · A: confirm · B: back</string>
+    <string name="cast_hint_game">The game is showing on the PC.
+The menu button at the top opens the game menu.</string>
+    <string name="cast_touch_screen">DS touch screen</string>
 </resources>

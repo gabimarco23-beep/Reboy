@@ -30,11 +30,27 @@ import java.util.zip.Deflater
  * des images au lieu de prendre du retard.
  */
 class RemoteSession(
-    private val platform: Platform,
+    /** Contenu annoncé au PC : 0 GBA, 1 GBC, 2 NDS, 3 interface de ReBoy (diffusion complète). */
+    private val kind: Int,
+    /** Taille de l'image envoyée. */
+    val width: Int,
+    val height: Int,
     private val gameTitle: String,
+    /** Touches que le clavier du PC peut actionner. */
+    private val buttons: List<EmuButton>,
     /** Touche du clavier du PC appuyée / relâchée (appelé sur le fil de réception). */
     private val onPcButton: (EmuButton, Boolean) -> Unit,
 ) {
+    /** En jeu : tout l'écran (GBA, GBC) ou l'écran du haut (NDS, l'écran tactile reste sur le téléphone). */
+    constructor(platform: Platform, gameTitle: String, onPcButton: (EmuButton, Boolean) -> Unit) : this(
+        kind = when (platform) { Platform.GBA -> 0; Platform.GBC -> 1; Platform.NDS -> 2 },
+        width = platform.frameWidth,
+        height = if (platform.isDualScreen) platform.frameHeight / 2 else platform.frameHeight,
+        gameTitle = gameTitle,
+        buttons = platform.buttons,
+        onPcButton = onPcButton,
+    )
+
     sealed interface State {
         data object Off : State
         data class Connecting(val target: RemoteTarget) : State
@@ -46,10 +62,6 @@ class RemoteSession(
     val state: StateFlow<State> = _state.asStateFlow()
 
     val isConnected get() = _state.value is State.Connected
-
-    /** Zone de l'image envoyée : tout l'écran (GBA, GBC) ou l'écran du haut (NDS). */
-    val width = platform.frameWidth
-    val height = if (platform.isDualScreen) platform.frameHeight / 2 else platform.frameHeight
 
     private val lock = Object()
     private val pending = IntArray(width * height)
@@ -156,6 +168,16 @@ class RemoteSession(
         }
     }
 
+    /** Variante sans copie intermédiaire : [fill] écrit l'image (ARGB, width × height) directement. */
+    fun submitFrame(fill: (IntArray) -> Unit) {
+        if (connection == null) return
+        synchronized(lock) {
+            fill(pending)
+            hasFrame = true
+            lock.notify()
+        }
+    }
+
     fun submitAudio(samples: ShortArray) {
         if (connection == null) return
         if (!audioQueue.offer(samples)) {
@@ -256,7 +278,7 @@ class RemoteSession(
     private fun sessionPayload(lowBandwidth: Boolean): ByteArray {
         val title = gameTitle.toByteArray(Charsets.UTF_8).let { if (it.size > 1000) it.copyOf(1000) else it }
         val p = ByteArray(12 + title.size)
-        p[0] = when (platform) { Platform.GBA -> 0; Platform.GBC -> 1; Platform.NDS -> 2 }.toByte()
+        p[0] = kind.toByte()
         putShort(p, 1, width)
         putShort(p, 3, height)
         putInt(p, 5, if (lowBandwidth) 24_000 else 48_000)
@@ -308,7 +330,7 @@ class RemoteSession(
                         val changed = m xor mask
                         mask = m
                         EmuButton.entries.forEachIndexed { i, b ->
-                            if (changed and (1 shl i) != 0 && b in platform.buttons) onPcButton(b, m and (1 shl i) != 0)
+                            if (changed and (1 shl i) != 0 && b in buttons) onPcButton(b, m and (1 shl i) != 0)
                         }
                     }
                     RemoteProtocol.MSG_KEYFRAME -> needKeyframe = true
@@ -331,7 +353,7 @@ class RemoteSession(
     }
 
     private fun releasePcButtons() {
-        platform.buttons.forEach { onPcButton(it, false) }
+        buttons.forEach { onPcButton(it, false) }
     }
 
     fun release() = disconnect(sendEnd = true)

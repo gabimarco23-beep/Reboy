@@ -14,6 +14,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import com.reboy.input.InputHub
+import com.reboy.remote.ReBoyCast
+import com.reboy.ui.cast.CastControllerScreen
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import com.reboy.ui.navigation.ReBoyNavHost
 import com.reboy.ui.theme.ReBoyTheme
 
@@ -33,7 +37,9 @@ class MainActivity : AppCompatActivity() {
         }
         setContent {
             ReBoyTheme {
-                ReBoyNavHost()
+                // Diffusion sur le PC : l'appli s'affiche là-bas, le téléphone devient la manette
+                val casting by ReBoyCast.active.collectAsState()
+                if (casting) CastControllerScreen() else ReBoyNavHost()
             }
         }
     }
@@ -51,7 +57,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onDestroy() {
+        if (isFinishing) ReBoyCast.stop()
+        super.onDestroy()
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Pendant la diffusion, une manette branchée au téléphone pilote l'interface affichée sur le PC
+        if (ReBoyCast.active.value && event.keyCode != KeyEvent.KEYCODE_VOLUME_UP &&
+            event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN && event.keyCode != KeyEvent.KEYCODE_VOLUME_MUTE
+        ) {
+            return ReBoyCast.dispatchKey(event)
+        }
         InputHub.interceptor?.let { if (it(event)) return true }
         InputHub.shortcuts?.let { if (it(event)) return true }
 

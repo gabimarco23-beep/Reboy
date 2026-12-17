@@ -77,15 +77,27 @@ fun hasBluetoothPermission(context: Context): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
         context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
-/** Panneau « ReBoy Remote » du menu en jeu : choisir le PC et la liaison. */
+/**
+ * Panneau « ReBoy Remote » : choisir le PC et la liaison. Dans le menu en jeu (image du jeu sur le PC),
+ * ou dans les paramètres avec [onConnect] / [onStop] pour diffuser toute l'interface.
+ */
 @Composable
-fun RemotePanel(remote: RemoteSession, general: GeneralSettings, isDualScreen: Boolean) {
+fun RemotePanel(
+    remote: RemoteSession,
+    general: GeneralSettings,
+    isDualScreen: Boolean,
+    intro: String? = null,
+    onConnect: ((RemoteTarget) -> Unit)? = null,
+    onStop: (() -> Unit)? = null,
+    showTitle: Boolean = true,
+) {
     val app = rememberApp()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by remote.state.collectAsStateWithLifecycle()
 
     fun connect(target: RemoteTarget) {
+        if (onConnect != null) return onConnect(target)
         scope.launch {
             withContext(Dispatchers.IO) { remote.connect(context, target) }
             if (remote.isConnected) app.settings.updateGeneral { it.copy(remoteLast = target.serialize()) }
@@ -93,9 +105,9 @@ fun RemotePanel(remote: RemoteSession, general: GeneralSettings, isDualScreen: B
     }
 
     Column(Modifier.widthIn(max = 640.dp).verticalScroll(rememberScrollState()).focusGroup()) {
-        Text(stringResource(R.string.remote_title), style = MaterialTheme.typography.titleLarge, color = Color.White)
+        if (showTitle) Text(stringResource(R.string.remote_title), style = MaterialTheme.typography.titleLarge, color = Color.White)
         Text(
-            stringResource(if (isDualScreen) R.string.remote_intro_nds else R.string.remote_intro),
+            intro ?: stringResource(if (isDualScreen) R.string.remote_intro_nds else R.string.remote_intro),
             color = ReBoyColors.Muted,
         )
         Spacer(Modifier.height(12.dp))
@@ -125,6 +137,7 @@ fun RemotePanel(remote: RemoteSession, general: GeneralSettings, isDualScreen: B
         }
         if (state is RemoteSession.State.Connected) {
             ActionRow(stringResource(R.string.remote_stop), icon = Icons.Filled.LinkOff) {
+                if (onStop != null) return@ActionRow onStop()
                 remote.disconnect()
                 scope.launch { app.settings.updateGeneral { it.copy(remoteLast = null) } }
             }

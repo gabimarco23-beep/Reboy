@@ -215,10 +215,23 @@ object ReBoyCast {
             if (event.action == KeyEvent.ACTION_UP) back()
             return true
         }
-        val view = composeView ?: return false
-        if (!view.hasFocus()) view.requestFocus()
+        val target = focusCompose() ?: return false
         val e = KeyEvent(event.downTime, event.eventTime, event.action, code, event.repeatCount, event.metaState)
-        return view.dispatchKeyEvent(e)
+        return target.dispatchKeyEvent(e)
+    }
+
+    /**
+     * Compose ne traite les touches que si sa vue interne (AndroidComposeView, l'enfant de la
+     * ComposeView) a le focus. L'écran virtuel n'est jamais touché : on lui donne le focus nous-mêmes.
+     */
+    private fun focusCompose(): android.view.View? {
+        val inner = composeView?.getChildAt(0) ?: return null
+        if (!inner.isFocused) {
+            inner.isFocusable = true
+            inner.isFocusableInTouchMode = true
+            inner.requestFocus()
+        }
+        return inner
     }
 
     /** Retour : géré par la navigation de l'interface. Jamais de fermeture de l'appli depuis la manette. */
@@ -233,8 +246,6 @@ object ReBoyCast {
             super.onCreate(savedInstanceState)
             setCancelable(false)
             val view = ComposeView(context).apply {
-                isFocusable = true
-                isFocusableInTouchMode = true
                 setContent {
                     CompositionLocalProvider(
                         LocalCastScreen provides true,
@@ -257,7 +268,7 @@ object ReBoyCast {
                 decor.setViewTreeOnBackPressedDispatcherOwner(owner)
             }
             composeView = view
-            view.post { view.requestFocus() }
+            view.post { focusCompose() }
         }
 
         @Deprecated("Remplacé par OnBackPressedDispatcher, gardé pour les anciennes versions d'Android")

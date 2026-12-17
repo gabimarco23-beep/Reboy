@@ -161,4 +161,11 @@
     <string name="ui_sounds">Sons d\'interface</string>
     <string name="vibration">Vibration</string>
     <string name="volume">Volume général</string>
+    <string name="never_played">Jamais lancé</string>
+    <string name="all_consoles">Tout</string>
+    <string name="hint_options">Options</string>
+    <string name="hint_console">Console</string>
+    <string name="greeting">Salut, %1$s</string>
+    <string name="collection_count">%1$d jeux dans ta collection</string>
+    <string name="continue_playing">Continuer la partie</string>
 </resources>

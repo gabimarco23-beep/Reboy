@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -112,6 +113,10 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
     var settingsSection by rememberSaveable { mutableStateOf("") }
     var settingsGameId by rememberSaveable { mutableStateOf<String?>(null) }
     var libraryPlatform by rememberSaveable { mutableStateOf(Platform.GBA) }
+    var homeFilter by rememberSaveable { mutableStateOf<Platform?>(null) }
+    var focusedGame by remember { mutableStateOf<Game?>(null) }
+    var intro by remember { mutableStateOf(!BootIntro.shown) }
+    val homeFilters = remember { listOf<Platform?>(null) + Platform.entries }
 
     BackHandler {
         when {
@@ -131,10 +136,14 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
                 when (e.key) {
                     Key.ButtonStart, Key.Menu -> { sideMenu = !sideMenu; quickMenu = false; true }
                     Key.ButtonSelect -> { quickMenu = !quickMenu; sideMenu = false; true }
-                    Key.ButtonL1 -> if (tab == Tab.LIBRARY && detail == null) {
+                    Key.ButtonL1 -> if (tab == Tab.HOME && detail == null) {
+                        homeFilter = homeFilters[(homeFilters.indexOf(homeFilter) + homeFilters.size - 1) % homeFilters.size]; true
+                    } else if (tab == Tab.LIBRARY && detail == null) {
                         libraryPlatform = Platform.entries[(libraryPlatform.ordinal + Platform.entries.size - 1) % Platform.entries.size]; true
                     } else false
-                    Key.ButtonR1 -> if (tab == Tab.LIBRARY && detail == null) {
+                    Key.ButtonR1 -> if (tab == Tab.HOME && detail == null) {
+                        homeFilter = homeFilters[(homeFilters.indexOf(homeFilter) + 1) % homeFilters.size]; true
+                    } else if (tab == Tab.LIBRARY && detail == null) {
                         libraryPlatform = Platform.entries[(libraryPlatform.ordinal + 1) % Platform.entries.size]; true
                     } else false
                     else -> false
@@ -142,6 +151,7 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
             },
     ) {
         AnimatedBackground(general.background, general.customBackgroundUri?.let(Uri::parse))
+        if (tab == Tab.HOME) CoverBackdrop(focusedGame?.coverUri)
 
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             // Barre du haut
@@ -162,7 +172,27 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (tab) {
-                    Tab.HOME -> HomeTab(games, onOpen = { detail = it }, onPlay = onPlay)
+                    Tab.HOME -> ConsoleHome(
+                        games = games,
+                        filter = homeFilter,
+                        onFilter = { homeFilter = it },
+                        onPlay = onPlay,
+                        onDetails = { detail = it },
+                        onAddGames = { settingsSection = "library"; settingsGameId = null; tab = Tab.SETTINGS },
+                        onFocusedGame = { focusedGame = it },
+                        dock = listOf(
+                            DockItem(Icons.AutoMirrored.Filled.ViewList, stringResource(R.string.library)) { tab = Tab.LIBRARY },
+                            DockItem(Icons.Filled.Person, stringResource(R.string.profiles)) {
+                                settingsSection = "profiles"; settingsGameId = null; tab = Tab.SETTINGS
+                            },
+                            DockItem(Icons.Filled.Tune, stringResource(R.string.quick_menu)) { quickMenu = true },
+                            DockItem(Icons.Filled.Settings, stringResource(R.string.settings)) {
+                                settingsSection = ""; settingsGameId = null; tab = Tab.SETTINGS
+                            },
+                            DockItem(Icons.AutoMirrored.Filled.ExitToApp, stringResource(R.string.interface_simple), onExitMode),
+                        ),
+                        takeFocus = detail == null && !sideMenu && !quickMenu && !intro,
+                    )
                     Tab.LIBRARY -> LibraryTab(games, libraryPlatform, onPlatform = { libraryPlatform = it }, onOpen = { detail = it })
                     Tab.SETTINGS -> SettingsScreen(
                         initialSection = settingsSection,
@@ -173,7 +203,7 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
                 }
             }
 
-            ButtonHints()
+            ButtonHints(tab)
         }
 
         // Fiche du jeu
@@ -227,81 +257,11 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
         ) {
             QuickMenu(general = general, onDismiss = { quickMenu = false })
         }
-    }
-}
 
-@Composable
-private fun HomeTab(games: List<Game>, onOpen: (Game) -> Unit, onPlay: (Game) -> Unit) {
-    val lastPlayed = games.filter { it.lastPlayed > 0 }.maxByOrNull { it.lastPlayed }
-    val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(games.isNotEmpty()) { runCatching { firstFocus.requestFocus() } }
-
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-        if (lastPlayed != null) {
-            ResumeBanner(lastPlayed, Modifier.focusRequester(firstFocus), onPlay = { onPlay(lastPlayed) })
+        // Démarrage : le R se construit en cubes
+        AnimatedVisibility(visible = intro, enter = fadeIn(), exit = fadeOut()) {
+            PixelBootIntro(onDone = { BootIntro.shown = true; intro = false })
         }
-        Platform.entries.forEachIndexed { index, platform ->
-            val list = games.filter { it.platform == platform }
-            Text(
-                platform.displayName,
-                style = PixelTitle.copy(fontSize = MaterialTheme.typography.titleLarge.fontSize),
-                color = Color.White,
-                modifier = Modifier.padding(start = 32.dp, top = 20.dp, bottom = 10.dp),
-            )
-            if (list.isEmpty()) {
-                Text(stringResource(R.string.no_games_reboy), color = ReBoyColors.Muted, modifier = Modifier.padding(start = 32.dp))
-            } else {
-                LazyRow(contentPadding = PaddingValues(horizontal = 32.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                    items(list, key = { it.id }) { game ->
-                        val focusMod = if (lastPlayed == null && index == platformIndexOfFirst(games) && game == list.first()) {
-                            Modifier.focusRequester(firstFocus)
-                        } else Modifier
-                        BigTile(game, focusMod, onClick = { onOpen(game) })
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun platformIndexOfFirst(games: List<Game>): Int =
-    Platform.entries.indexOfFirst { p -> games.any { it.platform == p } }
-
-@Composable
-private fun ResumeBanner(game: Game, modifier: Modifier, onPlay: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
-    Row(
-        modifier
-            .padding(horizontal = 32.dp, vertical = 8.dp)
-            .fillMaxWidth()
-            .height(170.dp)
-            .reboyFocus(shape)
-            .background(Color.White.copy(alpha = 0.08f), shape)
-            .clickable(onClick = onPlay)
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GameCover(game, Modifier.fillMaxHeight().aspectRatio(1f), showTitle = false)
-        Spacer(Modifier.width(24.dp))
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.resume).uppercase(), style = MaterialTheme.typography.labelLarge, color = ReBoyColors.Muted)
-            Text(game.title, style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(game.platform.displayName, color = ReBoyColors.Muted)
-        }
-        Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(48.dp))
-    }
-}
-
-@Composable
-private fun BigTile(game: Game, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
-    Column(Modifier.width(160.dp)) {
-        GameCover(
-            game,
-            modifier.size(160.dp).reboyFocus(shape, zoom = 1.08f).clickable(onClick = onClick),
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(game.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -480,13 +440,19 @@ fun QuickMenu(general: GeneralSettings, onDismiss: () -> Unit, extra: @Composabl
 }
 
 @Composable
-private fun ButtonHints() {
+private fun ButtonHints(tab: Tab) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Hint("A", stringResource(R.string.hint_select))
+        if (tab == Tab.HOME) {
+            Hint("A", stringResource(R.string.play))
+            Hint("Y", stringResource(R.string.hint_options))
+            Hint("L/R", stringResource(R.string.hint_console))
+        } else {
+            Hint("A", stringResource(R.string.hint_select))
+        }
         Hint("B", stringResource(R.string.back))
         Hint("START", stringResource(R.string.hint_menu))
         Hint("SELECT", stringResource(R.string.quick_menu))

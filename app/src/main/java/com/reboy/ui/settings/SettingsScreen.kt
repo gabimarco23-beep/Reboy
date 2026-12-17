@@ -1,5 +1,11 @@
 package com.reboy.ui.settings
 
+import java.util.UUID
+import java.io.File
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.foundation.horizontalScroll
+import androidx.activity.result.PickVisualMediaRequest
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -184,10 +190,10 @@ private fun GeneralSection() {
     ChoiceRow(stringResource(R.string.settings_language), AppLanguage.entries, AppLanguage.current(), { stringResource(it.label) }) { AppLanguage.apply(it) }
     ChoiceRow(stringResource(R.string.settings_start_interface), StartInterface.entries, g.startInterface, { stringResource(it.label()) }) { v -> update { it.copy(startInterface = v) } }
     ChoiceRow(stringResource(R.string.background), BackgroundStyle.entries, g.background, { stringResource(it.label()) }) { v ->
-        if (v == BackgroundStyle.CUSTOM_IMAGE && g.customBackgroundUri == null) imagePicker.launch(arrayOf("image/*"))
+        if (v == BackgroundStyle.CUSTOM_IMAGE && g.customBackgroundUri == null) imagePicker.launch(arrayOf("image/*", "video/*"))
         else update { it.copy(background = v) }
     }
-    ActionRow(stringResource(R.string.background_choose_image), icon = Icons.Filled.Wallpaper) { imagePicker.launch(arrayOf("image/*")) }
+    ActionRow(stringResource(R.string.background_choose_image), icon = Icons.Filled.Wallpaper) { imagePicker.launch(arrayOf("image/*", "video/*")) }
     ToggleRow(stringResource(R.string.show_fps), g.showFps) { v -> update { it.copy(showFps = v) } }
 
     SectionHeader(stringResource(R.string.section_controllers))
@@ -218,7 +224,7 @@ private fun ProfilesSection() {
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ProfileAvatar(p.avatar)
+            ProfileAvatar(p.avatar, photo = p.photo)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(p.name, color = Color.White, style = MaterialTheme.typography.titleMedium)
@@ -233,11 +239,11 @@ private fun ProfilesSection() {
         ProfileDialog(
             initial = editing,
             canDelete = editing != null && profiles.size > 1,
-            onSave = { name, avatar ->
+            onSave = { name, avatar, photo ->
                 scope.launch {
                     val e = editing
-                    if (e != null) app.settings.updateProfile(e.copy(name = name, avatar = avatar))
-                    else app.settings.addProfile(name, avatar)
+                    if (e != null) app.settings.updateProfile(e.copy(name = name, avatar = avatar, photo = photo))
+                    else app.settings.addProfile(name, avatar, photo)
                 }
                 creating = false; editing = null
             },
@@ -248,9 +254,31 @@ private fun ProfilesSection() {
 }
 
 @Composable
-private fun ProfileDialog(initial: Profile?, canDelete: Boolean, onSave: (String, Int) -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
+private fun ProfileDialog(
+    initial: Profile?,
+    canDelete: Boolean,
+    onSave: (String, Int, String?) -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var avatar by remember { mutableIntStateOf(initial?.avatar ?: 0) }
+    var photo by remember { mutableStateOf(initial?.photo) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // Photo de la galerie : copiée dans l'appli pour rester disponible même si l'original est supprimé
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            photo = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(context.filesDir, "avatars").apply { mkdirs() }
+                    val out = File(dir, "${UUID.randomUUID()}.img")
+                    context.contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
+                    out.absolutePath
+                }.getOrNull()
+            } ?: photo
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = ReBoyColors.Surface,
@@ -259,13 +287,26 @@ private fun ProfileDialog(initial: Profile?, canDelete: Boolean, onSave: (String
             Column {
                 OutlinedTextField(name, { name = it.take(24) }, label = { Text(stringResource(R.string.profile_name)) }, singleLine = true)
                 Spacer(Modifier.padding(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ProfileAvatar(avatar, size = 56.dp, photo = photo)
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        TextButton(onClick = {
+                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }) { Text(stringResource(R.string.profile_photo_choose), color = Color.White) }
+                        if (photo != null) {
+                            TextButton(onClick = { photo = null }) { Text(stringResource(R.string.profile_photo_remove), color = ReBoyColors.Muted) }
+                        }
+                    }
+                }
+                Spacer(Modifier.padding(4.dp))
                 Text(stringResource(R.string.profile_avatar), color = ReBoyColors.Muted)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState())) {
                     (0 until Profile.AVATAR_COUNT).forEach { i ->
                         Box(
                             Modifier
                                 .background(if (i == avatar) Color.White.copy(alpha = 0.3f) else Color.Transparent, RoundedCornerShape(50))
-                                .clickable { avatar = i }
+                                .clickable { avatar = i; photo = null }
                                 .padding(3.dp),
                         ) { ProfileAvatar(i, size = 30.dp) }
                     }
@@ -273,7 +314,7 @@ private fun ProfileDialog(initial: Profile?, canDelete: Boolean, onSave: (String
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(name, avatar) }, enabled = name.isNotBlank()) { Text(stringResource(R.string.save), color = Color.White) }
+            TextButton(onClick = { onSave(name, avatar, photo) }, enabled = name.isNotBlank()) { Text(stringResource(R.string.save), color = Color.White) }
         },
         dismissButton = {
             Row {

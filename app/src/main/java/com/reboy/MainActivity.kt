@@ -23,6 +23,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         InputHub.interceptor?.let { if (it(event)) return true }
+        InputHub.shortcuts?.let { if (it(event)) return true }
 
         // Navigation à la manette : A = valider, B = retour.
         val translated = when (event.keyCode) {

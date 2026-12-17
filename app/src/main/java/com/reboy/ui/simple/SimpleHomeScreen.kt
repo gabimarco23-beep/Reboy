@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -167,6 +168,7 @@ fun SimpleHomeScreen(
                         onSettings = { onOpenSettings(null, null) },
                         onProfiles = { onOpenSettings("profiles", null) },
                         avatar = profile.avatar,
+                        photo = profile.photo,
                     )
                 }
                 item(key = "scan", span = { GridItemSpan(maxLineSpan) }) {
@@ -252,6 +254,7 @@ private fun TopBar(
     onSettings: () -> Unit,
     onProfiles: () -> Unit,
     avatar: Int,
+    photo: String?,
 ) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (searching) {
@@ -290,7 +293,7 @@ private fun TopBar(
             IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, stringResource(R.string.rescan), tint = Color.White) }
             IconButton(onClick = onReBoyMode) { Icon(Icons.Filled.SportsEsports, stringResource(R.string.interface_reboy), tint = Color.White) }
             IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, stringResource(R.string.settings), tint = Color.White) }
-            Box(Modifier.padding(start = 4.dp).clip8().clickable(onClick = onProfiles)) { ProfileAvatar(avatar, size = 32.dp) }
+            Box(Modifier.padding(start = 4.dp).clip8().clickable(onClick = onProfiles)) { ProfileAvatar(avatar, size = 32.dp, photo = photo) }
         }
     }
 }
@@ -311,7 +314,7 @@ private fun Greeting(name: String, count: Int) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).background(Color.White))
             Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.collection_count, count), color = ReBoyColors.Muted, style = MaterialTheme.typography.bodyMedium)
+            Text(LocalContext.current.resources.getQuantityString(R.plurals.collection_count, count, count), color = ReBoyColors.Muted, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

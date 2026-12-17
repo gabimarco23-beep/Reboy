@@ -12,7 +12,7 @@
     <string name="auto_virtual_pad_hint">Se oculta cuando hay un mando conectado</string>
     <string name="back">Atrás</string>
     <string name="background">Fondo animado</string>
-    <string name="background_choose_image">Elegir una imagen de fondo</string>
+    <string name="background_choose_image">Imagen, GIF o vídeo de la galería</string>
     <string name="bg_cubes">ReBoy en cubos</string>
     <string name="bg_custom">Imagen propia</string>
     <string name="bg_grid">Cuadrícula</string>
@@ -165,6 +165,11 @@
     <string name="hint_options">Opciones</string>
     <string name="hint_console">Consola</string>
     <string name="greeting">Hola, %1$s</string>
-    <string name="collection_count">%1$d juegos en tu colección</string>
     <string name="continue_playing">Seguir jugando</string>
+    <string name="profile_photo_choose">Elegir una foto</string>
+    <string name="profile_photo_remove">Quitar la foto</string>
+    <plurals name="collection_count">
+        <item quantity="one">%1$d juego en tu colección</item>
+        <item quantity="other">%1$d juegos en tu colección</item>
+    </plurals>
 </resources>

@@ -135,6 +135,9 @@ fun ConsoleHome(
     onFocusedGame: (Game?) -> Unit,
     dock: List<DockItem>,
     takeFocus: Boolean,
+    /** Écran bas (téléphone en paysage) : onglets dans la barre du haut, dock et titre réduits. */
+    short: Boolean = false,
+    compact: Boolean = false,
 ) {
     val carouselFocus = remember { FocusRequester() }
     val dockFocus = remember { FocusRequester() }
@@ -149,7 +152,7 @@ fun ConsoleHome(
     }
 
     Column(Modifier.fillMaxSize()) {
-        FilterBar(filter, onFilter)
+        if (!short) ConsoleFilterBar(filter, onFilter, showKeys = !compact)
 
         key(filter) {
             val pager = rememberPagerState { list.size }
@@ -222,6 +225,7 @@ fun ConsoleHome(
                 ) { page ->
                     val game = list[page]
                     val onTap by rememberUpdatedState {
+                        runCatching { carouselFocus.requestFocus() }
                         if (pager.currentPage == page) onPlay(game)
                         else scope.launch { pager.animateScrollToPage(page) }
                     }
@@ -283,7 +287,7 @@ fun ConsoleHome(
                     (slideInHorizontally(tween(260)) { it / 5 * dir } + fadeIn(tween(260))) togetherWith
                         (slideOutHorizontally(tween(200)) { -it / 5 * dir } + fadeOut(tween(200)))
                 },
-                modifier = Modifier.fillMaxWidth().height(64.dp),
+                modifier = Modifier.fillMaxWidth().height(if (short) 50.dp else 64.dp),
                 label = "title",
             ) { page ->
                 val game = list.getOrNull(page)
@@ -310,44 +314,50 @@ fun ConsoleHome(
                     }
                 }
             }
-            PixelPageIndicator(
+            if (!short) PixelPageIndicator(
                 count = list.size,
                 current = pager.currentPage,
                 modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 2.dp, bottom = 6.dp),
             )
         }
 
-        SystemDock(dock, dockFocus, carouselFocus)
+        SystemDock(dock, dockFocus, carouselFocus, short)
     }
 }
 
 /** Onglets de console en haut : TOUT · GBA · GBC · NDS, changés avec L / R. */
 @Composable
-private fun FilterBar(filter: Platform?, onFilter: (Platform?) -> Unit) {
+fun ConsoleFilterBar(filter: Platform?, onFilter: (Platform?) -> Unit, showKeys: Boolean = true, modifier: Modifier = Modifier) {
     val options = listOf<Platform?>(null) + Platform.entries
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        modifier.fillMaxWidth().padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        KeyCap("L")
-        Spacer(Modifier.width(12.dp))
+        if (showKeys) {
+            KeyCap("L")
+            Spacer(Modifier.width(12.dp))
+        }
         options.forEach { p ->
             val selected = p == filter
             val bg by animateFloatAsState(if (selected) 1f else 0f, tween(220), label = "tab")
             Text(
                 p?.displayName ?: stringResource(R.string.all_consoles).uppercase(),
-                style = PixelTitle.copy(fontSize = 13.sp),
+                style = PixelTitle.copy(fontSize = 13.sp, letterSpacing = 2.sp),
                 color = if (bg > 0.5f) Color.Black else Color.White,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier
-                    .padding(horizontal = 4.dp)
+                    .padding(horizontal = 3.dp)
                     .background(Color.White.copy(alpha = bg), RoundedCornerShape(4.dp))
                     .clickable { onFilter(p) }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
-        Spacer(Modifier.width(12.dp))
-        KeyCap("R")
+        if (showKeys) {
+            Spacer(Modifier.width(12.dp))
+            KeyCap("R")
+        }
     }
 }
 
@@ -385,7 +395,7 @@ private fun EmptyCartridge(onAdd: () -> Unit) {
 
 /** Dock d'icônes système (cubes arrondis) ; le nom de l'icône sélectionnée apparaît dessous. */
 @Composable
-private fun SystemDock(items: List<DockItem>, dockFocus: FocusRequester, carouselFocus: FocusRequester) {
+private fun SystemDock(items: List<DockItem>, dockFocus: FocusRequester, carouselFocus: FocusRequester, short: Boolean) {
     val view = LocalView.current
     val sounds = LocalUiSounds.current
     Row(
@@ -397,7 +407,7 @@ private fun SystemDock(items: List<DockItem>, dockFocus: FocusRequester, carouse
             var focused by remember { mutableStateOf(false) }
             val t by animateFloatAsState(if (focused) 1f else 0f, spring(dampingRatio = 0.6f), label = "dock")
             Column(
-                Modifier.padding(horizontal = 10.dp).width(72.dp),
+                Modifier.padding(horizontal = 3.dp).width(if (short) 54.dp else 62.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(
@@ -414,7 +424,7 @@ private fun SystemDock(items: List<DockItem>, dockFocus: FocusRequester, carouse
                             scaleY = s
                             translationY = -6.dp.toPx() * t
                         }
-                        .size(50.dp)
+                        .size(if (short) 42.dp else 50.dp)
                         .background(lerpWhite(t), RoundedCornerShape(14.dp))
                         .border(1.dp, ReBoyColors.Line, RoundedCornerShape(14.dp))
                         .clickable(onClick = item.onClick),
@@ -422,7 +432,7 @@ private fun SystemDock(items: List<DockItem>, dockFocus: FocusRequester, carouse
                 ) {
                     Icon(item.icon, contentDescription = item.label, tint = if (t > 0.5f) Color.Black else Color.White)
                 }
-                AnimatedVisibility(focused, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                AnimatedVisibility(focused && !short, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
                     Text(
                         item.label,
                         style = MaterialTheme.typography.labelSmall,

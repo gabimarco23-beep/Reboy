@@ -12,7 +12,7 @@
     <string name="auto_virtual_pad_hint">Hidden when a controller is connected</string>
     <string name="back">Back</string>
     <string name="background">Animated background</string>
-    <string name="background_choose_image">Choose a background image</string>
+    <string name="background_choose_image">Image, GIF or video from gallery</string>
     <string name="bg_cubes">ReBoy in cubes</string>
     <string name="bg_custom">Custom image</string>
     <string name="bg_grid">Grid</string>
@@ -165,6 +165,11 @@
     <string name="hint_options">Options</string>
     <string name="hint_console">Console</string>
     <string name="greeting">Hi, %1$s</string>
-    <string name="collection_count">%1$d games in your collection</string>
     <string name="continue_playing">Continue playing</string>
+    <string name="profile_photo_choose">Choose a photo</string>
+    <string name="profile_photo_remove">Remove photo</string>
+    <plurals name="collection_count">
+        <item quantity="one">%1$d game in your collection</item>
+        <item quantity="other">%1$d games in your collection</item>
+    </plurals>
 </resources>

@@ -53,6 +53,9 @@ fun VirtualGamepad(
     modifier: Modifier = Modifier,
 ) {
     val unit = 56.dp * (sizePercent / 100f)
+    // Select / Start / avance rapide occupent la rangée du bas : la croix et les boutons d'action
+    // sont posés au-dessus, pour qu'aucun bouton n'en recouvre un autre.
+    val clusterLift = unit * 0.55f + 12.dp
     val has = { b: EmuButton -> b in platform.buttons }
 
     Box(modifier.fillMaxSize().safeDrawingPadding().padding(16.dp).alpha(opacity)) {
@@ -61,7 +64,7 @@ fun VirtualGamepad(
         if (has(EmuButton.R)) PadButton("R", EmuButton.R, unit * 1.6f, unit * 0.8f, RoundedCornerShape(12.dp), vibration, onButton, Modifier.align(Alignment.TopEnd))
 
         // Croix directionnelle
-        Column(Modifier.align(Alignment.BottomStart), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.align(Alignment.BottomStart).padding(bottom = clusterLift), horizontalAlignment = Alignment.CenterHorizontally) {
             PadButton("▲", EmuButton.UP, unit, unit, RoundedCornerShape(10.dp), vibration, onButton)
             Row {
                 PadButton("◀", EmuButton.LEFT, unit, unit, RoundedCornerShape(10.dp), vibration, onButton)
@@ -72,7 +75,7 @@ fun VirtualGamepad(
         }
 
         // Boutons d'action
-        Box(Modifier.align(Alignment.BottomEnd)) {
+        Box(Modifier.align(Alignment.BottomEnd).padding(bottom = clusterLift)) {
             if (platform == Platform.NDS) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     PadButton("X", EmuButton.X, unit, unit, CircleShape, vibration, onButton)
@@ -100,6 +103,15 @@ fun VirtualGamepad(
         }
     }
 }
+
+/** Hauteur de la manette tactile (sans les gâchettes), pour réserver sa place sous l'image en portrait. */
+fun virtualPadBottomHeight(sizePercent: Int): Dp {
+    val unit = 56.dp * (sizePercent / 100f)
+    return unit * 3f + unit * 0.55f + 12.dp + 16.dp * 2
+}
+
+/** Hauteur des gâchettes L/R en haut de l'écran. */
+fun virtualPadTopHeight(sizePercent: Int): Dp = 56.dp * (sizePercent / 100f) * 0.8f + 16.dp * 2
 
 @Composable
 private fun PadButton(

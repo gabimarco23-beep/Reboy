@@ -142,16 +142,6 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
         }
     }
 
-    // Plein écran : barres système cachées, réapparaissent d'un glissement
-    val view = LocalView.current
-    DisposableEffect(Unit) {
-        val window = view.context.findActivity()?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller?.hide(WindowInsetsCompat.Type.systemBars())
-        onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
-    }
-
     // Start / Select / L / R captés au niveau de l'activité : ils marchent même sans focus (après un toucher)
     DisposableEffect(Unit) {
         InputHub.shortcuts = handler@{ e ->

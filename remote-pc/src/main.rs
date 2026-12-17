@@ -9,6 +9,7 @@
 
 mod audio;
 mod bluetooth;
+mod install;
 mod protocol;
 mod server;
 mod text;
@@ -22,6 +23,7 @@ const IDLE_W: usize = 480;
 const IDLE_H: usize = 270;
 
 fn main() {
+    install::ensure_installed();
     let pc_name = pc_name();
     let (sink, _audio_device) = audio::open();
     let shared = Shared::new(pc_name.clone(), sink);

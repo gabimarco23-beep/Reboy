@@ -17,6 +17,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "libretro.h"
+#include <EGL/egl.h>
+#include <GLES3/gl3.h>
 
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -157,6 +159,141 @@ static void declare_v2(const struct retro_core_options_v2 *opts) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Rendu OpenGL ES (mkxp-z / RPG Maker) : le cœur dessine dans une     */
+/* image hors écran, qu'on relit ensuite comme une image logicielle.   */
+/* ------------------------------------------------------------------ */
+
+static struct retro_hw_render_callback hw;
+static bool hw_allowed = false; /* seulement pour mkxp-z : les consoles gardent leur rendu logiciel */
+static bool hw_enabled = false;
+static EGLDisplay egl_dpy = EGL_NO_DISPLAY;
+static EGLContext egl_ctx = EGL_NO_CONTEXT;
+static EGLSurface egl_surf = EGL_NO_SURFACE;
+static GLuint hw_fbo = 0, hw_tex = 0, hw_depth = 0;
+static unsigned hw_w = 0, hw_h = 0;
+static uint8_t *hw_pixels = NULL;
+static size_t hw_pixels_cap = 0;
+
+/* Le contexte n'est actif que pendant un appel au cœur : les appels peuvent venir de fils différents. */
+static void gl_bind(void) {
+    if (egl_ctx != EGL_NO_CONTEXT && eglGetCurrentContext() != egl_ctx)
+        if (!eglMakeCurrent(egl_dpy, egl_surf, egl_surf, egl_ctx)) LOGE("eglMakeCurrent : 0x%x", eglGetError());
+}
+
+static void gl_unbind(void) {
+    if (egl_ctx != EGL_NO_CONTEXT) eglMakeCurrent(egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+}
+
+static uintptr_t hw_get_current_framebuffer(void) { return hw_fbo; }
+
+static retro_proc_address_t hw_get_proc_address(const char *sym) {
+    void *p = (void *)eglGetProcAddress(sym);
+    if (!p) {
+        static void *gles = NULL;
+        if (!gles) gles = dlopen("libGLESv3.so", RTLD_NOW | RTLD_LOCAL);
+        if (!gles) gles = dlopen("libGLESv2.so", RTLD_NOW | RTLD_LOCAL);
+        if (gles) p = dlsym(gles, sym);
+    }
+    return (retro_proc_address_t)p;
+}
+
+static bool egl_create(int version) {
+    if (egl_dpy == EGL_NO_DISPLAY) {
+        egl_dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+        if (egl_dpy == EGL_NO_DISPLAY || !eglInitialize(egl_dpy, NULL, NULL)) { LOGE("EGL indisponible"); return false; }
+    }
+    const EGLint cfg_attr[] = {
+        EGL_RENDERABLE_TYPE, version >= 3 ? 0x40 /* EGL_OPENGL_ES3_BIT_KHR */ : EGL_OPENGL_ES2_BIT,
+        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+        EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8,
+        EGL_NONE,
+    };
+    EGLConfig cfg;
+    EGLint n = 0;
+    if (!eglChooseConfig(egl_dpy, cfg_attr, &cfg, 1, &n) || n < 1) return false;
+    const EGLint ctx_attr[] = {EGL_CONTEXT_CLIENT_VERSION, version, EGL_NONE};
+    egl_ctx = eglCreateContext(egl_dpy, cfg, EGL_NO_CONTEXT, ctx_attr);
+    if (egl_ctx == EGL_NO_CONTEXT) return false;
+    const EGLint pb_attr[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+    egl_surf = eglCreatePbufferSurface(egl_dpy, cfg, pb_attr);
+    if (egl_surf == EGL_NO_SURFACE) {
+        eglDestroyContext(egl_dpy, egl_ctx);
+        egl_ctx = EGL_NO_CONTEXT;
+        return false;
+    }
+    gl_bind();
+    LOGI("Contexte OpenGL ES %d créé : %s", version, (const char *)glGetString(GL_VERSION));
+    return true;
+}
+
+static bool hw_set(struct retro_hw_render_callback *cb) {
+    if (!hw_allowed) return false;
+    int version;
+    switch (cb->context_type) {
+    case RETRO_HW_CONTEXT_OPENGLES2: version = 2; break;
+    case RETRO_HW_CONTEXT_OPENGLES3: version = 3; break;
+    case RETRO_HW_CONTEXT_OPENGLES_VERSION: version = cb->version_major >= 3 ? 3 : 2; break;
+    default:
+        LOGI("Rendu matériel refusé (type %d)", (int)cb->context_type);
+        return false; /* OpenGL de bureau, Vulkan… : pas sur Android */
+    }
+    if (egl_ctx == EGL_NO_CONTEXT && !egl_create(3) && !(version == 2 && egl_create(2))) {
+        LOGE("Impossible de créer le contexte OpenGL ES");
+        return false;
+    }
+    cb->get_current_framebuffer = hw_get_current_framebuffer;
+    cb->get_proc_address = hw_get_proc_address;
+    hw = *cb;
+    hw_enabled = true;
+    return true;
+}
+
+/* Image hors écran à la taille maximale annoncée par le cœur, puis context_reset. */
+static void hw_setup_framebuffer(unsigned w, unsigned h) {
+    if (!hw_enabled) return;
+    gl_bind();
+    hw_w = w ? w : 640;
+    hw_h = h ? h : 480;
+    glGenTextures(1, &hw_tex);
+    glBindTexture(GL_TEXTURE_2D, hw_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)hw_w, (GLsizei)hw_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glGenFramebuffers(1, &hw_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, hw_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hw_tex, 0);
+    if (hw.depth || hw.stencil) {
+        glGenRenderbuffers(1, &hw_depth);
+        glBindRenderbuffer(GL_RENDERBUFFER, hw_depth);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, (GLsizei)hw_w, (GLsizei)hw_h);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, hw_depth);
+    }
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE) LOGE("Image hors écran incomplète : 0x%x", status);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (hw.context_reset) hw.context_reset();
+}
+
+static void hw_teardown(void) {
+    if (egl_ctx != EGL_NO_CONTEXT) {
+        gl_bind();
+        if (hw_fbo) glDeleteFramebuffers(1, &hw_fbo);
+        if (hw_tex) glDeleteTextures(1, &hw_tex);
+        if (hw_depth) glDeleteRenderbuffers(1, &hw_depth);
+        gl_unbind();
+        eglDestroySurface(egl_dpy, egl_surf);
+        eglDestroyContext(egl_dpy, egl_ctx);
+    }
+    egl_ctx = EGL_NO_CONTEXT;
+    egl_surf = EGL_NO_SURFACE;
+    hw_fbo = hw_tex = hw_depth = 0;
+    hw_enabled = false;
+    memset(&hw, 0, sizeof(hw));
+}
+
+/* ------------------------------------------------------------------ */
 /* Image                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -164,17 +301,51 @@ static uint32_t *frame = NULL; /* ARGB 8888 */
 static unsigned frame_w = 0, frame_h = 0;
 static size_t frame_cap = 0;
 
-static void video_refresh(const void *data, unsigned width, unsigned height, size_t pitch) {
-    if (!data || data == RETRO_HW_FRAME_BUFFER_VALID) return; /* image identique à la précédente */
+static bool ensure_frame(unsigned width, unsigned height) {
     size_t need = (size_t)width * height;
     if (need > frame_cap) {
         uint32_t *bigger = realloc(frame, need * sizeof(uint32_t));
-        if (!bigger) return;
+        if (!bigger) return false;
         frame = bigger;
         frame_cap = need;
     }
     frame_w = width;
     frame_h = height;
+    return true;
+}
+
+/* Relit l'image dessinée par le cœur en OpenGL (RGBA, souvent la tête en bas) et la convertit en ARGB. */
+static void video_refresh_hw(unsigned width, unsigned height) {
+    if (!hw_fbo || width == 0 || height == 0) return;
+    if (width > hw_w) width = hw_w;
+    if (height > hw_h) height = hw_h;
+    size_t need = (size_t)width * height * 4;
+    if (need > hw_pixels_cap) {
+        uint8_t *bigger = realloc(hw_pixels, need);
+        if (!bigger) return;
+        hw_pixels = bigger;
+        hw_pixels_cap = need;
+    }
+    if (!ensure_frame(width, height)) return;
+    glBindFramebuffer(GL_FRAMEBUFFER, hw_fbo);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glReadPixels(0, 0, (GLsizei)width, (GLsizei)height, GL_RGBA, GL_UNSIGNED_BYTE, hw_pixels);
+    for (unsigned y = 0; y < height; y++) {
+        unsigned sy = hw.bottom_left_origin ? height - 1 - y : y;
+        const uint8_t *p = hw_pixels + (size_t)sy * width * 4;
+        uint32_t *dst = frame + (size_t)y * width;
+        for (unsigned x = 0; x < width; x++, p += 4)
+            dst[x] = 0xFF000000u | ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+    }
+}
+
+static void video_refresh(const void *data, unsigned width, unsigned height, size_t pitch) {
+    if (!data) return; /* image identique à la précédente */
+    if (data == RETRO_HW_FRAME_BUFFER_VALID) {
+        if (hw_enabled) video_refresh_hw(width, height);
+        return;
+    }
+    if (!ensure_frame(width, height)) return;
     const uint8_t *src = data;
     for (unsigned y = 0; y < height; y++) {
         uint32_t *dst = frame + (size_t)y * width;
@@ -358,8 +529,12 @@ static bool environment(unsigned cmd, void *data) {
         *(unsigned *)data = RETRO_LANGUAGE_ENGLISH;
         return true;
     case RETRO_ENVIRONMENT_SET_HW_RENDER:
+        /* Les consoles restent en rendu logiciel (options du cœur) ; mkxp-z exige OpenGL ES. */
+        return hw_set(data);
     case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER:
-        return false; /* rendu logiciel uniquement : ReBoy affiche l'image avec ses propres shaders */
+        if (!hw_allowed) return false;
+        *(unsigned *)data = RETRO_HW_CONTEXT_OPENGLES3;
+        return true;
     default:
         return false;
     }
@@ -408,8 +583,11 @@ static bool open_core(const char *path) {
 }
 
 static void shutdown_core(void) {
+    gl_bind();
     if (game_loaded) { core.unload_game(); game_loaded = false; }
+    if (hw_enabled && hw.context_destroy) hw.context_destroy();
     if (core_initialized) { core.deinit(); core_initialized = false; }
+    hw_teardown();
     clear_options();
     audio_in_frames = 0;
     resample_pos = 0;
@@ -438,6 +616,7 @@ JNIEXPORT jboolean JNICALL JNI(nativeInit)(JNIEnv *env, jclass cls, jstring jpat
     copy_jstring(env, jsystem, system_dir, sizeof(system_dir));
     copy_jstring(env, jsave, save_dir, sizeof(save_dir));
     shutdown_core();
+    hw_allowed = strstr(path, "mkxp") != NULL;
     if (!open_core(path)) return JNI_FALSE;
     if (core.api_version() != RETRO_API_VERSION) { LOGE("Version d'API libretro inattendue"); return JNI_FALSE; }
     pixel_format = RETRO_PIXEL_FORMAT_0RGB1555;
@@ -532,13 +711,16 @@ JNIEXPORT jdoubleArray JNICALL JNI(nativeLoadGame)(JNIEnv *env, jclass cls, jstr
         game.data = rom_data;
         game.size = size;
     }
-    if (!core.load_game(&game)) { LOGE("Le cœur refuse le jeu"); return NULL; }
+    gl_bind();
+    if (!core.load_game(&game)) { LOGE("Le cœur refuse le jeu"); gl_unbind(); return NULL; }
     game_loaded = true;
     core.set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
 
     struct retro_system_av_info av;
     memset(&av, 0, sizeof(av));
     core.get_system_av_info(&av);
+    hw_setup_framebuffer(av.geometry.max_width, av.geometry.max_height);
+    gl_unbind();
     audio_rate = av.timing.sample_rate > 0 ? av.timing.sample_rate : 32768.0;
     resample_pos = 0;
     audio_in_frames = 0;
@@ -553,13 +735,17 @@ JNIEXPORT jdoubleArray JNICALL JNI(nativeLoadGame)(JNIEnv *env, jclass cls, jstr
 JNIEXPORT void JNICALL JNI(nativeRunFrame)(JNIEnv *env, jclass cls, jintArray jpixels, jint w, jint h, jboolean copy) {
     (void)cls;
     if (!game_loaded) return;
+    gl_bind();
     core.run();
+    gl_unbind();
     if (!copy || !frame || frame_w == 0) return;
     jint *dst = (*env)->GetPrimitiveArrayCritical(env, jpixels, NULL);
     if (!dst) return;
     unsigned cw = frame_w < (unsigned)w ? frame_w : (unsigned)w;
     unsigned ch = frame_h < (unsigned)h ? frame_h : (unsigned)h;
-    for (unsigned y = 0; y < ch; y++) memcpy(dst + (size_t)y * w, frame + (size_t)y * frame_w, cw * sizeof(uint32_t));
+    /* Image plus petite que prévu (RPG Maker VX : 544 × 416 dans 640 × 480) : centrée */
+    size_t off = (size_t)(((unsigned)h - ch) / 2) * w + ((unsigned)w - cw) / 2;
+    for (unsigned y = 0; y < ch; y++) memcpy(dst + off + (size_t)y * w, frame + (size_t)y * frame_w, cw * sizeof(uint32_t));
     (*env)->ReleasePrimitiveArrayCritical(env, jpixels, dst, 0);
 }
 
@@ -631,12 +817,17 @@ JNIEXPORT jboolean JNICALL JNI(nativeSetMemory)(JNIEnv *env, jclass cls, jint ty
 JNIEXPORT jbyteArray JNICALL JNI(nativeSerialize)(JNIEnv *env, jclass cls) {
     (void)cls;
     if (!game_loaded) return NULL;
+    gl_bind();
     size_t size = core.serialize_size();
+    gl_unbind();
     if (!size) return NULL;
     void *buf = malloc(size);
     if (!buf) return NULL;
     jbyteArray arr = NULL;
-    if (core.serialize(buf, size)) {
+    gl_bind();
+    bool ok = core.serialize(buf, size);
+    gl_unbind();
+    if (ok) {
         arr = (*env)->NewByteArray(env, (jsize)size);
         (*env)->SetByteArrayRegion(env, arr, 0, (jsize)size, buf);
     }
@@ -651,14 +842,16 @@ JNIEXPORT jboolean JNICALL JNI(nativeUnserialize)(JNIEnv *env, jclass cls, jbyte
     void *buf = malloc((size_t)len);
     if (!buf) return JNI_FALSE;
     (*env)->GetByteArrayRegion(env, jdata, 0, len, buf);
+    gl_bind();
     bool ok = core.unserialize(buf, (size_t)len);
+    gl_unbind();
     free(buf);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL JNI(nativeReset)(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
-    if (game_loaded) core.reset();
+    if (game_loaded) { gl_bind(); core.reset(); gl_unbind(); }
 }
 
 JNIEXPORT void JNICALL JNI(nativeShutdown)(JNIEnv *env, jclass cls) {

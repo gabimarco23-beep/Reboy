@@ -141,8 +141,8 @@ fun VirtualGamepad(
 
         // Boutons d'action
         group("actions", Modifier.align(Alignment.BottomEnd).padding(bottom = clusterLift)) {
-            if (platform == Platform.NDS) {
-                // NDS : losange X / Y / A / B comme sur la console
+            if (EmuButton.X in platform.buttons) {
+                // NDS et RPG Maker : losange X / Y / A / B comme sur la console
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     PadButton("X", EmuButton.X, action, action, CircleShape, vibration, onButton)
                     Row {
@@ -219,14 +219,14 @@ private data class PadStyle(val dpadScale: Float, val actionScale: Float)
 private fun padStyle(platform: Platform) = when (platform) {
     Platform.GBC -> PadStyle(dpadScale = 1.1f, actionScale = 1.3f)
     Platform.GBA -> PadStyle(dpadScale = 1.0f, actionScale = 1.15f)
-    Platform.NDS -> PadStyle(dpadScale = 0.9f, actionScale = 0.9f)
+    Platform.NDS, Platform.RPGM -> PadStyle(dpadScale = 0.9f, actionScale = 0.9f)
 }
 
 /** Hauteur de la manette tactile (sans les gâchettes), pour réserver sa place sous l'image en portrait. */
 fun virtualPadBottomHeight(platform: Platform, sizePercent: Int): Dp {
     val unit = 56.dp * (sizePercent / 100f)
     val style = padStyle(platform)
-    val actions = if (platform == Platform.NDS) unit * style.actionScale * 3f else unit * style.actionScale * 1.55f
+    val actions = if (EmuButton.X in platform.buttons) unit * style.actionScale * 3f else unit * style.actionScale * 1.55f
     val cluster = maxOf(unit * style.dpadScale * 3f, actions)
     return cluster + unit * 0.55f + 12.dp + 16.dp * 2
 }

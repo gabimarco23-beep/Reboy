@@ -23,6 +23,10 @@ object CoreRegistry {
             LibretroCoreSpec("melondsds", "melonDS DS", "GPL-3.0", "https://github.com/JesseTG/melonds-ds"),
             LibretroCoreSpec("melonds", "melonDS", "GPL-3.0", "https://github.com/libretro/melonDS"),
         ),
+        // Fan games RPG Maker XP / VX / VX Ace (Pokémon Essentials…), comme JoiPlay
+        Platform.RPGM to listOf(
+            LibretroCoreSpec("mkxp-z", "mkxp-z", "GPL-2.0", "https://github.com/mkxp-z/mkxp-z"),
+        ),
     )
 
     private val engines = mutableMapOf<Platform, LibretroCoreSpec>()

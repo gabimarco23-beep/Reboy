@@ -69,7 +69,7 @@ fun ConsoleSettingsContent(platform: Platform) {
         SectionHeader(stringResource(R.string.section_video))
         ChoiceRow(stringResource(R.string.scale), ScaleMode.entries, s.scale, { stringResource(it.label()) }) { v -> update { it.copy(scale = v) } }
         ChoiceRow(stringResource(R.string.filter), VideoFilter.entries, s.filter, { stringResource(it.label()) }) { v -> update { it.copy(filter = v) } }
-        if (platform != Platform.NDS) {
+        if (platform == Platform.GBA || platform == Platform.GBC) {
             ToggleRow(stringResource(R.string.color_correction), s.colorCorrection) { v -> update { it.copy(colorCorrection = v) } }
             ToggleRow(stringResource(R.string.frame_blending), s.frameBlending, subtitle = stringResource(R.string.frame_blending_hint)) { v -> update { it.copy(frameBlending = v) } }
         }
@@ -85,6 +85,7 @@ fun ConsoleSettingsContent(platform: Platform) {
         SectionHeader(stringResource(R.string.section_sound))
         StepperRow(stringResource(R.string.console_volume), s.volume, 0..100, step = 10, format = { "$it %" }) { v -> update { it.copy(volume = v) } }
 
+        if (platform != Platform.RPGM) {
         SectionHeader(stringResource(R.string.bios))
         ChoiceRow(
             stringResource(R.string.bios),
@@ -98,6 +99,7 @@ fun ConsoleSettingsContent(platform: Platform) {
             else update { it.copy(biosMode = v) }
         }
         ActionRow(stringResource(R.string.bios_choose_file), icon = Icons.Filled.Memory) { biosPicker.launch(arrayOf("*/*")) }
+        }
 
         SectionHeader("")
         ActionRow(stringResource(R.string.reset_defaults), icon = Icons.Filled.RestartAlt) { scope.launch { app.settings.resetConsole(platform) } }

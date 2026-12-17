@@ -92,6 +92,7 @@ class CoverFetcher(context: Context, private val library: LibraryRepository, pri
     private fun systemsFor(game: Game): List<String> = when (game.platform) {
         Platform.GBA -> listOf("Nintendo - Game Boy Advance")
         Platform.NDS -> listOf("Nintendo - Nintendo DS")
+        Platform.RPGM -> emptyList() // fan games : pas de catalogue de jaquettes, le joueur en choisit une
         Platform.GBC -> if (game.fileName.endsWith(".gb", ignoreCase = true)) {
             listOf("Nintendo - Game Boy", "Nintendo - Game Boy Color")
         } else {

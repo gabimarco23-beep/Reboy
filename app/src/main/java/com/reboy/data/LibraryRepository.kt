@@ -42,7 +42,7 @@ private data class ScannedFile(val uri: Uri, val name: String, val platform: Pla
 
 /**
  * Bibliothèque de jeux : un ou plusieurs dossiers par console, scannés par extension
- * (.gba / .gb .gbc / .nds). Les jaquettes sont ajoutées à la main par le joueur.
+ * (.gba / .gb .gbc / .nds). Pour RPG Maker, chaque dossier contenant Game.ini est un jeu. Les jaquettes sont ajoutées à la main par le joueur.
  */
 class LibraryRepository(context: Context, scope: CoroutineScope) {
     private val appContext = context.applicationContext
@@ -66,7 +66,7 @@ class LibraryRepository(context: Context, scope: CoroutineScope) {
             Game(
                 id = id,
                 uri = f.uri,
-                title = prettyTitle(f.name),
+                title = if (f.platform == Platform.RPGM) prettyFolderTitle(f.name) else prettyTitle(f.name),
                 fileName = f.name,
                 platform = f.platform,
                 coverUri = m.coverUri?.let(Uri::parse),
@@ -122,7 +122,17 @@ class LibraryRepository(context: Context, scope: CoroutineScope) {
         val root = DocumentFile.fromTreeUri(appContext, treeUri) ?: return emptyList()
         val found = mutableListOf<ScannedFile>()
         fun walk(dir: DocumentFile, depth: Int) {
-            dir.listFiles().forEach { file ->
+            val files = dir.listFiles()
+            if (platform == Platform.RPGM) {
+                // Fan game RPG Maker : le dossier entier est le jeu, on n'explore pas ses milliers d'images
+                if (files.any { it.isFile && it.name.equals(Platform.RPGM_MARKER, ignoreCase = true) }) {
+                    found += ScannedFile(dir.uri, dir.name ?: "RPG Maker", platform)
+                    return
+                }
+                files.forEach { if (it.isDirectory && depth < 3) walk(it, depth + 1) }
+                return
+            }
+            files.forEach { file ->
                 val name = file.name ?: return@forEach
                 if (file.isDirectory && depth < 3) walk(file, depth + 1)
                 else if (file.isFile && Platform.forFileName(name) == platform) {
@@ -181,6 +191,9 @@ class LibraryRepository(context: Context, scope: CoroutineScope) {
     }.toString()
 
     companion object {
+        /** Dossier « Pokemon_Solar_Eclipse (v1.2) » → « Pokemon Solar Eclipse » (pas d'extension à retirer). */
+        fun prettyFolderTitle(folder: String): String = prettyTitle("$folder.dir")
+
         /** « Pokemon - Emeraude (France).gba » → « Pokemon - Emeraude » */
         fun prettyTitle(fileName: String): String =
             fileName.substringBeforeLast('.')

@@ -52,8 +52,16 @@ class LibretroCore(
         check(corePath.exists()) { "moteur ${spec.displayName} absent de l'APK" }
 
         val systemDir = prepareSystemDir(context, request.bios)
-        val saveDir = request.saveFile.parentFile!!.apply { mkdirs() }
-        val rom = copyRom(context, request.rom, request.saveFile)
+        val rom: File
+        val saveDir: File
+        if (platform == Platform.RPGM) {
+            // mkxp-z range ses sauvegardes dans <dossier>/mkxp-z/Saves/<titre> : un dossier par profil
+            saveDir = File(request.saveFile.parentFile, request.saveFile.nameWithoutExtension).apply { mkdirs() }
+            rom = RpgMakerFiles.prepare(context, request.rom)
+        } else {
+            saveDir = request.saveFile.parentFile!!.apply { mkdirs() }
+            rom = copyRom(context, request.rom, request.saveFile)
+        }
 
         synchronized(LibretroBridge.lock) {
             check(LibretroBridge.nativeInit(corePath.path, systemDir.path, saveDir.path)) { "impossible d'ouvrir ${spec.displayName}" }
@@ -120,6 +128,10 @@ class LibretroCore(
                     add(Rule("use_external_bios$", if (custom) "enabled" else "disabled", if (custom) "on" else "off"))
                     add(Rule("jit_enable$", "enabled", "on"))
                 }
+                Platform.RPGM -> {
+                    add(Rule("frame_?skip$", "disabled", "off", "0"))
+                    add(Rule("rgss_version$", "inherit", "auto"))
+                }
             }
         }
     }
@@ -137,6 +149,7 @@ class LibretroCore(
                     add(Rule("interframe_blending$|mix_frames$", *if (c.frameBlending) arrayOf("mix_smart", "mix", "accurate", "enabled", "on") else off))
                 }
                 Platform.NDS -> add(Rule("language$", *c.ndsLanguage.coreValues))
+                Platform.RPGM -> Unit
             }
         }
         synchronized(LibretroBridge.lock) { applyOptions(rules) }
@@ -167,6 +180,7 @@ class LibretroCore(
 
     /** (x, y) en pixels de l'écran du bas : le cœur attend des coordonnées dans l'image complète (écran du bas en dessous). */
     override fun touch(x: Int, y: Int, pressed: Boolean) {
+        if (!platform.isDualScreen) return
         LibretroBridge.nativeSetTouch(x, y + platform.frameHeight / 2, pressed)
     }
 
@@ -227,6 +241,7 @@ class LibretroCore(
                         else -> "firmware.bin"
                     },
                 )
+                Platform.RPGM -> emptyList()
             }
             names.forEach { bios.file.copyTo(File(dir, it), overwrite = true) }
         }

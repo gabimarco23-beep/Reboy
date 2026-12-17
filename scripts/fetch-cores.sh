@@ -7,6 +7,7 @@
 #   NDS : melonDS DS (GPL-3.0), ou melonDS si absent
 #                                     https://github.com/JesseTG/melonds-ds
 #                                     https://github.com/libretro/melonDS
+#   RPG Maker XP/VX/VX Ace : mkxp-z (GPL-2.0)   https://github.com/mkxp-z/mkxp-z
 #
 # Usage : scripts/fetch-cores.sh [abi…]   (par défaut : arm64-v8a armeabi-v7a)
 set -euo pipefail
@@ -37,4 +38,5 @@ for abi in "${ABIS[@]}"; do
   fetch "$abi" mgba
   fetch "$abi" sameboy || true
   fetch "$abi" melondsds || fetch "$abi" melonds || true
+  fetch "$abi" mkxp-z || true
 done

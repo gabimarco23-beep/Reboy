@@ -1,20 +1,35 @@
 package com.reboy.data
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.OpenableColumns
 import com.reboy.core.Game
+import com.reboy.core.Platform
 import com.reboy.core.Profile
 import com.reboy.util.safeFileName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
- * Sauvegardes physiques sur le téléphone (Android/data/com.reboy.emulator/files/saves).
+ * Sauvegardes physiques sur le téléphone, dans le dossier « ReBoy » à la racine du stockage interne
+ * quand le joueur a donné l'accès aux fichiers : ce dossier reste en place si ReBoy est désinstallé,
+ * et toute appli de fichiers le voit. Sans cet accès, elles restent dans le dossier privé de l'appli
+ * (Android/data/com.reboy.emulator/files), effacé à la désinstallation. Dans les deux cas, le dossier
+ * apparaît aussi dans l'appli « Fichiers » d'Android sous le nom « ReBoy »
+ * (voir [com.reboy.files.ReBoyDocumentsProvider]). Contenu :
  *
- * - Sauvegarde du jeu : « <Nom du jeu> - <Profil>.sav »
- * - Sauvegardes rapides : « <Nom du jeu> - <Profil>.state<N> » + une image d'aperçu .png
+ * - saves/<console>/« Nom du jeu - Profil.sav » : la sauvegarde du jeu (celle de la cartouche)
+ * - states/<console>/« Nom du jeu - Profil.stateN » : les sauvegardes rapides + leur aperçu .png
+ * - screenshots/ : les captures d'écran
+ * - « À importer » : un dossier libre où le joueur dépose les sauvegardes venues d'un autre émulateur
  *
  * L'export et l'import passent par le sélecteur de fichiers d'Android, qui propose aussi
  * Google Drive quand l'appli Drive est installée : le joueur choisit où il veut.
@@ -22,8 +37,80 @@ import java.io.File
 class SaveManager(context: Context) {
     private val appContext = context.applicationContext
 
-    private val root: File
+    /** Dossier privé de l'appli : effacé quand ReBoy est désinstallé. */
+    private val privateRoot: File
         get() = appContext.getExternalFilesDir(null) ?: appContext.filesDir
+
+    /** Dossier public « Stockage interne/ReBoy » : gardé même si ReBoy est désinstallé. */
+    val publicRoot: File
+        get() = File(Environment.getExternalStorageDirectory(), PUBLIC_FOLDER)
+
+    /** true quand le joueur a donné à ReBoy l'accès aux fichiers du téléphone. */
+    val hasPublicAccess: Boolean
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            appContext.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+
+    /** true quand les sauvegardes sont dans le dossier public (gardées après une désinstallation). */
+    val usesPublicFolder: Boolean
+        get() = hasPublicAccess && (publicRoot.isDirectory || publicRoot.mkdirs())
+
+    /** Dossier où tout est rangé en ce moment. */
+    val root: File
+        get() = if (usesPublicFolder) publicRoot else privateRoot
+
+    /**
+     * Après l'accès aux fichiers : déplace ce qui est encore dans le dossier privé vers « ReBoy ».
+     * Un fichier déjà présent des deux côtés garde la version la plus récente ; l'autre devient « .bak ».
+     * Renvoie le nombre de fichiers déplacés.
+     */
+    suspend fun migrateToPublic(): Int = withContext(Dispatchers.IO) {
+        if (!usesPublicFolder) return@withContext 0
+        val from = privateRoot
+        val to = publicRoot
+        if (from.canonicalPath == to.canonicalPath || !from.isDirectory) return@withContext 0
+        var moved = 0
+        from.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") }.toList().forEach { src ->
+            val rel = src.relativeTo(from).path
+            val dst = File(to, rel)
+            runCatching {
+                dst.parentFile?.mkdirs()
+                if (dst.exists()) {
+                    if (src.lastModified() > dst.lastModified()) {
+                        dst.copyTo(File(dst.path + ".bak"), overwrite = true)
+                        src.copyTo(dst, overwrite = true)
+                    } else {
+                        src.copyTo(File(dst.path + ".bak"), overwrite = true)
+                    }
+                } else {
+                    src.copyTo(dst)
+                }
+                dst.setLastModified(src.lastModified())
+                src.delete()
+                moved++
+            }
+        }
+        // Dossiers vides laissés derrière
+        from.walkBottomUp().filter { it.isDirectory && it != from }.forEach { it.delete() }
+        ensureFolders()
+        moved
+    }
+
+    /** Dossier libre où déposer des sauvegardes venues d'un autre émulateur. */
+    val inboxDir: File
+        get() = File(root, INBOX).apply { mkdirs() }
+
+    /** Crée l'arborescence pour qu'elle soit déjà visible dans l'appli Fichiers. */
+    fun ensureFolders() {
+        inboxDir
+        Platform.entries.forEach { p ->
+            File(root, "saves/${p.id}").mkdirs()
+            File(root, "states/${p.id}").mkdirs()
+        }
+        File(root, "screenshots").mkdirs()
+    }
 
     private fun baseName(game: Game, profile: Profile) = "${game.title} - ${profile.name}".safeFileName()
 
@@ -57,16 +144,135 @@ class SaveManager(context: Context) {
         }.getOrDefault(false)
     }
 
-    /** Remplace la sauvegarde du jeu pour ce profil par un fichier choisi par le joueur. */
-    suspend fun import(game: Game, profile: Profile, source: Uri): Boolean = withContext(Dispatchers.IO) {
+    /** Résultat d'un import, pour afficher le bon message au joueur. */
+    enum class ImportResult { OK, CONVERTED, EMPTY, TOO_BIG, NOT_A_SAVE, FAILED }
+
+    /**
+     * Remplace la sauvegarde du jeu pour ce profil par un fichier choisi par le joueur
+     * (venu d'un autre émulateur, du téléphone ou de Google Drive). L'ancienne est gardée en « .bak ».
+     *
+     * Formats acceptés : la sauvegarde brute de la cartouche, qu'utilisent mGBA, VBA, My Boy!, SameBoy,
+     * melonDS, DraStic, RetroArch (.srm)… Le pied de page ajouté par DeSmuME (.dsv) est retiré.
+     */
+    suspend fun import(game: Game, profile: Profile, source: Uri): ImportResult = withContext(Dispatchers.IO) {
+        val name = displayName(source).orEmpty()
+        if (name.substringAfterLast('.', "").lowercase() in STATE_EXTENSIONS) return@withContext ImportResult.NOT_A_SAVE
+        val size = fileSize(source)
+        if (size > MAX_SAVE_SIZE) return@withContext ImportResult.TOO_BIG
+        val bytes = runCatching {
+            appContext.contentResolver.openInputStream(source)?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(1 shl 16)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_SAVE_SIZE) return@withContext ImportResult.TOO_BIG
+                    out.write(buffer, 0, n)
+                }
+                out.toByteArray()
+            }
+        }.getOrNull() ?: return@withContext ImportResult.FAILED
+        if (bytes.isEmpty()) return@withContext ImportResult.EMPTY
+
+        val (data, converted) = SaveFormats.toRaw(bytes)
         val target = saveFile(game, profile)
         runCatching {
             if (target.exists()) target.copyTo(File(target.path + ".bak"), overwrite = true)
-            appContext.contentResolver.openInputStream(source)?.use { input ->
-                target.outputStream().use { input.copyTo(it) }
-            } != null
-        }.getOrDefault(false)
+            val tmp = File(target.path + ".tmp")
+            tmp.writeBytes(data)
+            if (!tmp.renameTo(target)) { target.writeBytes(data); tmp.delete() }
+            if (converted) ImportResult.CONVERTED else ImportResult.OK
+        }.getOrDefault(ImportResult.FAILED)
     }
 
     fun hasSave(game: Game, profile: Profile) = saveFile(game, profile).exists()
+
+    /** Date de la dernière écriture de la sauvegarde (0 s'il n'y en a pas). */
+    fun saveDate(game: Game, profile: Profile): Long = saveFile(game, profile).takeIf { it.exists() }?.lastModified() ?: 0L
+
+    /**
+     * Sauvegardes déposées dans « À importer » qui portent le nom du jeu
+     * (« Pokemon Emeraude.sav » pour « Pokemon Emeraude.gba »).
+     */
+    fun inboxMatches(game: Game): List<File> {
+        val keys = setOf(
+            game.fileName.substringBeforeLast('.').lowercase(),
+            game.title.lowercase(),
+        )
+        return inboxDir.listFiles().orEmpty()
+            .filter { it.isFile && it.extension.lowercase() in SAVE_EXTENSIONS }
+            .filter { f -> f.nameWithoutExtension.lowercase().let { n -> keys.any { k -> n == k || n.startsWith("$k (") || n.startsWith("$k.") } } }
+            .sortedByDescending { it.lastModified() }
+    }
+
+    /** Toutes les sauvegardes (jeu + rapides) dans un seul .zip, pour tout garder ou changer de téléphone. */
+    suspend fun exportAll(target: Uri): Int = withContext(Dispatchers.IO) {
+        var count = 0
+        runCatching {
+            appContext.contentResolver.openOutputStream(target, "w")?.use { raw ->
+                ZipOutputStream(raw.buffered()).use { zip ->
+                    listOf("saves", "states").forEach { top ->
+                        File(root, top).walkTopDown()
+                            .filter { it.isFile && !it.name.endsWith(".tmp") }
+                            .forEach { f ->
+                                zip.putNextEntry(ZipEntry(f.relativeTo(root).invariantSeparatorsPath).apply { time = f.lastModified() })
+                                f.inputStream().use { it.copyTo(zip) }
+                                zip.closeEntry()
+                                if (top == "saves" && f.extension == "sav") count++
+                            }
+                    }
+                }
+            } ?: return@withContext -1
+        }.getOrElse { return@withContext -1 }
+        count
+    }
+
+    private fun displayName(uri: Uri): String? = runCatching {
+        appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment
+
+    private fun fileSize(uri: Uri): Long = runCatching {
+        appContext.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else -1L
+        }
+    }.getOrNull() ?: -1L
+
+    companion object {
+        const val INBOX = "À importer"
+        const val PUBLIC_FOLDER = "ReBoy"
+
+        /** Une sauvegarde de cartouche DS fait au plus 8 Mo ; au-delà, ce n'est pas une sauvegarde. */
+        const val MAX_SAVE_SIZE = 16L * 1024 * 1024
+
+        val SAVE_EXTENSIONS = setOf("sav", "srm", "dsv", "sa1", "sav1", "bin", "eep", "fla", "sra", "dss")
+
+        /** Sauvegardes rapides d'autres émulateurs : propres à chaque émulateur, donc impossibles à reprendre. */
+        val STATE_EXTENSIONS = setOf("ss0", "ss1", "ss2", "ss3", "ss4", "ss5", "ss6", "ss7", "ss8", "ss9", "sgm", "state", "st0", "mst", "ml1", "ml2", "ml3", "dst", "gqs")
+    }
+}
+
+/** Conversion des sauvegardes d'autres émulateurs vers la sauvegarde brute de la cartouche. */
+object SaveFormats {
+    private const val DESMUME_MARKER = "|<--Snip above here to create a raw sav by excluding this DeSmuME savedata footer:"
+
+    /** Renvoie la sauvegarde brute, et true si une conversion a eu lieu. */
+    fun toRaw(bytes: ByteArray): Pair<ByteArray, Boolean> {
+        // DeSmuME (.dsv) : la sauvegarde brute, suivie d'un pied de page de 122 octets qui commence par ce texte.
+        val marker = DESMUME_MARKER.toByteArray(Charsets.US_ASCII)
+        val searchFrom = (bytes.size - 512).coerceAtLeast(0)
+        for (i in bytes.size - marker.size downTo searchFrom) {
+            if (i >= 0 && matchesAt(bytes, marker, i)) return bytes.copyOf(i) to true
+        }
+        return bytes to false
+    }
+
+    private fun matchesAt(bytes: ByteArray, pattern: ByteArray, at: Int): Boolean {
+        if (at + pattern.size > bytes.size) return false
+        for (j in pattern.indices) if (bytes[at + j] != pattern[j]) return false
+        return true
+    }
 }

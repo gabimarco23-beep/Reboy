@@ -71,4 +71,4 @@ jobs:
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "ReBoy Remote pour PC (${GITHUB_REF_NAME})" \
-            --notes "Logiciel PC du mode ReBoy Remote, compilé depuis ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::7}). Windows : télécharge ReBoyRemote-Windows.exe et lance-le (autorise-le dans le pare-feu, réseau privé). Sur le téléphone : menu en jeu > ReBoy Remote."
+            --notes "Logiciel PC du mode ReBoy Remote, compilé depuis ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::7}). Windows : télécharge ReBoyRemote-Windows.exe et lance-le une fois : il s'installe tout seul (raccourci « ReBoy Remote » dans le menu Démarrer et sur le Bureau). Si Windows affiche « Windows a protégé votre ordinateur », clique sur Informations complémentaires puis Exécuter quand même ; autorise-le dans le pare-feu (réseau privé). Sur le téléphone : menu en jeu > ReBoy Remote."

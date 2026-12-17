@@ -81,7 +81,7 @@ Le jeu continue de tourner sur le téléphone, mais son image et son son s'affic
 - **GBA / GBC** : tout l'écran sur le PC, le téléphone devient la manette ;
 - **NDS** : l'écran du haut sur le PC, l'écran tactile du bas reste sur le téléphone.
 
-Sur le PC, lance **ReBoy Remote** ([téléchargement](https://github.com/gabimarco23-beep/reboy/releases/tag/reboy-remote-pc), code dans `remote-pc/`, en Rust).
+Sur le PC, télécharge **ReBoy Remote** ([téléchargement](https://github.com/gabimarco23-beep/reboy/releases/tag/reboy-remote-pc), code dans `remote-pc/`, en Rust) et lance-le une fois : sous Windows, il s'installe tout seul et apparaît ensuite dans le menu Démarrer et sur le Bureau sous le nom « ReBoy Remote ».
 Sur le téléphone : menu en jeu > **ReBoy Remote**, puis choisis le PC :
 
 - **Wi-Fi** : PC et téléphone sur le même réseau, le PC apparaît tout seul ;

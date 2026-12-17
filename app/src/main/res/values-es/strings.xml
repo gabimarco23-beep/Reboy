@@ -264,4 +264,26 @@
     <string name="export_all_done">%1$d partidas exportadas</string>
     <string name="saves_formats_title">Partidas de otros emuladores</string>
     <string name="saves_formats_text">ReBoy carga la partida del cartucho: .sav (mGBA, VBA, My Boy!, Pizza Boy, SameBoy, melonDS, DraStic), .srm (RetroArch) y .dsv (DeSmuME, convertido solo). Los guardados rápidos de otros emuladores no son compatibles. Consejo: deja el archivo en «À importer» con el mismo nombre que el juego y la ficha del juego te lo propondrá.</string>
+
+    <!-- Mises à jour intégrées -->
+    <string name="update_section">Actualizaciones</string>
+    <string name="update_channel">Actualizaciones de ReBoy</string>
+    <string name="update_checking">Buscando actualizaciones…</string>
+    <string name="update_up_to_date">ReBoy está actualizado</string>
+    <string name="update_up_to_date_text">Tienes la última versión (%1$s).</string>
+    <string name="update_failed">No se pudo actualizar</string>
+    <string name="update_failed_hint">Comprueba la conexión a Internet y vuelve a intentarlo. (%1$s)</string>
+    <string name="update_available_title">Actualización disponible</string>
+    <string name="update_notification_text">ReBoy %1$s está lista. Toca para instalarla.</string>
+    <string name="update_versions">Versión instalada: %1$s\nNueva versión: %2$s</string>
+    <string name="update_keeps_data">Se instala encima: tus juegos, partidas guardadas y ajustes se conservan.</string>
+    <string name="update_allow_install">Permite que ReBoy instale aplicaciones en la página que se abrió, vuelve y toca Instalar.</string>
+    <string name="update_install">Descargar e instalar</string>
+    <string name="update_retry">Reintentar</string>
+    <string name="update_later">Más tarde</string>
+    <string name="update_open_github">Abrir en GitHub</string>
+    <string name="update_check_now">Buscar actualizaciones</string>
+    <string name="update_auto">Buscar automáticamente</string>
+    <string name="update_auto_hint">Notificación cuando salga una nueva versión</string>
+    <string name="update_installed_version">Versión instalada</string>
 </resources>

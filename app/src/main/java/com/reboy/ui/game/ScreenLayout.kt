@@ -89,6 +89,14 @@ fun computeRemoteLayout(platform: Platform, area: Size, scale: ScaleMode): List<
     return listOf(ScreenPart(Rect(0f, sh, w, sh * 2), dst, dst.width / w, true))
 }
 
+/** Diffusion de toute l'appli : sur le PC, la NDS n'affiche que l'écran du haut (le bas est sur le téléphone). */
+fun computeCastLayout(platform: Platform, area: Size, scale: ScaleMode): List<ScreenPart> {
+    val w = platform.frameWidth.toFloat()
+    val sh = platform.frameHeight / 2f
+    val dst = fit(w, sh, Rect(Offset.Zero, area), scale)
+    return listOf(ScreenPart(Rect(0f, 0f, w, sh), dst, dst.width / w, false))
+}
+
 private fun fit(srcW: Float, srcH: Float, area: Rect, mode: ScaleMode): Rect {
     if (mode == ScaleMode.STRETCH) return area
     var s = min(area.width / srcW, area.height / srcH)

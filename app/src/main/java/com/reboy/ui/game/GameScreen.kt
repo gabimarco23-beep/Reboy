@@ -120,8 +120,18 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
     val remote = remember(game.id) { RemoteSession(platform, game.title) { b, p -> core.setButton(b, p) } }
     // Toute l'appli diffusée sur le PC : cet écran y est déjà, le son des jeux part avec l'image
     val casting = LocalCastScreen.current
+    // NDS en diffusion : l'écran du bas est recopié pour s'afficher sur le téléphone
+    val castBottom = remember(game.id) { if (casting && platform.isDualScreen) IntArray(platform.frameWidth * platform.frameHeight / 2) else null }
+    val castVersion = remember(game.id) { java.util.concurrent.atomic.AtomicLong() }
     val loop = remember(game.id) {
-        EmulationLoop(core, frame, audio) { renderer.submit(it); remote.submitFrame(it) }
+        EmulationLoop(core, frame, audio) {
+            renderer.submit(it)
+            remote.submitFrame(it)
+            if (castBottom != null) {
+                synchronized(castBottom) { System.arraycopy(it, castBottom.size, castBottom, 0, castBottom.size) }
+                castVersion.incrementAndGet()
+            }
+        }
             .also { it.onAudio = if (casting) ReBoyCast.session::submitAudio else remote::submitAudio }
     }
     val remoteState by remote.state.collectAsStateWithLifecycle()
@@ -278,6 +288,8 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
                             menuOpen = true
                         },
                         toggleFastForward = { fastForward = !fastForward },
+                        bottomScreen = castBottom,
+                        bottomVersion = castVersion,
                     ),
                 )
             }
@@ -294,11 +306,12 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         var area by remember { mutableStateOf(IntSize.Zero) }
         val ndsLayout = effective.ndsLayout(portrait)
-        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens, remoteOn) {
+        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens, remoteOn, casting) {
             val size = Size(area.width.toFloat(), area.height.toFloat())
             when {
                 area == IntSize.Zero -> emptyList()
                 remoteOn -> computeRemoteLayout(platform, size, effective.scale)
+                casting && platform.isDualScreen -> computeCastLayout(platform, size, effective.scale)
                 else -> computeLayout(platform, size, effective.scale, ndsLayout, console.ndsSwapScreens)
             }
         }

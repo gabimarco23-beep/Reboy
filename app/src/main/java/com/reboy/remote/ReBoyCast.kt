@@ -19,6 +19,9 @@ import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
@@ -41,6 +44,12 @@ import java.nio.ByteOrder
 /** true quand l'interface est affichée sur le PC (écran virtuel), et non sur le téléphone. */
 val LocalCastScreen = staticCompositionLocalOf { false }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+private object KeyboardInputMode : InputModeManager {
+    override val inputMode: InputMode get() = InputMode.Keyboard
+    override fun requestInputMode(inputMode: InputMode): Boolean = inputMode == InputMode.Keyboard
+}
+
 /** Partie en cours pendant la diffusion : le téléphone (manette) la pilote directement. */
 class CastGame(
     val platform: Platform,
@@ -49,6 +58,9 @@ class CastGame(
     val touch: (Int, Int, Boolean) -> Unit,
     val openMenu: () -> Unit,
     val toggleFastForward: () -> Unit,
+    /** NDS : image de l'écran du bas (256 × 192, ARGB) pour l'afficher sur le téléphone, et son compteur d'images. */
+    val bottomScreen: IntArray? = null,
+    val bottomVersion: java.util.concurrent.atomic.AtomicLong = java.util.concurrent.atomic.AtomicLong(),
 )
 
 /**
@@ -219,6 +231,7 @@ object ReBoyCast {
             if (code == KeyEvent.KEYCODE_BACK) return top.dispatchKeyEvent(e)
             val inner = findCompose(top) ?: return top.dispatchKeyEvent(e)
             focus(inner)
+            if (inner.isInTouchMode) inner.requestFocusFromTouch()
             return inner.dispatchKeyEvent(e)
         }
         if (code == KeyEvent.KEYCODE_BACK) {
@@ -282,6 +295,9 @@ object ReBoyCast {
                         LocalCastScreen provides true,
                         LocalOnBackPressedDispatcherOwner provides owner,
                         LocalActivityResultRegistryOwner provides owner,
+                        // L'écran du PC n'est jamais touché : Android le croit en « mode tactile », où les
+                        // boutons refusent la sélection à la croix. On force le mode manette / clavier.
+                        LocalInputModeManager provides KeyboardInputMode,
                     ) {
                         ReBoyTheme { ReBoyNavHost() }
                     }

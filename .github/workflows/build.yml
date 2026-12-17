@@ -42,8 +42,12 @@ jobs:
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/reboy.keystore"
             echo "REBOY_KEYSTORE_FILE=$RUNNER_TEMP/reboy.keystore" >> "$GITHUB_ENV"
-          else
+          elif [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             echo "::warning::Secret REBOY_KEYSTORE_B64 absent : APK signé avec une clé de test aléatoire, la mise à jour par-dessus ne marchera pas."
+          else
+            # Ne jamais publier un APK signé avec une autre clé : les téléphones ne pourraient plus le mettre à jour.
+            echo "::error::Secret REBOY_KEYSTORE_B64 absent : ajoute-le dans Settings > Secrets and variables > Actions."
+            exit 1
           fi
 
       - name: Compiler l'APK de test

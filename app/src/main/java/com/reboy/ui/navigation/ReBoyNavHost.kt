@@ -20,6 +20,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.reboy.ReBoyApp
+import com.reboy.remote.LocalCastScreen
 import com.reboy.data.GeneralSettings
 import com.reboy.data.StartInterface
 import com.reboy.ui.components.LocalUiSounds
@@ -52,6 +53,7 @@ fun rememberApp(): ReBoyApp = LocalContext.current.applicationContext as ReBoyAp
 fun ReBoyNavHost(nav: NavHostController = rememberNavController()) {
     val app = rememberApp()
     val general by app.settings.general.collectAsStateWithLifecycle(GeneralSettings())
+    val casting = LocalCastScreen.current
 
     // Plein écran (barres Android masquées) en mode ReBoy et en jeu, barres visibles ailleurs.
     // Géré ici, d'après l'écran courant, pour ne pas dépendre de l'ordre de fermeture des écrans.
@@ -74,7 +76,8 @@ fun ReBoyNavHost(nav: NavHostController = rememberNavController()) {
                 SplashScreen(onFinished = { settings ->
                     val next = when {
                         !settings.onboardingDone -> Routes.ONBOARDING
-                        settings.startInterface == StartInterface.REBOY -> Routes.REBOY
+                        // Sur l'écran du PC, toujours le mode ReBoy (fait pour la manette)
+                        casting || settings.startInterface == StartInterface.REBOY -> Routes.REBOY
                         else -> Routes.SIMPLE
                     }
                     nav.navigate(next) { popUpTo(Routes.SPLASH) { inclusive = true } }

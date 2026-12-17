@@ -1,11 +1,15 @@
 package com.reboy.ui.reboy
 
 import android.net.Uri
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import com.reboy.input.InputHub
-import androidx.compose.runtime.rememberUpdatedState
+import android.view.KeyEvent
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.reboy.input.InputHub
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -47,6 +51,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -79,6 +84,9 @@ import com.reboy.core.Game
 import com.reboy.core.Platform
 import com.reboy.data.GeneralSettings
 import com.reboy.ui.components.AnimatedBackground
+import com.reboy.ui.components.CartridgeCard
+import com.reboy.ui.components.CartridgeShape
+import androidx.compose.foundation.border
 import com.reboy.ui.components.ChoiceRow
 import com.reboy.ui.components.GameActionsContent
 import com.reboy.ui.components.GameCover
@@ -109,6 +117,8 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
     val general by app.settings.general.collectAsStateWithLifecycle(GeneralSettings())
     val games by app.library.games.collectAsStateWithLifecycle()
     val profile = rememberActiveProfile()
+    val context = LocalContext.current
+    val gamepad = remember { InputHub.isGamepadConnected(context) }
 
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var sideMenu by rememberSaveable { mutableStateOf(false) }
@@ -117,40 +127,12 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
     var settingsSection by rememberSaveable { mutableStateOf("") }
     var settingsGameId by rememberSaveable { mutableStateOf<String?>(null) }
     var libraryPlatform by rememberSaveable { mutableStateOf(Platform.GBA) }
-
-    // Start / Select / L / R passent par InputHub : ils marchent même quand aucun élément de l'écran
-    // n'a le focus (au retour d'une partie, après un toucher…). Dans l'onglet Paramètres, on laisse
-    // les touches à l'écran, pour pouvoir les attribuer dans « Touches ».
-    val libraryState = rememberUpdatedState(Triple(tab, detail, libraryPlatform))
-    DisposableEffect(tab) {
-        if (tab == Tab.SETTINGS) return@DisposableEffect onDispose { }
-        val handler: (android.view.KeyEvent) -> Boolean = { e ->
-            val (curTab, curDetail, curPlatform) = libraryState.value
-            val isDown = e.action == android.view.KeyEvent.ACTION_DOWN && e.repeatCount == 0
-            when (e.keyCode) {
-                android.view.KeyEvent.KEYCODE_BUTTON_START, android.view.KeyEvent.KEYCODE_MENU -> {
-                    if (isDown) { sideMenu = !sideMenu; quickMenu = false }
-                    true
-                }
-                android.view.KeyEvent.KEYCODE_BUTTON_SELECT -> {
-                    if (isDown) { quickMenu = !quickMenu; sideMenu = false }
-                    true
-                }
-                android.view.KeyEvent.KEYCODE_BUTTON_L1, android.view.KeyEvent.KEYCODE_BUTTON_R1 -> {
-                    if (curTab == Tab.LIBRARY && curDetail == null) {
-                        if (isDown) {
-                            val step = if (e.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_R1) 1 else Platform.entries.size - 1
-                            libraryPlatform = Platform.entries[(curPlatform.ordinal + step) % Platform.entries.size]
-                        }
-                        true
-                    } else false
-                }
-                else -> false
-            }
-        }
-        InputHub.interceptor = handler
-        onDispose { if (InputHub.interceptor === handler) InputHub.interceptor = null }
-    }
+    // Accueil : une seule rangée avec tous les jeux (pas d'onglets), L / R sautent de 5 jeux
+    val homeFilter: Platform? = null
+    var homeJump by remember { mutableStateOf(0 to 0) }
+    var focusedGame by remember { mutableStateOf<Game?>(null) }
+    var intro by remember { mutableStateOf(!BootIntro.shown) }
+    val homeFilters = remember { listOf<Platform?>(null) + Platform.entries }
 
     BackHandler {
         when {
@@ -162,48 +144,85 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
         }
     }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .onPreviewKeyEvent { e ->
-                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (e.key) {
-                    Key.ButtonStart, Key.Menu -> { sideMenu = !sideMenu; quickMenu = false; true }
-                    Key.ButtonSelect -> { quickMenu = !quickMenu; sideMenu = false; true }
-                    Key.ButtonL1 -> if (tab == Tab.LIBRARY && detail == null) {
-                        libraryPlatform = Platform.entries[(libraryPlatform.ordinal + Platform.entries.size - 1) % Platform.entries.size]; true
-                    } else false
-                    Key.ButtonR1 -> if (tab == Tab.LIBRARY && detail == null) {
-                        libraryPlatform = Platform.entries[(libraryPlatform.ordinal + 1) % Platform.entries.size]; true
-                    } else false
-                    else -> false
+    // Start / Select / L / R captés au niveau de l'activité : ils marchent même sans focus (après un toucher)
+    DisposableEffect(Unit) {
+        InputHub.shortcuts = handler@{ e ->
+            val code = e.keyCode
+            val handled = code == KeyEvent.KEYCODE_BUTTON_START || code == KeyEvent.KEYCODE_MENU ||
+                code == KeyEvent.KEYCODE_BUTTON_SELECT ||
+                ((code == KeyEvent.KEYCODE_BUTTON_L1 || code == KeyEvent.KEYCODE_BUTTON_R1) && detail == null && tab != Tab.SETTINGS)
+            if (!handled || intro) return@handler false
+            if (e.action != KeyEvent.ACTION_DOWN || e.repeatCount > 0) return@handler true
+            when (code) {
+                KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU -> { sideMenu = !sideMenu; quickMenu = false }
+                KeyEvent.KEYCODE_BUTTON_SELECT -> { quickMenu = !quickMenu; sideMenu = false }
+                else -> {
+                    val step = if (code == KeyEvent.KEYCODE_BUTTON_L1) -1 else 1
+                    if (tab == Tab.HOME) {
+                        homeJump = step * 5 to homeJump.second + 1
+                    } else if (tab == Tab.LIBRARY) {
+                        val all = Platform.entries
+                        libraryPlatform = all[(libraryPlatform.ordinal + step + all.size) % all.size]
+                    }
                 }
-            },
-    ) {
+            }
+            true
+        }
+        onDispose { InputHub.shortcuts = null }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compact = maxWidth < 600.dp
+        val short = maxHeight < 480.dp
         AnimatedBackground(general.background, general.customBackgroundUri?.let(Uri::parse))
+        if (tab == Tab.HOME) CoverBackdrop(focusedGame?.coverUri)
 
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            // Barre du haut
-            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.clickable { sideMenu = true }) { ReBoyLogo(size = 36.dp) }
-                Spacer(Modifier.width(14.dp))
-                Text(
-                    when (tab) {
-                        Tab.HOME -> stringResource(R.string.home)
-                        Tab.LIBRARY -> stringResource(R.string.library)
-                        Tab.SETTINGS -> stringResource(R.string.settings)
-                    },
-                    style = MaterialTheme.typography.titleLarge, color = Color.White,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(8.dp))
-                StatusCluster(profile)
+            // Barre du haut (le titre est masqué dans Paramètres, qui a déjà le sien)
+            Row(Modifier.fillMaxWidth().padding(horizontal = if (compact) 14.dp else 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.clickable { sideMenu = true }) { ReBoyLogo(size = if (compact) 32.dp else 36.dp) }
+                Spacer(Modifier.width(12.dp))
+                if (tab != Tab.SETTINGS) {
+                    Text(
+                        when (tab) {
+                            Tab.HOME -> stringResource(R.string.home)
+                            else -> stringResource(R.string.library)
+                        },
+                        style = MaterialTheme.typography.titleLarge, color = Color.White,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                StatusCluster(profile, compact = compact)
             }
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (tab) {
-                    Tab.HOME -> HomeTab(games, onOpen = { detail = it }, onPlay = onPlay)
+                    Tab.HOME -> ConsoleHome(
+                        games = games,
+                        filter = homeFilter,
+                        onFilter = {},
+                        onPlay = onPlay,
+                        onDetails = { detail = it },
+                        onAddGames = { settingsSection = "library"; settingsGameId = null; tab = Tab.SETTINGS },
+                        onFocusedGame = { focusedGame = it },
+                        dock = listOf(
+                            DockItem(Icons.AutoMirrored.Filled.ViewList, stringResource(R.string.library)) { tab = Tab.LIBRARY },
+                            DockItem(Icons.Filled.Person, stringResource(R.string.profiles)) {
+                                settingsSection = "profiles"; settingsGameId = null; tab = Tab.SETTINGS
+                            },
+                            DockItem(Icons.Filled.Tune, stringResource(R.string.quick_menu)) { quickMenu = true },
+                            DockItem(Icons.Filled.Settings, stringResource(R.string.settings)) {
+                                settingsSection = ""; settingsGameId = null; tab = Tab.SETTINGS
+                            },
+                            DockItem(Icons.AutoMirrored.Filled.ExitToApp, stringResource(R.string.interface_simple), onExitMode),
+                        ),
+                        takeFocus = detail == null && !sideMenu && !quickMenu && !intro,
+                        short = short,
+                        compact = compact,
+                        jump = homeJump,
+                    )
                     Tab.LIBRARY -> LibraryTab(games, libraryPlatform, onPlatform = { libraryPlatform = it }, onOpen = { detail = it })
                     Tab.SETTINGS -> SettingsScreen(
                         initialSection = settingsSection,
@@ -214,7 +233,7 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
                 }
             }
 
-            ButtonHints()
+            if (!short && (!compact || gamepad)) ButtonHints(tab)
         }
 
         // Fiche du jeu
@@ -268,85 +287,14 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
         ) {
             QuickMenu(general = general, onDismiss = { quickMenu = false })
         }
-    }
-}
 
-@Composable
-private fun HomeTab(games: List<Game>, onOpen: (Game) -> Unit, onPlay: (Game) -> Unit) {
-    val lastPlayed = games.filter { it.lastPlayed > 0 }.maxByOrNull { it.lastPlayed }
-    val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(games.isNotEmpty()) { runCatching { firstFocus.requestFocus() } }
-
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-        if (lastPlayed != null) {
-            ResumeBanner(lastPlayed, Modifier.focusRequester(firstFocus), onPlay = { onPlay(lastPlayed) })
-        }
-        Platform.entries.forEachIndexed { index, platform ->
-            val list = games.filter { it.platform == platform }
-            Text(
-                platform.displayName,
-                style = PixelTitle.copy(fontSize = MaterialTheme.typography.titleLarge.fontSize),
-                color = Color.White,
-                modifier = Modifier.padding(start = 32.dp, top = 20.dp, bottom = 10.dp),
-            )
-            if (list.isEmpty()) {
-                Text(stringResource(R.string.no_games_reboy), color = ReBoyColors.Muted, modifier = Modifier.padding(start = 32.dp))
-            } else {
-                LazyRow(contentPadding = PaddingValues(horizontal = 32.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                    items(list, key = { it.id }) { game ->
-                        val focusMod = if (lastPlayed == null && index == platformIndexOfFirst(games) && game == list.first()) {
-                            Modifier.focusRequester(firstFocus)
-                        } else Modifier
-                        BigTile(game, focusMod, onClick = { onOpen(game) })
-                    }
-                }
-            }
+        // Démarrage : le R se construit en cubes
+        AnimatedVisibility(visible = intro, enter = fadeIn(), exit = fadeOut()) {
+            PixelBootIntro(onDone = { BootIntro.shown = true; intro = false })
         }
     }
 }
 
-private fun platformIndexOfFirst(games: List<Game>): Int =
-    Platform.entries.indexOfFirst { p -> games.any { it.platform == p } }
-
-@Composable
-private fun ResumeBanner(game: Game, modifier: Modifier, onPlay: () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
-    Row(
-        modifier
-            .padding(horizontal = 32.dp, vertical = 8.dp)
-            .fillMaxWidth()
-            .height(170.dp)
-            .reboyFocus(shape)
-            .background(Color.White.copy(alpha = 0.08f), shape)
-            .clickable(onClick = onPlay)
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GameCover(game, Modifier.fillMaxHeight().aspectRatio(1f), showTitle = false)
-        Spacer(Modifier.width(24.dp))
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.resume).uppercase(), style = MaterialTheme.typography.labelLarge, color = ReBoyColors.Muted)
-            Text(game.title, style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(game.platform.displayName, color = ReBoyColors.Muted)
-        }
-        Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(48.dp))
-    }
-}
-
-@Composable
-private fun BigTile(game: Game, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
-    Column(Modifier.width(160.dp)) {
-        GameCover(
-            game,
-            modifier.size(160.dp).reboyFocus(shape, zoom = 1.08f).clickable(onClick = onClick),
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(game.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LibraryTab(games: List<Game>, platform: Platform, onPlatform: (Platform) -> Unit, onOpen: (Game) -> Unit) {
     var sort by rememberSaveable { mutableStateOf(LibrarySort.NAME) }
@@ -357,44 +305,31 @@ private fun LibraryTab(games: List<Game>, platform: Platform, onPlatform: (Platf
             LibrarySort.FAVORITES -> l.filter { it.favorite }
         }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 32.dp)) {
-        // FlowRow : sur un téléphone en portrait, le tri passe à la ligne au lieu d'être écrasé.
-        FlowRow(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("L", color = ReBoyColors.Muted, style = MaterialTheme.typography.labelLarge, modifier = Modifier.align(Alignment.CenterVertically))
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val pad = if (maxWidth < 600.dp) 14.dp else 32.dp
+    Column(Modifier.fillMaxSize().padding(horizontal = pad)) {
+        // Consoles (L / R) puis tri, chacun sur sa ligne pour tenir en portrait
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            Text("L", color = ReBoyColors.Muted, style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.width(10.dp))
             Platform.entries.forEach { p ->
-                val selected = p == platform
-                val shape = RoundedCornerShape(20.dp)
-                Text(
-                    p.displayName,
-                    color = if (selected) Color.Black else Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier
-                        .padding(end = 10.dp)
-                        .reboyFocus(shape)
-                        .background(if (selected) Color.White else Color.Transparent, shape)
-                        .clickable { onPlatform(p) }
-                        .padding(horizontal = 18.dp, vertical = 8.dp),
-                )
+                PillChip(p.displayName, p == platform) { onPlatform(p) }
             }
-            Text("R", color = ReBoyColors.Muted, style = MaterialTheme.typography.labelLarge, modifier = Modifier.align(Alignment.CenterVertically))
-            Spacer(Modifier.width(16.dp))
-            Box(Modifier.widthIn(min = 260.dp, max = 320.dp)) {
-                ChoiceRow(
-                    title = stringResource(R.string.sort),
-                    options = LibrarySort.entries,
-                    selected = sort,
-                    label = {
-                        stringResource(
-                            when (it) {
-                                LibrarySort.NAME -> R.string.sort_name
-                                LibrarySort.RECENT -> R.string.sort_recent
-                                LibrarySort.FAVORITES -> R.string.sort_favorites
-                            },
-                        )
+            Text("R", color = ReBoyColors.Muted, style = MaterialTheme.typography.labelLarge)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.sort), color = ReBoyColors.Muted, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+            Spacer(Modifier.width(10.dp))
+            LibrarySort.entries.forEach { option ->
+                val label = stringResource(
+                    when (option) {
+                        LibrarySort.NAME -> R.string.sort_name
+                        LibrarySort.RECENT -> R.string.sort_recent
+                        LibrarySort.FAVORITES -> R.string.sort_favorites
                     },
-                    onSelect = { sort = it },
                 )
+                PillChip(label, option == sort, small = true) { sort = option }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -402,15 +337,15 @@ private fun LibraryTab(games: List<Game>, platform: Platform, onPlatform: (Platf
             Text(stringResource(R.string.no_games_reboy), color = ReBoyColors.Muted)
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(150.dp),
+                columns = GridCells.Adaptive(118.dp),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
                 contentPadding = PaddingValues(vertical = 8.dp),
             ) {
                 items(list, key = { it.id }) { game ->
-                    val shape = RoundedCornerShape(12.dp)
+                    val shape = CartridgeShape(cut = 14.dp, corner = 8.dp)
                     Column {
-                        GameCover(game, Modifier.fillMaxWidth().aspectRatio(1f).reboyFocus(shape, zoom = 1.06f).clickable { onOpen(game) })
+                        CartridgeCard(game, Modifier.fillMaxWidth().reboyFocus(shape, zoom = 1.05f).clickable { onOpen(game) }, compact = true)
                         Spacer(Modifier.height(6.dp))
                         Text(game.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -418,6 +353,26 @@ private fun LibraryTab(games: List<Game>, platform: Platform, onPlatform: (Platf
             }
         }
     }
+    }
+}
+
+@Composable
+private fun PillChip(text: String, selected: Boolean, small: Boolean = false, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(20.dp)
+    Text(
+        text,
+        color = if (selected) Color.Black else Color.White,
+        style = if (small) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium,
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier
+            .padding(end = 8.dp)
+            .reboyFocus(shape)
+            .background(if (selected) Color.White else Color.Transparent, shape)
+            .border(1.dp, if (selected) Color.White else ReBoyColors.Line, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (small) 14.dp else 18.dp, vertical = if (small) 6.dp else 8.dp),
+    )
 }
 
 @Composable
@@ -435,7 +390,8 @@ private fun SideMenu(
         Column(
             Modifier
                 .fillMaxHeight()
-                .width(320.dp)
+                .fillMaxWidth(0.86f)
+                .widthIn(max = 320.dp)
                 .background(Color.Black.copy(alpha = 0.95f))
                 .clickable(enabled = false) {}
                 .safeDrawingPadding()
@@ -491,7 +447,8 @@ fun QuickMenu(general: GeneralSettings, onDismiss: () -> Unit, extra: @Composabl
         Column(
             Modifier
                 .fillMaxHeight()
-                .width(380.dp)
+                .fillMaxWidth(0.9f)
+                .widthIn(max = 380.dp)
                 .background(Color.Black.copy(alpha = 0.95f))
                 .clickable(enabled = false) {}
                 .safeDrawingPadding()
@@ -523,15 +480,19 @@ fun QuickMenu(general: GeneralSettings, onDismiss: () -> Unit, extra: @Composabl
 }
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
-private fun ButtonHints() {
-    // FlowRow : les aides passent sur deux lignes sur un écran étroit au lieu d'écraser « Menu rapide ».
-    FlowRow(
-        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp),
+private fun ButtonHints(tab: Tab) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.End,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Hint("A", stringResource(R.string.hint_select))
+        if (tab == Tab.HOME) {
+            Hint("A", stringResource(R.string.play))
+            Hint("Y", stringResource(R.string.hint_options))
+            Hint("L/R", stringResource(R.string.hint_jump))
+        } else {
+            Hint("A", stringResource(R.string.hint_select))
+        }
         Hint("B", stringResource(R.string.back))
         Hint("START", stringResource(R.string.hint_menu))
         Hint("SELECT", stringResource(R.string.quick_menu))
@@ -542,7 +503,7 @@ private fun ButtonHints() {
 private fun Hint(button: String, text: String) {
     Row(Modifier.padding(start = 20.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            button, color = Color.Black, style = MaterialTheme.typography.labelSmall,
+            button, color = Color.Black, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false,
             modifier = Modifier.background(Color.White, RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
         )
         Spacer(Modifier.width(6.dp))

@@ -21,6 +21,8 @@ data class Profile(
     val name: String,
     /** Index d'avatar (motif en pixels) de 0 à [AVATAR_COUNT] - 1. */
     val avatar: Int = 0,
+    /** Photo de profil : chemin d'une copie dans le stockage de l'appli, ou null pour l'avatar en pixels. */
+    val photo: String? = null,
 ) {
     companion object {
         const val AVATAR_COUNT = 8

@@ -1,7 +1,5 @@
 package com.reboy.ui.reboy
 
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.text.style.TextOverflow
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
@@ -9,6 +7,8 @@ import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryFull
@@ -34,7 +34,7 @@ private data class DeviceStatus(val time: String, val battery: Int, val charging
 
 /** Heure, batterie, manette, profil : en haut à droite du mode ReBoy. */
 @Composable
-fun StatusCluster(profile: Profile, modifier: Modifier = Modifier) {
+fun StatusCluster(profile: Profile, modifier: Modifier = Modifier, compact: Boolean = false) {
     val context = LocalContext.current
     val status by produceState(DeviceStatus("", 100, false, false)) {
         while (true) {
@@ -54,18 +54,20 @@ fun StatusCluster(profile: Profile, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         if (status.gamepad) {
             Icon(Icons.Filled.SportsEsports, contentDescription = null, tint = Color.White)
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(if (compact) 8.dp else 14.dp))
         }
         Icon(if (status.charging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryFull, contentDescription = null, tint = Color.White)
-        Text("${status.battery}%", color = Color.White, style = MaterialTheme.typography.labelLarge)
-        Spacer(Modifier.width(14.dp))
-        Text(status.time, color = Color.White, style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.width(14.dp))
-        ProfileAvatar(profile.avatar, size = 30.dp)
-        Spacer(Modifier.width(8.dp))
-        Text(
-            profile.name, color = Color.White, style = MaterialTheme.typography.labelLarge,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 110.dp),
-        )
+        Text("${status.battery}%", color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+        Spacer(Modifier.width(if (compact) 8.dp else 14.dp))
+        Text(status.time, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false)
+        Spacer(Modifier.width(if (compact) 8.dp else 14.dp))
+        ProfileAvatar(profile.avatar, size = 30.dp, photo = profile.photo)
+        if (!compact) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                profile.name, color = Color.White, style = MaterialTheme.typography.labelLarge,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp),
+            )
+        }
     }
 }

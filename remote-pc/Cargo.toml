@@ -1,0 +1,32 @@
+[package]
+name = "reboy-remote"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "ReBoy Remote : affiche sur le PC l'écran du jeu qui tourne sur le téléphone"
+
+[[bin]]
+name = "reboy-remote"
+path = "src/main.rs"
+
+[dependencies]
+minifb = { version = "0.28", default-features = false, features = ["x11"] }
+cpal = "0.15"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+font8x8 = "0.3"
+if-addrs = "0.13"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+    "Win32_Devices_Bluetooth",
+    "Win32_System_Com",
+] }
+
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

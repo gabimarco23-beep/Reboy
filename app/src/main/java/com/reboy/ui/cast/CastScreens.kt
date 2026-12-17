@@ -77,6 +77,7 @@ fun CastSetupContent() {
         isDualScreen = false,
         intro = stringResource(R.string.cast_intro),
         showTitle = false,
+        scrollable = false,
         onConnect = { target ->
             // Depuis l'écran du PC il n'y a pas d'activité : la diffusion est déjà en route.
             if (activity != null) scope.launch { ReBoyCast.start(activity, target) }

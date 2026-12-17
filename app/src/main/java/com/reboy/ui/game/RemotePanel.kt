@@ -90,6 +90,8 @@ fun RemotePanel(
     onConnect: ((RemoteTarget) -> Unit)? = null,
     onStop: (() -> Unit)? = null,
     showTitle: Boolean = true,
+    /** false quand le panneau est déjà dans une page qui défile (Paramètres) : deux défilements imbriqués font planter Compose. */
+    scrollable: Boolean = true,
 ) {
     val app = rememberApp()
     val context = LocalContext.current
@@ -104,7 +106,7 @@ fun RemotePanel(
         }
     }
 
-    Column(Modifier.widthIn(max = 640.dp).verticalScroll(rememberScrollState()).focusGroup()) {
+    Column(Modifier.widthIn(max = 640.dp).then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier).focusGroup()) {
         if (showTitle) Text(stringResource(R.string.remote_title), style = MaterialTheme.typography.titleLarge, color = Color.White)
         Text(
             intro ?: stringResource(if (isDualScreen) R.string.remote_intro_nds else R.string.remote_intro),

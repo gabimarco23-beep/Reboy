@@ -1,9 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Téléchargement des jaquettes des jeux -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Dossier « ReBoy » à la racine du téléphone : les sauvegardes restent même si l'appli est désinstallée -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
 
     <!-- ReBoy Remote : image et son du jeu envoyés au PC (Wi-Fi, câble USB, Bluetooth) -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -22,6 +33,7 @@
         android:icon="@mipmap/ic_launcher"
         android:isGame="true"
         android:label="@string/app_name"
+        android:requestLegacyExternalStorage="true"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.ReBoy">
@@ -36,6 +48,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Le dossier ReBoy (sauvegardes, captures, « À importer ») dans l'appli Fichiers d'Android -->
+        <provider
+            android:name=".files.ReBoyDocumentsProvider"
+            android:authorities="com.reboy.emulator.files"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
 
         <!-- Mémorise la langue choisie dans l'appli (FR / EN / ES) -->
         <service

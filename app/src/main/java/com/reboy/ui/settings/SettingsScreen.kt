@@ -84,6 +84,16 @@ import com.reboy.ui.navigation.rememberApp
 import com.reboy.ui.theme.ReBoyColors
 import com.reboy.util.AppLanguage
 import kotlinx.coroutines.launch
+import android.widget.Toast
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.FileDownload
+import com.reboy.core.Game
+import com.reboy.ui.components.rememberActiveProfile
+import com.reboy.ui.saves.OpenSaveDocument
+import com.reboy.ui.saves.importSave
+import com.reboy.ui.saves.openReBoyFolder
+import com.reboy.ui.saves.rememberKeepSavesRequest
 
 /**
  * Paramètres. Même contenu dans l'interface simple et dans le mode ReBoy ([immersive] = fond transparent).
@@ -361,15 +371,86 @@ private fun LibrarySection() {
 @Composable
 private fun SavesSection() {
     val app = rememberApp()
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val g by app.settings.general.collectAsStateWithLifecycle(GeneralSettings())
+    val profile = rememberActiveProfile()
+    val games by app.library.games.collectAsStateWithLifecycle()
+
+    // L'état de l'accès aux fichiers peut changer quand le joueur revient des réglages d'Android
+    var keepVersion by remember { mutableIntStateOf(0) }
+    val keeping = remember(keepVersion) { app.saves.usesPublicFolder }
+    val folderPath = remember(keepVersion) { app.saves.root.path }
+    val requestKeep = rememberKeepSavesRequest { keepVersion++ }
+
+    var chooseGame by remember { mutableStateOf(false) }
+    var importFor by remember { mutableStateOf<Game?>(null) }
+    val importer = rememberLauncherForActivityResult(OpenSaveDocument()) { uri ->
+        val game = importFor
+        if (uri != null && game != null) scope.launch { importSave(context, app.saves, game, profile, uri) }
+    }
+    val exportAll = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) scope.launch {
+            val n = app.saves.exportAll(uri)
+            val msg = if (n < 0) context.getString(R.string.save_export_failed) else context.getString(R.string.export_all_done, n)
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     ToggleRow(stringResource(R.string.auto_save_on_exit), g.autoSaveOnExit, stringResource(R.string.auto_save_on_exit_hint)) { v ->
         scope.launch { app.settings.updateGeneral { it.copy(autoSaveOnExit = v) } }
     }
-    SectionHeader(stringResource(R.string.saves_location))
-    Text(stringResource(R.string.saves_location_hint), color = ReBoyColors.Muted, modifier = Modifier.padding(horizontal = 4.dp))
+
+    SectionHeader(stringResource(R.string.saves_folder))
+    ToggleRow(
+        stringResource(R.string.saves_keep_title),
+        keeping,
+        stringResource(if (keeping) R.string.saves_keep_hint_on else R.string.saves_keep_hint_off),
+    ) { on -> if (on && !keeping) requestKeep() }
+    InfoRow(stringResource(R.string.saves_folder_path), folderPath)
+    ActionRow(stringResource(R.string.open_folder), stringResource(R.string.open_folder_hint), Icons.Filled.FolderOpen) {
+        openReBoyFolder(context, app.saves)
+    }
+
+    SectionHeader(stringResource(R.string.saves))
+    ActionRow(stringResource(R.string.import_for_game), stringResource(R.string.import_for_game_hint), Icons.Filled.FileDownload) {
+        if (games.isEmpty()) Toast.makeText(context, R.string.no_games, Toast.LENGTH_SHORT).show() else chooseGame = true
+    }
+    ActionRow(stringResource(R.string.export_all), stringResource(R.string.export_all_hint), Icons.Filled.CloudUpload) {
+        val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date())
+        exportAll.launch("ReBoy-sauvegardes-$date.zip")
+    }
     Spacer(Modifier.padding(6.dp))
     Text(stringResource(R.string.saves_export_hint), color = ReBoyColors.Muted, modifier = Modifier.padding(horizontal = 4.dp))
+
+    SectionHeader(stringResource(R.string.saves_formats_title))
+    Text(stringResource(R.string.saves_formats_text), color = ReBoyColors.Muted, modifier = Modifier.padding(horizontal = 4.dp))
+
+    if (chooseGame) {
+        AlertDialog(
+            onDismissRequest = { chooseGame = false },
+            containerColor = ReBoyColors.Surface,
+            title = { Text(stringResource(R.string.choose_game), color = Color.White) },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Platform.entries.forEach { platform ->
+                        val list = games.filter { it.platform == platform }.sortedBy { it.title.lowercase() }
+                        if (list.isNotEmpty()) {
+                            SectionHeader(platform.displayName)
+                            list.forEach { game ->
+                                ActionRow(game.title, icon = Icons.Filled.SportsEsports) {
+                                    chooseGame = false
+                                    importFor = game
+                                    importer.launch(arrayOf("*/*"))
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { chooseGame = false }) { Text(stringResource(R.string.cancel), color = Color.White) } },
+        )
+    }
 }
 
 @Composable

@@ -10,6 +10,7 @@ import com.reboy.emulator.CoreRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /** Point de départ de l'appli : crée les services partagés par tous les écrans. */
 class ReBoyApp : Application() {
@@ -29,6 +30,11 @@ class ReBoyApp : Application() {
         settings = SettingsRepository(this)
         library = LibraryRepository(this, appScope)
         saves = SaveManager(this)
+        appScope.launch(Dispatchers.IO) {
+            // Si l'accès aux fichiers a été donné, tout ce qui reste dans le dossier privé part dans « ReBoy »
+            saves.migrateToPublic()
+            saves.ensureFolders()
+        }
         bios = BiosManager(this)
         CoverFetcher(this, library, appScope).start()
 

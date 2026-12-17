@@ -88,6 +88,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.reboy.R
+import com.reboy.data.BackgroundStyle
+import com.reboy.data.GeneralSettings
+import com.reboy.ui.components.AnimatedBackground
 import com.reboy.core.Game
 import com.reboy.core.Platform
 import com.reboy.ui.components.CartridgeCard
@@ -141,7 +144,13 @@ fun SimpleHomeScreen(
         .sortedBy { it.title.lowercase() }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        DotGridBackdrop()
+        val general by app.settings.general.collectAsStateWithLifecycle(GeneralSettings())
+        // Fond choisi par le joueur (image ou vidéo) aussi en mode simple, sinon la grille de points
+        if (general.background == BackgroundStyle.CUSTOM_IMAGE && general.customBackgroundUri != null) {
+            AnimatedBackground(general.background, general.customBackgroundUri?.let(android.net.Uri::parse))
+        } else {
+            DotGridBackdrop()
+        }
 
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
             val columns = when {

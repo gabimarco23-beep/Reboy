@@ -1,0 +1,74 @@
+name: Construire ReBoy Remote (PC)
+
+on:
+  push:
+    paths:
+      - "remote-pc/**"
+      - ".github/workflows/remote-pc.yml"
+  pull_request:
+    paths:
+      - "remote-pc/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            file: reboy-remote.exe
+            asset: ReBoyRemote-Windows.exe
+          - os: ubuntu-latest
+            file: reboy-remote
+            asset: ReBoyRemote-Linux
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: remote-pc
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Bibliothèques son et fenêtre (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libxcursor-dev
+
+      - name: Tests
+        run: cargo test --release
+
+      - name: Compiler
+        shell: bash
+        run: |
+          cargo build --release
+          cp target/release/${{ matrix.file }} ../${{ matrix.asset }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+  release:
+    needs: build
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      # Lien fixe affiché dans l'appli : https://github.com/<propriétaire>/reboy/releases/tag/reboy-remote-pc
+      - name: Publier la version « reboy-remote-pc »
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          chmod +x ReBoyRemote-Linux
+          gh release delete reboy-remote-pc --yes --cleanup-tag || true
+          gh release create reboy-remote-pc ReBoyRemote-Windows.exe ReBoyRemote-Linux \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "ReBoy Remote pour PC (${GITHUB_REF_NAME})" \
+            --notes "Logiciel PC du mode ReBoy Remote, compilé depuis ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::7}). Windows : télécharge ReBoyRemote-Windows.exe et lance-le (autorise-le dans le pare-feu, réseau privé). Sur le téléphone : menu en jeu > ReBoy Remote."

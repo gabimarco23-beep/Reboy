@@ -65,12 +65,15 @@ import com.reboy.emulator.EmulationLoop
 import com.reboy.emulator.FrameBuffer
 import com.reboy.emulator.LaunchRequest
 import com.reboy.input.InputHub
+import com.reboy.remote.RemoteSession
+import com.reboy.remote.RemoteTarget
 import com.reboy.ui.components.findActivity
 import com.reboy.ui.components.rememberActiveProfile
 import com.reboy.ui.navigation.rememberApp
 import com.reboy.ui.theme.ReBoyColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -110,7 +113,14 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
     val frame = remember(game.id) { FrameBuffer(platform.frameWidth, platform.frameHeight) }
     val renderer = remember(game.id) { GameRenderer(frame.width, frame.height) }
     val audio = remember(game.id) { runCatching { AudioOutput() }.getOrNull() }
-    val loop = remember(game.id) { EmulationLoop(core, frame, audio) { renderer.submit(it) } }
+    // Mode ReBoy Remote : l'image et le son partent aussi vers le PC ; le clavier du PC joue ici
+    val remote = remember(game.id) { RemoteSession(platform, game.title) { b, p -> core.setButton(b, p) } }
+    val loop = remember(game.id) {
+        EmulationLoop(core, frame, audio) { renderer.submit(it); remote.submitFrame(it) }
+            .also { it.onAudio = remote::submitAudio }
+    }
+    val remoteState by remote.state.collectAsStateWithLifecycle()
+    val remoteOn = remoteState is RemoteSession.State.Connected
     var glView by remember { mutableStateOf<GLSurfaceView?>(null) }
     var loaded by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -141,8 +151,20 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
     }
     LaunchedEffect(effective, loaded) {
         if (loaded) withContext(Dispatchers.IO) { core.applySettings(effective) }
-        audio?.setVolume(effective.volume)
+    }
+    LaunchedEffect(effective.volume, remoteOn, general.remoteAudioOnPc) {
+        // En mode Remote, le son sort du PC : le téléphone se tait (le son continue de rythmer le jeu)
+        audio?.setVolume(if (remoteOn && general.remoteAudioOnPc) 0f else effective.volume)
+    }
+    LaunchedEffect(effective.console.fastForwardSpeed) {
         loop.fastForwardSpeed = effective.console.fastForwardSpeed
+    }
+    // Mode Remote resté actif à la dernière partie : on se reconnecte tout seul au même PC
+    LaunchedEffect(loaded) {
+        if (!loaded) return@LaunchedEffect
+        val target = RemoteTarget.parse(app.settings.general.first().remoteLast) ?: return@LaunchedEffect
+        if (target is RemoteTarget.Bluetooth && !hasBluetoothPermission(context)) return@LaunchedEffect
+        withContext(Dispatchers.IO) { remote.connect(context, target) }
     }
     LaunchedEffect(paused) { loop.paused = paused }
     LaunchedEffect(fastForward) { loop.fastForward = fastForward }
@@ -179,6 +201,7 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
     DisposableEffect(core) {
         onDispose {
             loop.stop()
+            remote.release()
             core.flushSave()
             if (loaded && settingsState.value.general.autoSaveOnExit) {
                 val slot0 = app.saves.stateFile(game, profile, 0)
@@ -245,9 +268,13 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         var area by remember { mutableStateOf(IntSize.Zero) }
         val ndsLayout = effective.ndsLayout(portrait)
-        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens) {
-            if (area == IntSize.Zero) emptyList()
-            else computeLayout(platform, Size(area.width.toFloat(), area.height.toFloat()), effective.scale, ndsLayout, console.ndsSwapScreens)
+        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens, remoteOn) {
+            val size = Size(area.width.toFloat(), area.height.toFloat())
+            when {
+                area == IntSize.Zero -> emptyList()
+                remoteOn -> computeRemoteLayout(platform, size, effective.scale)
+                else -> computeLayout(platform, size, effective.scale, ndsLayout, console.ndsSwapScreens)
+            }
         }
         SideEffect {
             renderer.parts = layoutParts
@@ -308,6 +335,13 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
         )
         }
 
+        // GBA / GBC en mode Remote : l'image est sur le PC, le téléphone n'est plus que la manette
+        (remoteState as? RemoteSession.State.Connected)?.let { st ->
+            if (!platform.isDualScreen && !menuOpen && !editingPad) {
+                RemoteBanner(st, Modifier.align(Alignment.Center))
+            }
+        }
+
         if ((showPad || editingPad) && !menuOpen) {
             VirtualGamepad(
                 layout = padDraft ?: console.padLayout,
@@ -361,6 +395,7 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
                 game = game,
                 profile = profile,
                 general = general,
+                remote = remote,
                 onResume = { menuOpen = false },
                 onSaveState = { slot ->
                     val ok = core.saveState(app.saves.stateFile(game, profile, slot))

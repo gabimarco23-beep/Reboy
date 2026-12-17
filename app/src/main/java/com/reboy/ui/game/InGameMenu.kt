@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
@@ -60,6 +61,8 @@ import com.reboy.R
 import com.reboy.core.Game
 import com.reboy.core.Profile
 import com.reboy.data.GeneralSettings
+import com.reboy.remote.RemoteSession
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.reboy.ui.components.ActionRow
 import com.reboy.ui.components.ReBoyLogo
 import com.reboy.ui.components.StepperRow
@@ -73,7 +76,7 @@ import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
-private enum class Panel { MAIN, SAVE, LOAD, CONSOLE, QUICK }
+private enum class Panel { MAIN, SAVE, LOAD, CONSOLE, QUICK, REMOTE }
 
 private const val SLOT_COUNT = 10
 
@@ -83,6 +86,7 @@ fun InGameMenu(
     game: Game,
     profile: Profile,
     general: GeneralSettings,
+    remote: RemoteSession,
     onResume: () -> Unit,
     onSaveState: (Int) -> Unit,
     onLoadState: (Int) -> Unit,
@@ -118,6 +122,13 @@ fun InGameMenu(
                     ActionRow(stringResource(R.string.quick_load), icon = Icons.Filled.Download) { panel = Panel.LOAD }
                     ActionRow(stringResource(R.string.configure_console, game.platform.displayName), icon = Icons.Filled.SportsEsports) { panel = Panel.CONSOLE }
                     ActionRow(stringResource(R.string.quick_settings), icon = Icons.Filled.Tune) { panel = Panel.QUICK }
+                    val remoteState by remote.state.collectAsStateWithLifecycle()
+                    ActionRow(
+                        stringResource(R.string.remote_title),
+                        subtitle = (remoteState as? RemoteSession.State.Connected)?.let { stringResource(R.string.remote_connected, it.pcName) }
+                            ?: stringResource(R.string.remote_menu_subtitle),
+                        icon = Icons.Filled.Cast,
+                    ) { panel = Panel.REMOTE }
                     ActionRow(stringResource(R.string.pad_edit), icon = Icons.Filled.OpenWith, onClick = onEditPad)
                     ActionRow(stringResource(R.string.screenshot), icon = Icons.Filled.CameraAlt, onClick = onScreenshot)
                     ActionRow(stringResource(R.string.restart_game), icon = Icons.Filled.RestartAlt, onClick = onReset)
@@ -141,6 +152,7 @@ fun InGameMenu(
                             ConsoleSettingsContent(game.platform)
                         }
                         Panel.QUICK -> QuickSettings(general)
+                        Panel.REMOTE -> RemotePanel(remote, general, game.platform.isDualScreen)
                     }
                 }
             }

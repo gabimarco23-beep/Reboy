@@ -2,6 +2,7 @@ package com.reboy
 
 import android.app.Application
 import com.reboy.data.BiosManager
+import com.reboy.data.CoverFetcher
 import com.reboy.data.LibraryRepository
 import com.reboy.data.SaveManager
 import com.reboy.data.SettingsRepository
@@ -29,6 +30,7 @@ class ReBoyApp : Application() {
         library = LibraryRepository(this, appScope)
         saves = SaveManager(this)
         bios = BiosManager(this)
+        CoverFetcher(this, library, appScope).start()
 
         // Vrais moteurs : mGBA (GBA), SameBoy (GBC), melonDS (NDS), s'ils sont dans l'APK
         CoreRegistry.init(this)

@@ -13,7 +13,7 @@
     <string name="auto_virtual_pad_hint">Masquée quand une manette est branchée</string>
     <string name="back">Retour</string>
     <string name="background">Fond d\'écran animé</string>
-    <string name="background_choose_image">Choisir une image de fond</string>
+    <string name="background_choose_image">Image, GIF ou vidéo de la galerie</string>
     <string name="bg_cubes">Nom ReBoy en cubes</string>
     <string name="bg_custom">Image perso</string>
     <string name="bg_grid">Grille</string>
@@ -217,4 +217,17 @@
     <string name="remote_pc_download">Télécharge ReBoy Remote pour Windows ou Linux : %1$s</string>
     <string name="remote_delay">délai ≈ %1$d ms</string>
     <string name="remote_on_pc">Le jeu s\'affiche sur %1$s</string>
+    <string name="never_played">Jamais lancé</string>
+    <string name="all_consoles">Tout</string>
+    <string name="hint_options">Options</string>
+    <string name="hint_console">Console</string>
+    <string name="greeting">Salut, %1$s</string>
+    <string name="continue_playing">Continuer la partie</string>
+    <string name="profile_photo_choose">Choisir une photo</string>
+    <string name="profile_photo_remove">Retirer la photo</string>
+    <plurals name="collection_count">
+        <item quantity="one">%1$d jeu dans ta collection</item>
+        <item quantity="other">%1$d jeux dans ta collection</item>
+    </plurals>
+    <string name="hint_jump">Sauter</string>
 </resources>

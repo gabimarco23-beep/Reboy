@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Téléchargement des jaquettes des jeux -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- ReBoy Remote : image et son du jeu envoyés au PC (Wi-Fi, câble USB, Bluetooth) -->
     <uses-permission android:name="android.permission.INTERNET" />

@@ -129,9 +129,16 @@ fun <T> ChoiceRow(
     RowFrame(onClick = next, onLeft = prev, onRight = next) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Titles(title, subtitle, Modifier.weight(1f))
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = ReBoyColors.Muted)
+            // Flèches cliquables : « < » revient au choix précédent, « > » passe au suivant.
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = ReBoyColors.Muted,
+                modifier = Modifier.clickable(onClick = prev),
+            )
             Text(label(selected), style = MaterialTheme.typography.titleSmall, color = Color.White, modifier = Modifier.padding(horizontal = 6.dp))
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = ReBoyColors.Muted)
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = ReBoyColors.Muted,
+                modifier = Modifier.clickable(onClick = next),
+            )
         }
     }
 }

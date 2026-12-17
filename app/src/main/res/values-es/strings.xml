@@ -56,7 +56,11 @@
     <string name="game_not_found">Juego no encontrado</string>
     <string name="game_settings">Ajustes del juego</string>
     <string name="game_volume">Volumen del juego</string>
-    <string name="games_count">%1$d juegos</string>
+    <plurals name="games_count">
+        <item quantity="one">%1$d juego</item>
+        <item quantity="many">%1$d juegos</item>
+        <item quantity="other">%1$d juegos</item>
+    </plurals>
     <string name="hint_menu">Menú</string>
     <string name="hint_select">Aceptar</string>
     <string name="home">Inicio</string>

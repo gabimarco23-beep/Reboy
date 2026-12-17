@@ -55,6 +55,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -111,7 +112,10 @@ fun SettingsScreen(initialSection: String, gameId: String?, immersive: Boolean, 
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White) }
-                Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
+                // En mode ReBoy, la barre du haut affiche déjà « Paramètres » : pas de second titre à la racine.
+                if (!(immersive && section.isEmpty())) {
+                    Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
+                }
             }
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 Column(
@@ -297,7 +301,8 @@ private fun LibrarySection() {
 
     Platform.entries.forEach { platform ->
         val folders by app.library.folders(platform).collectAsStateWithLifecycle(emptySet())
-        SectionHeader("${platform.displayName} · ${stringResource(R.string.games_count, games.count { it.platform == platform })}")
+        val count = games.count { it.platform == platform }
+        SectionHeader("${platform.displayName} · ${pluralStringResource(R.plurals.games_count, count, count)}")
         folders.forEach { folder ->
             val label = android.net.Uri.decode(folder).substringAfterLast(':').ifBlank { folder }
             ActionRow(label, stringResource(R.string.folder_remove_hint), Icons.Filled.Delete) {

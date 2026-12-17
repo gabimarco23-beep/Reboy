@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -125,7 +126,7 @@ fun OnboardingScreen(onDone: (StartInterface) -> Unit) {
                         val count = games.count { it.platform == platform }
                         ActionRow(
                             title = stringResource(R.string.add_folder_for, platform.displayName),
-                            subtitle = stringResource(R.string.games_count, count),
+                            subtitle = pluralStringResource(R.plurals.games_count, count, count),
                             icon = Icons.Filled.CreateNewFolder,
                             onClick = { pickFor = platform; folderPicker.launch(null) },
                         )

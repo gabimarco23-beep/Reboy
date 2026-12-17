@@ -1,6 +1,11 @@
 package com.reboy.ui.reboy
 
 import android.net.Uri
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import com.reboy.input.InputHub
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.DisposableEffect
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -113,6 +118,40 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
     var settingsGameId by rememberSaveable { mutableStateOf<String?>(null) }
     var libraryPlatform by rememberSaveable { mutableStateOf(Platform.GBA) }
 
+    // Start / Select / L / R passent par InputHub : ils marchent même quand aucun élément de l'écran
+    // n'a le focus (au retour d'une partie, après un toucher…). Dans l'onglet Paramètres, on laisse
+    // les touches à l'écran, pour pouvoir les attribuer dans « Touches ».
+    val libraryState = rememberUpdatedState(Triple(tab, detail, libraryPlatform))
+    DisposableEffect(tab) {
+        if (tab == Tab.SETTINGS) return@DisposableEffect onDispose { }
+        val handler: (android.view.KeyEvent) -> Boolean = { e ->
+            val (curTab, curDetail, curPlatform) = libraryState.value
+            val isDown = e.action == android.view.KeyEvent.ACTION_DOWN && e.repeatCount == 0
+            when (e.keyCode) {
+                android.view.KeyEvent.KEYCODE_BUTTON_START, android.view.KeyEvent.KEYCODE_MENU -> {
+                    if (isDown) { sideMenu = !sideMenu; quickMenu = false }
+                    true
+                }
+                android.view.KeyEvent.KEYCODE_BUTTON_SELECT -> {
+                    if (isDown) { quickMenu = !quickMenu; sideMenu = false }
+                    true
+                }
+                android.view.KeyEvent.KEYCODE_BUTTON_L1, android.view.KeyEvent.KEYCODE_BUTTON_R1 -> {
+                    if (curTab == Tab.LIBRARY && curDetail == null) {
+                        if (isDown) {
+                            val step = if (e.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_R1) 1 else Platform.entries.size - 1
+                            libraryPlatform = Platform.entries[(curPlatform.ordinal + step) % Platform.entries.size]
+                        }
+                        true
+                    } else false
+                }
+                else -> false
+            }
+        }
+        InputHub.interceptor = handler
+        onDispose { if (InputHub.interceptor === handler) InputHub.interceptor = null }
+    }
+
     BackHandler {
         when {
             detail != null -> detail = null
@@ -155,8 +194,10 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
                         Tab.SETTINGS -> stringResource(R.string.settings)
                     },
                     style = MaterialTheme.typography.titleLarge, color = Color.White,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
                 StatusCluster(profile)
             }
 
@@ -305,6 +346,7 @@ private fun BigTile(game: Game, modifier: Modifier = Modifier, onClick: () -> Un
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LibraryTab(games: List<Game>, platform: Platform, onPlatform: (Platform) -> Unit, onOpen: (Game) -> Unit) {
     var sort by rememberSaveable { mutableStateOf(LibrarySort.NAME) }
@@ -316,8 +358,9 @@ private fun LibraryTab(games: List<Game>, platform: Platform, onPlatform: (Platf
         }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 32.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("L", color = ReBoyColors.Muted, style = MaterialTheme.typography.labelLarge)
+        // FlowRow : sur un téléphone en portrait, le tri passe à la ligne au lieu d'être écrasé.
+        FlowRow(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("L", color = ReBoyColors.Muted, style = MaterialTheme.typography.labelLarge, modifier = Modifier.align(Alignment.CenterVertically))
             Spacer(Modifier.width(10.dp))
             Platform.entries.forEach { p ->
                 val selected = p == platform
@@ -334,9 +377,9 @@ private fun LibraryTab(games: List<Game>, platform: Platform, onPlatform: (Platf
                         .padding(horizontal = 18.dp, vertical = 8.dp),
                 )
             }
-            Text("R", color = ReBoyColors.Muted, style = MaterialTheme.typography.labelLarge)
-            Spacer(Modifier.weight(1f))
-            Box(Modifier.width(320.dp)) {
+            Text("R", color = ReBoyColors.Muted, style = MaterialTheme.typography.labelLarge, modifier = Modifier.align(Alignment.CenterVertically))
+            Spacer(Modifier.width(16.dp))
+            Box(Modifier.widthIn(min = 260.dp, max = 320.dp)) {
                 ChoiceRow(
                     title = stringResource(R.string.sort),
                     options = LibrarySort.entries,
@@ -480,11 +523,13 @@ fun QuickMenu(general: GeneralSettings, onDismiss: () -> Unit, extra: @Composabl
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun ButtonHints() {
-    Row(
+    // FlowRow : les aides passent sur deux lignes sur un écran étroit au lieu d'écraser « Menu rapide ».
+    FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.End,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Hint("A", stringResource(R.string.hint_select))
         Hint("B", stringResource(R.string.back))
@@ -501,6 +546,6 @@ private fun Hint(button: String, text: String) {
             modifier = Modifier.background(Color.White, RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
         )
         Spacer(Modifier.width(6.dp))
-        Text(text, color = Color.White, style = MaterialTheme.typography.labelMedium)
+        Text(text, color = Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
     }
 }

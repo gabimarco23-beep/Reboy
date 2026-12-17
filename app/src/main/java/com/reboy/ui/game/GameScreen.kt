@@ -251,8 +251,8 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
                 .then(
                     if (reservePadSpace) {
                         Modifier.safeDrawingPadding().padding(
-                            top = virtualPadTopHeight(console.padSize),
-                            bottom = virtualPadBottomHeight(console.padSize),
+                            top = virtualPadTopHeight(platform, console.padSize),
+                            bottom = virtualPadBottomHeight(platform, console.padSize),
                         )
                     } else Modifier,
                 )

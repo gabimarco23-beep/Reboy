@@ -176,4 +176,5 @@
         <item quantity="one">%1$d game in your collection</item>
         <item quantity="other">%1$d games in your collection</item>
     </plurals>
+    <string name="hint_jump">Skip</string>
 </resources>

@@ -127,7 +127,9 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
     var settingsSection by rememberSaveable { mutableStateOf("") }
     var settingsGameId by rememberSaveable { mutableStateOf<String?>(null) }
     var libraryPlatform by rememberSaveable { mutableStateOf(Platform.GBA) }
-    var homeFilter by rememberSaveable { mutableStateOf<Platform?>(null) }
+    // Accueil : une seule rangée avec tous les jeux (pas d'onglets), L / R sautent de 5 jeux
+    val homeFilter: Platform? = null
+    var homeJump by remember { mutableStateOf(0 to 0) }
     var focusedGame by remember { mutableStateOf<Game?>(null) }
     var intro by remember { mutableStateOf(!BootIntro.shown) }
     val homeFilters = remember { listOf<Platform?>(null) + Platform.entries }
@@ -157,7 +159,7 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
                 else -> {
                     val step = if (code == KeyEvent.KEYCODE_BUTTON_L1) -1 else 1
                     if (tab == Tab.HOME) {
-                        homeFilter = homeFilters[(homeFilters.indexOf(homeFilter) + step + homeFilters.size) % homeFilters.size]
+                        homeJump = step * 5 to homeJump.second + 1
                     } else if (tab == Tab.LIBRARY) {
                         val all = Platform.entries
                         libraryPlatform = all[(libraryPlatform.ordinal + step + all.size) % all.size]
@@ -180,9 +182,7 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
             Row(Modifier.fillMaxWidth().padding(horizontal = if (compact) 14.dp else 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.clickable { sideMenu = true }) { ReBoyLogo(size = if (compact) 32.dp else 36.dp) }
                 Spacer(Modifier.width(12.dp))
-                if (short && tab == Tab.HOME) {
-                    ConsoleFilterBar(homeFilter, { homeFilter = it }, showKeys = false, modifier = Modifier.weight(1f))
-                } else if (tab != Tab.SETTINGS) {
+                if (tab != Tab.SETTINGS) {
                     Text(
                         when (tab) {
                             Tab.HOME -> stringResource(R.string.home)
@@ -193,7 +193,7 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
                         modifier = Modifier.weight(1f, fill = false),
                     )
                 }
-                if (!(short && tab == Tab.HOME)) Spacer(Modifier.weight(1f))
+                Spacer(Modifier.weight(1f))
                 StatusCluster(profile, compact = compact)
             }
 
@@ -202,7 +202,7 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
                     Tab.HOME -> ConsoleHome(
                         games = games,
                         filter = homeFilter,
-                        onFilter = { homeFilter = it },
+                        onFilter = {},
                         onPlay = onPlay,
                         onDetails = { detail = it },
                         onAddGames = { settingsSection = "library"; settingsGameId = null; tab = Tab.SETTINGS },
@@ -221,6 +221,7 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
                         takeFocus = detail == null && !sideMenu && !quickMenu && !intro,
                         short = short,
                         compact = compact,
+                        jump = homeJump,
                     )
                     Tab.LIBRARY -> LibraryTab(games, libraryPlatform, onPlatform = { libraryPlatform = it }, onOpen = { detail = it })
                     Tab.SETTINGS -> SettingsScreen(
@@ -488,7 +489,7 @@ private fun ButtonHints(tab: Tab) {
         if (tab == Tab.HOME) {
             Hint("A", stringResource(R.string.play))
             Hint("Y", stringResource(R.string.hint_options))
-            Hint("L/R", stringResource(R.string.hint_console))
+            Hint("L/R", stringResource(R.string.hint_jump))
         } else {
             Hint("A", stringResource(R.string.hint_select))
         }

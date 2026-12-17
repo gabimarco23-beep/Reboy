@@ -138,6 +138,8 @@ fun ConsoleHome(
     /** Écran bas (téléphone en paysage) : onglets dans la barre du haut, dock et titre réduits. */
     short: Boolean = false,
     compact: Boolean = false,
+    /** Saut demandé par L / R : (pas, numéro de demande). */
+    jump: Pair<Int, Int> = 0 to 0,
 ) {
     val carouselFocus = remember { FocusRequester() }
     val dockFocus = remember { FocusRequester() }
@@ -152,7 +154,6 @@ fun ConsoleHome(
     }
 
     Column(Modifier.fillMaxSize()) {
-        if (!short) ConsoleFilterBar(filter, onFilter, showKeys = !compact)
 
         key(filter) {
             val pager = rememberPagerState { list.size }
@@ -168,6 +169,13 @@ fun ConsoleHome(
             LaunchedEffect(pager) {
                 snapshotFlow { pager.currentPage }.distinctUntilChanged().drop(1).collect {
                     if (sounds) view.playSoundEffect(SoundEffectConstants.CLICK)
+                }
+            }
+
+            // L / R : saut de plusieurs jeux
+            LaunchedEffect(jump) {
+                if (jump.second != 0 && list.isNotEmpty()) {
+                    pager.animateScrollToPage((pager.targetPage + jump.first).coerceIn(0, list.lastIndex))
                 }
             }
 

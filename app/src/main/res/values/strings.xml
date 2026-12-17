@@ -177,4 +177,5 @@
         <item quantity="one">%1$d jeu dans ta collection</item>
         <item quantity="other">%1$d jeux dans ta collection</item>
     </plurals>
+    <string name="hint_jump">Sauter</string>
 </resources>

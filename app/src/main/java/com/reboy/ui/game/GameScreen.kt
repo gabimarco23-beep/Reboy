@@ -239,14 +239,15 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
     // En portrait, l'image du jeu se place entre les gâchettes et la manette tactile
     // au lieu d'être recouverte par les boutons (et l'écran tactile NDS reste accessible).
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
-    val reservePadSpace = (showPad || editingPad) && portrait
+    val reservePadSpace = (showPad || editingPad) && portrait && !console.padOverlay
 
     // ---- Affichage ----
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         var area by remember { mutableStateOf(IntSize.Zero) }
-        val layoutParts = remember(area, effective.scale, effective.ndsLayout) {
+        val ndsLayout = effective.ndsLayout(portrait)
+        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens) {
             if (area == IntSize.Zero) emptyList()
-            else computeLayout(platform, Size(area.width.toFloat(), area.height.toFloat()), effective.scale, effective.ndsLayout)
+            else computeLayout(platform, Size(area.width.toFloat(), area.height.toFloat()), effective.scale, ndsLayout, console.ndsSwapScreens)
         }
         SideEffect {
             renderer.parts = layoutParts

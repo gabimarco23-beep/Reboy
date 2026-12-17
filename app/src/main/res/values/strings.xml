@@ -180,4 +180,10 @@
     <string name="pad_edit_hint">Fais glisser un groupe de boutons pour le déplacer. Touche-le, puis − / + pour sa taille.</string>
     <string name="pad_edit_reset">Réinitialiser</string>
     <string name="pad_edit_done">Terminé</string>
+    <string name="layout_large_small">Grand écran + petit à droite</string>
+    <string name="nds_layout_portrait">Disposition des écrans (vertical)</string>
+    <string name="nds_layout_landscape">Disposition des écrans (horizontal)</string>
+    <string name="nds_swap_screens">Inverser les écrans</string>
+    <string name="pad_overlay">Manette par-dessus l\'image</string>
+    <string name="pad_overlay_hint">En vertical, l\'image prend tout l\'écran et les boutons se posent dessus</string>
 </resources>

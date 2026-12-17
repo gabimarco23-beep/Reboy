@@ -179,4 +179,10 @@
     <string name="pad_edit_hint">Drag a group of buttons to move it. Tap it, then − / + to resize.</string>
     <string name="pad_edit_reset">Reset</string>
     <string name="pad_edit_done">Done</string>
+    <string name="layout_large_small">Large screen + small on the right</string>
+    <string name="nds_layout_portrait">Screen layout (portrait)</string>
+    <string name="nds_layout_landscape">Screen layout (landscape)</string>
+    <string name="nds_swap_screens">Swap screens</string>
+    <string name="pad_overlay">Controls over the picture</string>
+    <string name="pad_overlay_hint">In portrait, the picture uses the whole screen and the buttons sit on top</string>
 </resources>

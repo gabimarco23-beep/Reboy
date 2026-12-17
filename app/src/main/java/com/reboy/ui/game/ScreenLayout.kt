@@ -12,8 +12,11 @@ import kotlin.math.min
 /** Où dessiner chaque écran de la console : (zone source dans l'image, zone à l'écran). */
 data class ScreenPart(val src: Rect, val dst: Rect, val pixelScale: Float, val isTouchScreen: Boolean)
 
-/** Calcule la position des écrans selon la console, la mise à l'échelle et (NDS) la disposition. */
-fun computeLayout(platform: Platform, area: Size, scale: ScaleMode, layout: NdsLayout): List<ScreenPart> {
+/**
+ * Calcule la position des écrans selon la console, la mise à l'échelle et (NDS) la disposition.
+ * [swap] = inverser les deux écrans NDS (l'écran du bas devient le premier / le grand).
+ */
+fun computeLayout(platform: Platform, area: Size, scale: ScaleMode, layout: NdsLayout, swap: Boolean = false): List<ScreenPart> {
     val w = platform.frameWidth.toFloat()
     val h = platform.frameHeight.toFloat()
     if (!platform.isDualScreen) {
@@ -23,29 +26,49 @@ fun computeLayout(platform: Platform, area: Size, scale: ScaleMode, layout: NdsL
     val sh = h / 2 // une moitié = un écran (256 × 192)
     val top = Rect(0f, 0f, w, sh)
     val bottom = Rect(0f, sh, w, h)
+    // « premier » écran = celui du haut, ou celui du bas si les écrans sont inversés
+    val first = if (swap) bottom else top
+    val second = if (swap) top else bottom
+    val firstTouch = swap
     val full = Rect(Offset.Zero, area)
     return when (layout) {
         NdsLayout.VERTICAL -> {
             val block = fit(w, h, full, scale)
             val s = block.width / w
             listOf(
-                ScreenPart(top, Rect(block.left, block.top, block.right, block.top + sh * s), s, false),
-                ScreenPart(bottom, Rect(block.left, block.top + sh * s, block.right, block.bottom), s, true),
+                ScreenPart(first, Rect(block.left, block.top, block.right, block.top + sh * s), s, firstTouch),
+                ScreenPart(second, Rect(block.left, block.top + sh * s, block.right, block.bottom), s, !firstTouch),
             )
         }
         NdsLayout.SIDE_BY_SIDE -> {
             val block = fit(w * 2, sh, full, scale)
             val s = block.width / (w * 2)
             listOf(
-                ScreenPart(top, Rect(block.left, block.top, block.left + w * s, block.bottom), s, false),
-                ScreenPart(bottom, Rect(block.left + w * s, block.top, block.right, block.bottom), s, true),
+                ScreenPart(first, Rect(block.left, block.top, block.left + w * s, block.bottom), s, firstTouch),
+                ScreenPart(second, Rect(block.left + w * s, block.top, block.right, block.bottom), s, !firstTouch),
+            )
+        }
+        NdsLayout.LARGE_SMALL -> {
+            // Façon DraStic : un grand écran qui prend toute la hauteur, le petit en haut à droite
+            var s = min(area.height / sh, area.width / (w * 1.35f))
+            if (scale == ScaleMode.INTEGER && s >= 1f) s = floor(s)
+            val bigW = w * s
+            val smallS = min((area.width - bigW) / w, s * 0.6f).coerceAtLeast(0f)
+            val total = bigW + w * smallS
+            val left = (area.width - total) / 2
+            val bigTop = (area.height - sh * s) / 2
+            val big = Rect(left, bigTop, left + bigW, bigTop + sh * s)
+            val small = Rect(big.right, bigTop, big.right + w * smallS, bigTop + sh * smallS)
+            listOf(
+                ScreenPart(first, big, s, firstTouch),
+                ScreenPart(second, small, smallS, !firstTouch),
             )
         }
         NdsLayout.TOP_FOCUS, NdsLayout.BOTTOM_FOCUS -> {
             val main = fit(w, sh, full, scale)
             val s = main.width / w
             val small = Rect(area.width - w * 0.35f * s.coerceAtMost(3f), area.height - sh * 0.35f * s.coerceAtMost(3f), area.width, area.height)
-            val bigIsTop = layout == NdsLayout.TOP_FOCUS
+            val bigIsTop = (layout == NdsLayout.TOP_FOCUS) != swap
             listOf(
                 ScreenPart(if (bigIsTop) top else bottom, main, s, !bigIsTop),
                 ScreenPart(if (bigIsTop) bottom else top, small, small.width / w, bigIsTop),

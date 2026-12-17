@@ -179,4 +179,10 @@
     <string name="pad_edit_hint">Arrastra un grupo de botones para moverlo. Tócalo y usa − / + para su tamaño.</string>
     <string name="pad_edit_reset">Restablecer</string>
     <string name="pad_edit_done">Listo</string>
+    <string name="layout_large_small">Pantalla grande + pequeña a la derecha</string>
+    <string name="nds_layout_portrait">Disposición de pantallas (vertical)</string>
+    <string name="nds_layout_landscape">Disposición de pantallas (horizontal)</string>
+    <string name="nds_swap_screens">Intercambiar pantallas</string>
+    <string name="pad_overlay">Controles sobre la imagen</string>
+    <string name="pad_overlay_hint">En vertical, la imagen ocupa toda la pantalla y los botones van encima</string>
 </resources>

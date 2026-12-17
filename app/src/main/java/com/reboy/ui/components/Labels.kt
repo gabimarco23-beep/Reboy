@@ -41,6 +41,7 @@ import com.reboy.data.VideoFilter
 @StringRes fun NdsLayout.label() = when (this) {
     NdsLayout.VERTICAL -> R.string.layout_vertical
     NdsLayout.SIDE_BY_SIDE -> R.string.layout_side
+    NdsLayout.LARGE_SMALL -> R.string.layout_large_small
     NdsLayout.TOP_FOCUS -> R.string.layout_top
     NdsLayout.BOTTOM_FOCUS -> R.string.layout_bottom
 }

@@ -1,0 +1,36 @@
+package com.reboy.emulator
+
+/**
+ * Passerelle JNI vers le frontal libretro écrit en C (app/src/main/cpp/reboy_libretro.c).
+ * Un seul moteur à la fois : [LibretroCore] protège tous les appels par [lock].
+ */
+internal object LibretroBridge {
+    val lock = Any()
+
+    val available: Boolean = runCatching { System.loadLibrary("reboy_frontend") }.isSuccess
+
+    /** Ouvre le cœur (.so) et l'initialise. Les dossiers « système » (BIOS) et « sauvegardes » sont donnés ici. */
+    @JvmStatic external fun nativeInit(corePath: String, systemDir: String, saveDir: String): Boolean
+
+    /** { nom, version, extensions, "1" si le cœur veut le chemin du fichier } */
+    @JvmStatic external fun nativeSystemInfo(): Array<String>
+
+    /** Options déclarées par le cœur : "clé\tdéfaut\tval1|val2|…" */
+    @JvmStatic external fun nativeOptions(): Array<String>
+    @JvmStatic external fun nativeSetOption(key: String, value: String)
+
+    /** { images par seconde, fréquence du son, largeur, hauteur } ou null si le jeu est refusé. */
+    @JvmStatic external fun nativeLoadGame(romPath: String): DoubleArray?
+    @JvmStatic external fun nativeRunFrame(pixels: IntArray, width: Int, height: Int, copy: Boolean)
+    @JvmStatic external fun nativeDrainAudio(): ShortArray?
+    @JvmStatic external fun nativeSetButtons(mask: Int)
+    @JvmStatic external fun nativeSetTouch(x: Int, y: Int, pressed: Boolean)
+    @JvmStatic external fun nativeGetMemory(type: Int): ByteArray?
+    @JvmStatic external fun nativeSetMemory(type: Int, data: ByteArray): Boolean
+    @JvmStatic external fun nativeSerialize(): ByteArray?
+    @JvmStatic external fun nativeUnserialize(data: ByteArray): Boolean
+    @JvmStatic external fun nativeReset()
+    @JvmStatic external fun nativeShutdown()
+
+    const val MEMORY_SAVE_RAM = 0
+}

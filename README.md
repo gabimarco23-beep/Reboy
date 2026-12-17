@@ -2,13 +2,13 @@
 
 Émulateur Android open source pour **Game Boy Color**, **Game Boy Advance** et **Nintendo DS**, en Kotlin et Jetpack Compose. Android 10 minimum.
 
-> État : v1 de l'interface. Les écrans, les réglages, les profils et les sauvegardes fonctionnent avec un **moteur de test** (une mire animée qui réagit aux touches). Les vrais moteurs (mGBA, SameBoy, melonDS) seront branchés ensuite.
+> État : v0.2. Les vrais moteurs sont branchés : **mGBA** (GBA), **SameBoy** (GBC, mGBA en secours) et **melonDS** (NDS), avec leurs BIOS libres intégrés. Si un moteur manque dans l'APK, un moteur de test (mire animée) prend le relais.
 
 ## Ce que contient la v1
 
 - **Interface simple** : les catégories GBA, GBC et NDS l'une sous l'autre, avec les jeux en dessous. Toucher = jouer, appui long = fiche du jeu.
 - **Mode ReBoy** : interface immersive plein écran, pensée pour la manette. Noir et blanc, fond animé (par défaut le nom REBOY qui se construit cube par cube), menu principal (Start), menu rapide (Select), bibliothèque avec L/R pour changer de console.
-- **Écran de jeu** : mise à l'échelle (adapter, étirer, pixels entiers), filtres (net, lissé, LCD), deux écrans NDS avec 4 dispositions et écran tactile, manette tactile, avance rapide, FPS.
+- **Écran de jeu** : affichage OpenGL, mise à l'échelle (adapter, étirer, pixels entiers), filtres graphiques (net, lissé, lissage HQ, écran LCD, télé CRT), correction des couleurs et anti-scintillement GBA/GBC, langue et région NDS, deux écrans NDS avec 4 dispositions et écran tactile, manette tactile, avance rapide, FPS.
 - **Menu en jeu** (bouton Menu, Retour, Mode, ou Select + Start) : reprendre, 10 emplacements de sauvegarde rapide avec aperçu, configurer le mode de la console en pleine partie, réglages rapides, capture d'écran, redémarrer, quitter.
 - **Paramètres** : général (son, affichage, langue, fond animé, manettes), profils, bibliothèque, sauvegardes, une page par console (touches, image, son, BIOS), réglages par jeu.
 - **Profils joueurs** : chaque sauvegarde s'appelle `Nom du jeu - Profil.sav`.
@@ -20,7 +20,8 @@
 
 - **Android Studio** : ouvrir le dossier, attendre la synchronisation, puis *Run*.
 - **Ligne de commande** : `./gradlew assembleDebug` (Windows : `gradlew.bat assembleDebug`). L'APK est dans `app/build/outputs/apk/debug/`.
-- **GitHub** : chaque envoi sur `main` compile l'APK automatiquement (onglet *Actions*, artefact `ReBoy-debug-apk`).
+- **Moteurs** : avant de compiler, lancer `scripts/fetch-cores.sh` (Linux, macOS ou Git Bash sous Windows). Il télécharge les cœurs libretro déjà compilés pour Android dans `app/src/main/jniLibs/`. Sans eux, l'APK fonctionne avec le moteur de test.
+- **GitHub** : chaque envoi compile l'APK automatiquement, moteurs compris (onglet *Actions*, artefact `ReBoy-debug-apk`).
 
 ## Organisation du code
 
@@ -28,7 +29,7 @@
 app/src/main/java/com/reboy/
 ├── core/        Consoles (Platform), boutons, jeux, profils
 ├── data/        Réglages, bibliothèque, sauvegardes, BIOS
-├── emulator/    Contrat moteur (EmulatorCore), annuaire (CoreRegistry), moteur de test, sortie son
+├── emulator/    Contrat moteur (EmulatorCore), moteurs libretro (LibretroCore), boucle de jeu, annuaire, son
 ├── input/       Manettes et touches physiques
 ├── ui/
 │   ├── simple/      Interface simple
@@ -38,15 +39,23 @@ app/src/main/java/com/reboy/
 │   ├── onboarding/  Assistant du premier lancement
 │   └── components/  Logo, fond animé, lignes de réglages, jaquettes…
 └── util/        Langues, utilitaires
+app/src/main/cpp/  Frontal libretro en C (JNI) : charge les cœurs, image, son, touches, sauvegardes
+scripts/           fetch-cores.sh : téléchargement des moteurs
 ```
 
-## Brancher un vrai moteur
+## Les moteurs
 
-1. Ajouter le code du moteur (C/C++) dans le projet avec le NDK et CMake.
-2. Écrire une classe Kotlin qui implémente `EmulatorCore` (charger, avancer d'une image, touches, son, sauvegardes).
-3. L'enregistrer dans `ReBoyApp.onCreate` : `CoreRegistry.register(Platform.GBA) { MgbaCore() }`.
+ReBoy embarque des cœurs **libretro** (le format commun des émulateurs de RetroArch) et les pilote avec son propre petit frontal en C (`app/src/main/cpp/reboy_libretro.c`) :
 
-Les écrans n'ont rien à changer.
+| Console | Moteur | Licence | Code source |
+|---|---|---|---|
+| GBA | mGBA | MPL-2.0 | https://github.com/libretro/mgba |
+| GBC | SameBoy (sinon mGBA) | MIT | https://github.com/libretro/SameBoy |
+| NDS | melonDS DS (sinon melonDS) | GPL-3.0 | https://github.com/JesseTG/melonds-ds |
+
+Les réglages de ReBoy (BIOS, correction des couleurs, anti-scintillement, langue NDS…) sont traduits en options du cœur dans `LibretroCore.kt`. L'image est affichée par `GameRenderer.kt` (OpenGL ES 2) qui applique les filtres graphiques.
+
+Pour ajouter un moteur : l'ajouter à `scripts/fetch-cores.sh` et à la liste de `CoreRegistry`.
 
 ## Licence
 

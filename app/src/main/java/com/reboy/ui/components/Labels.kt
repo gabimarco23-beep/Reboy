@@ -8,6 +8,7 @@ import com.reboy.R
 import com.reboy.core.EmuButton
 import com.reboy.data.BackgroundStyle
 import com.reboy.data.BiosMode
+import com.reboy.data.NdsLanguage
 import com.reboy.data.NdsLayout
 import com.reboy.data.ScaleMode
 import com.reboy.data.StartInterface
@@ -22,7 +23,19 @@ import com.reboy.data.VideoFilter
 @StringRes fun VideoFilter.label() = when (this) {
     VideoFilter.SHARP -> R.string.filter_sharp
     VideoFilter.SMOOTH -> R.string.filter_smooth
+    VideoFilter.HQ -> R.string.filter_hq
     VideoFilter.LCD -> R.string.filter_lcd
+    VideoFilter.CRT -> R.string.filter_crt
+}
+
+@StringRes fun NdsLanguage.label() = when (this) {
+    NdsLanguage.AUTO -> R.string.language_auto
+    NdsLanguage.FRENCH -> R.string.lang_fr
+    NdsLanguage.ENGLISH -> R.string.lang_en
+    NdsLanguage.SPANISH -> R.string.lang_es
+    NdsLanguage.GERMAN -> R.string.lang_de
+    NdsLanguage.ITALIAN -> R.string.lang_it
+    NdsLanguage.JAPANESE -> R.string.lang_ja
 }
 
 @StringRes fun NdsLayout.label() = when (this) {

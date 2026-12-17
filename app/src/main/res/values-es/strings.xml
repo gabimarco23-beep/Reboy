@@ -160,4 +160,15 @@
     <string name="ui_sounds">Sonidos de la interfaz</string>
     <string name="vibration">Vibración</string>
     <string name="volume">Volumen general</string>
+    <string name="filter_hq">Suavizado HQ (bordes suaves)</string>
+    <string name="filter_crt">Televisor CRT</string>
+    <string name="language_auto">Automático</string>
+    <string name="lang_de">Deutsch</string>
+    <string name="lang_it">Italiano</string>
+    <string name="lang_ja">日本語</string>
+    <string name="frame_blending">Antiparpadeo</string>
+    <string name="frame_blending_hint">Mezcla dos imágenes: corrige los efectos que parpadean en algunos juegos</string>
+    <string name="nds_language">Idioma y región de la consola</string>
+    <string name="engine_details">%1$s, licencia %2$s</string>
+    <string name="engine_missing">%1$s no está en este APK, motor de prueba activo</string>
 </resources>

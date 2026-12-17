@@ -1,10 +1,9 @@
 package com.reboy.ui.game
 
-import android.graphics.Bitmap
+import android.opengl.GLSurfaceView
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -29,20 +28,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -57,9 +56,9 @@ import com.reboy.data.ConsoleSettings
 import com.reboy.data.EffectiveSettings
 import com.reboy.data.GameOverrides
 import com.reboy.data.GeneralSettings
-import com.reboy.data.VideoFilter
 import com.reboy.emulator.AudioOutput
 import com.reboy.emulator.CoreRegistry
+import com.reboy.emulator.EmulationLoop
 import com.reboy.emulator.FrameBuffer
 import com.reboy.emulator.LaunchRequest
 import com.reboy.input.InputHub
@@ -67,8 +66,10 @@ import com.reboy.ui.components.findActivity
 import com.reboy.ui.components.rememberActiveProfile
 import com.reboy.ui.navigation.rememberApp
 import com.reboy.ui.theme.ReBoyColors
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Écran de jeu : attend que le jeu soit trouvé dans la bibliothèque, puis lance la partie. */
@@ -104,50 +105,43 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
     // ---- Moteur ----
     val core = remember(game.id) { CoreRegistry.create(platform) }
     val frame = remember(game.id) { FrameBuffer(platform.frameWidth, platform.frameHeight) }
-    val bitmap = remember(game.id) { Bitmap.createBitmap(frame.width, frame.height, Bitmap.Config.ARGB_8888) }
-    val image = remember(bitmap) { bitmap.asImageBitmap() }
+    val renderer = remember(game.id) { GameRenderer(frame.width, frame.height) }
     val audio = remember(game.id) { runCatching { AudioOutput() }.getOrNull() }
+    val loop = remember(game.id) { EmulationLoop(core, frame, audio) { renderer.submit(it) } }
+    var glView by remember { mutableStateOf<GLSurfaceView?>(null) }
+    var loaded by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
-    var frameTick by remember { mutableIntStateOf(0) }
     var fps by remember { mutableIntStateOf(0) }
     var menuOpen by remember { mutableStateOf(false) }
     var lifecyclePaused by remember { mutableStateOf(false) }
     var fastForward by remember { mutableStateOf(false) }
     val sessionStart = remember { System.currentTimeMillis() }
-    val paused = menuOpen || lifecyclePaused || loadError != null
+    val paused = menuOpen || lifecyclePaused || loadError != null || !loaded
 
+    // Chargement du jeu (copie du fichier, ouverture du moteur) hors du fil de l'interface
     LaunchedEffect(core, profile.id) {
         val request = LaunchRequest(
             rom = game.uri,
             bios = app.bios.choice(platform, console),
             saveFile = app.saves.saveFile(game, profile),
         )
-        core.load(context, request).onFailure { loadError = it.message ?: "?" }
-    }
-    LaunchedEffect(effective) {
-        core.applySettings(effective)
-        audio?.setVolume(effective.volume)
-    }
-
-    // Boucle de jeu, une image par rafraîchissement d'écran.
-    // Les vrais moteurs pourront tourner sur leur propre fil d'exécution : seul ce bloc changera.
-    LaunchedEffect(core, paused, fastForward) {
-        if (paused) return@LaunchedEffect
-        var lastSecond = System.nanoTime()
-        var frames = 0
-        while (isActive) {
-            withFrameNanos { now ->
-                val steps = if (fastForward) settingsState.value.console.fastForwardSpeed else 1
-                repeat(steps) { core.runFrame(frame) }
-                core.drainAudio()?.let { if (!fastForward) audio?.write(it) }
-                bitmap.setPixels(frame.pixels, 0, frame.width, 0, 0, frame.width, frame.height)
-                frameTick++
-                frames++
-                if (now - lastSecond >= 1_000_000_000L) {
-                    fps = frames; frames = 0; lastSecond = now
-                }
+        withContext(Dispatchers.IO) { core.load(context, request) }
+            .onSuccess {
+                core.applySettings(settingsState.value)
+                loaded = true
+                loop.start()
             }
-        }
+            .onFailure { loadError = it.message ?: "?" }
+    }
+    LaunchedEffect(effective, loaded) {
+        if (loaded) withContext(Dispatchers.IO) { core.applySettings(effective) }
+        audio?.setVolume(effective.volume)
+        loop.fastForwardSpeed = effective.console.fastForwardSpeed
+    }
+    LaunchedEffect(paused) { loop.paused = paused }
+    LaunchedEffect(fastForward) { loop.fastForward = fastForward }
+    LaunchedEffect(general.showFps) {
+        while (general.showFps) { fps = loop.fps; delay(500) }
     }
 
     // ---- Plein écran, écran allumé, pause quand l'appli passe en arrière-plan ----
@@ -161,9 +155,9 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> if (!settingsState.value.general.playInBackground) {
-                    lifecyclePaused = true; audio?.pause(); core.flushSave()
+                    lifecyclePaused = true; loop.paused = true; audio?.pause(); core.flushSave(); glView?.onPause()
                 }
-                Lifecycle.Event.ON_RESUME -> { lifecyclePaused = false; audio?.resume() }
+                Lifecycle.Event.ON_RESUME -> { lifecyclePaused = false; audio?.resume(); glView?.onResume() }
                 else -> Unit
             }
         }
@@ -178,8 +172,15 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
     // ---- Fin de partie : sauvegarde, temps de jeu, libération du moteur ----
     DisposableEffect(core) {
         onDispose {
+            loop.stop()
             core.flushSave()
-            if (settingsState.value.general.autoSaveOnExit) core.saveState(app.saves.stateFile(game, profile, 0))
+            if (loaded && settingsState.value.general.autoSaveOnExit) {
+                val slot0 = app.saves.stateFile(game, profile, 0)
+                if (core.saveState(slot0)) {
+                    val thumb = loop.snapshot()
+                    app.appScope.launch { app.saves.writeThumbnail(app.saves.stateThumbnail(game, profile, 0), thumb) }
+                }
+            }
             core.release()
             audio?.release()
             val played = System.currentTimeMillis() - sessionStart
@@ -222,8 +223,31 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
 
     // ---- Affichage ----
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        var layoutParts by remember { mutableStateOf(emptyList<ScreenPart>()) }
-        Canvas(
+        var area by remember { mutableStateOf(IntSize.Zero) }
+        val layoutParts = remember(area, effective.scale, effective.ndsLayout) {
+            if (area == IntSize.Zero) emptyList()
+            else computeLayout(platform, Size(area.width.toFloat(), area.height.toFloat()), effective.scale, effective.ndsLayout)
+        }
+        SideEffect {
+            renderer.parts = layoutParts
+            renderer.filter = effective.filter
+            glView?.requestRender()
+        }
+        // Image de la console : OpenGL + filtres graphiques (voir GameRenderer)
+        AndroidView(
+            factory = { ctx ->
+                GLSurfaceView(ctx).apply {
+                    setEGLContextClientVersion(2)
+                    setRenderer(renderer)
+                    renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+                    renderer.view = this
+                    glView = this
+                }
+            },
+            modifier = Modifier.fillMaxSize().onSizeChanged { area = it },
+        )
+        // Écran tactile de la NDS
+        Box(
             Modifier
                 .fillMaxSize()
                 .pointerInput(platform, layoutParts) {
@@ -246,31 +270,7 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
                         core.touch(0, 0, false)
                     }
                 },
-        ) {
-            val tick = frameTick // lu ici pour redessiner à chaque image
-            if (tick < 0) return@Canvas
-            val parts = computeLayout(platform, size, effective.scale, effective.ndsLayout)
-            if (parts != layoutParts) layoutParts = parts
-            val quality = if (effective.filter == VideoFilter.SMOOTH) FilterQuality.Low else FilterQuality.None
-            parts.forEach { p ->
-                drawImage(
-                    image,
-                    srcOffset = IntOffset(p.src.left.toInt(), p.src.top.toInt()),
-                    srcSize = IntSize(p.src.width.toInt(), p.src.height.toInt()),
-                    dstOffset = IntOffset(p.dst.left.toInt(), p.dst.top.toInt()),
-                    dstSize = IntSize(p.dst.width.toInt(), p.dst.height.toInt()),
-                    filterQuality = quality,
-                )
-                // Effet écran LCD : fine grille sombre entre les pixels
-                if (effective.filter == VideoFilter.LCD && p.pixelScale >= 3f) {
-                    val line = Color.Black.copy(alpha = 0.35f)
-                    var x = p.dst.left
-                    while (x < p.dst.right) { drawLine(line, Offset(x, p.dst.top), Offset(x, p.dst.bottom), 1f); x += p.pixelScale }
-                    var y = p.dst.top
-                    while (y < p.dst.bottom) { drawLine(line, Offset(p.dst.left, y), Offset(p.dst.right, y), 1f); y += p.pixelScale }
-                }
-            }
-        }
+        )
 
         if (showPad && !menuOpen) {
             VirtualGamepad(
@@ -303,6 +303,10 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
             )
         }
 
+        if (!loaded && loadError == null) {
+            CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
+        }
+
         loadError?.let {
             Text(stringResource(R.string.load_error, it), color = Color.White, modifier = Modifier.align(Alignment.Center))
         }
@@ -315,7 +319,7 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
                 onResume = { menuOpen = false },
                 onSaveState = { slot ->
                     val ok = core.saveState(app.saves.stateFile(game, profile, slot))
-                    if (ok) scope.launch { app.saves.writeThumbnail(app.saves.stateThumbnail(game, profile, slot), bitmap.copy(Bitmap.Config.ARGB_8888, false)) }
+                    if (ok) scope.launch { app.saves.writeThumbnail(app.saves.stateThumbnail(game, profile, slot), loop.snapshot()) }
                     Toast.makeText(context, if (ok) R.string.state_saved else R.string.state_failed, Toast.LENGTH_SHORT).show()
                 },
                 onLoadState = { slot ->
@@ -326,7 +330,7 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
                 onScreenshot = {
                     val file = File(app.saves.screenshotDir(), "${game.title}_${System.currentTimeMillis()}.png")
                     scope.launch {
-                        app.saves.writeThumbnail(file, bitmap.copy(Bitmap.Config.ARGB_8888, false))
+                        app.saves.writeThumbnail(file, loop.snapshot())
                         Toast.makeText(context, R.string.screenshot_saved, Toast.LENGTH_SHORT).show()
                     }
                 },

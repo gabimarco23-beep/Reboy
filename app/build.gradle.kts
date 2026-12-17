@@ -13,7 +13,28 @@ android {
         minSdk = 29 // Android 10
         targetSdk = 35
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "0.2.0"
+
+        ndk {
+            // Téléphones Android actuels (64 bits) et anciens (32 bits)
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+        externalNativeBuild {
+            cmake { arguments += "-DANDROID_STL=none" }
+        }
+    }
+
+    // Frontal libretro en C (app/src/main/cpp) : charge les moteurs mGBA, SameBoy et melonDS.
+    // Les moteurs eux-mêmes sont téléchargés par scripts/fetch-cores.sh dans src/main/jniLibs.
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
+
+    packaging {
+        // Les moteurs sont ouverts avec dlopen : ils doivent exister en vrais fichiers sur le téléphone.
+        jniLibs { useLegacyPackaging = true }
     }
 
     buildTypes {
@@ -32,6 +53,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     androidResources {
         // Génère la liste des langues (FR, EN, ES) pour le choix de langue par appli d'Android 13+

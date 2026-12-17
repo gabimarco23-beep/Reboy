@@ -39,6 +39,24 @@ class AudioOutput {
         track.write(samples, 0, samples.size, AudioTrack.WRITE_NON_BLOCKING)
     }
 
+    /**
+     * Écrit tout le son, en attendant la place si besoin (au plus [maxWaitMs]).
+     * Le fil d'émulation se cale ainsi sur l'horloge du son : pas de craquements.
+     */
+    fun writePaced(samples: ShortArray, maxWaitMs: Long = 60) {
+        var offset = 0
+        val deadline = System.nanoTime() + maxWaitMs * 1_000_000
+        while (offset < samples.size) {
+            val n = track.write(samples, offset, samples.size - offset, AudioTrack.WRITE_NON_BLOCKING)
+            if (n < 0) return
+            offset += n
+            if (offset < samples.size) {
+                if (System.nanoTime() > deadline) return
+                Thread.sleep(1)
+            }
+        }
+    }
+
     fun pause() = track.pause()
     fun resume() = track.play()
 

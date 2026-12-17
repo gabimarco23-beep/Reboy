@@ -328,10 +328,13 @@ private fun SavesSection() {
 
 @Composable
 private fun AboutSection() {
-    InfoRow(stringResource(R.string.app_name), "0.1.0")
+    InfoRow(stringResource(R.string.app_name), com.reboy.BuildConfig.VERSION_NAME)
     InfoRow(stringResource(R.string.license), "GPL-3.0")
     SectionHeader(stringResource(R.string.engines))
-    Platform.entries.forEach { InfoRow(it.displayName, it.plannedEngine) }
+    Platform.entries.forEach { p ->
+        val spec = com.reboy.emulator.CoreRegistry.engineFor(p)
+        InfoRow(p.displayName, spec?.let { "${it.displayName} (${it.license})" } ?: stringResource(R.string.engine_missing, p.plannedEngine))
+    }
     SectionHeader("")
     Text(stringResource(R.string.about_text), color = ReBoyColors.Muted, modifier = Modifier.padding(horizontal = 4.dp))
 }

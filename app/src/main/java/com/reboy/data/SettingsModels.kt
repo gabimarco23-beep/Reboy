@@ -5,7 +5,22 @@ import com.reboy.core.Platform
 import org.json.JSONObject
 
 enum class ScaleMode { FIT, STRETCH, INTEGER }
-enum class VideoFilter { SHARP, SMOOTH, LCD }
+/** Rendu de l'image (shaders OpenGL de ReBoy). */
+enum class VideoFilter { SHARP, SMOOTH, HQ, LCD, CRT }
+
+/**
+ * Langue (et donc région du système) de la NDS. [coreValues] = valeurs acceptées par les cœurs
+ * melonDS, essayées dans l'ordre.
+ */
+enum class NdsLanguage(vararg val coreValues: String) {
+    AUTO("auto", "default"),
+    FRENCH("fr", "french", "français"),
+    ENGLISH("en", "english"),
+    SPANISH("es", "spanish", "español"),
+    GERMAN("de", "german", "deutsch"),
+    ITALIAN("it", "italian", "italiano"),
+    JAPANESE("ja", "jp", "japanese"),
+}
 enum class NdsLayout { VERTICAL, SIDE_BY_SIDE, TOP_FOCUS, BOTTOM_FOCUS }
 enum class StartInterface { SIMPLE, REBOY }
 enum class BiosMode { BUILT_IN, CUSTOM }
@@ -67,6 +82,9 @@ data class ConsoleSettings(
     val scale: ScaleMode = ScaleMode.FIT,
     val filter: VideoFilter = VideoFilter.SHARP,
     val colorCorrection: Boolean = true,
+    /** Fusionne deux images successives : supprime le scintillement de certains jeux GBA / GBC. */
+    val frameBlending: Boolean = false,
+    val ndsLanguage: NdsLanguage = NdsLanguage.AUTO,
     val ndsLayout: NdsLayout = NdsLayout.VERTICAL,
     val fastForwardSpeed: Int = 3,
     val frameSkip: Int = 0,
@@ -79,6 +97,7 @@ data class ConsoleSettings(
 ) {
     fun toJson(): String = JSONObject().apply {
         put("scale", scale.name); put("filter", filter.name); put("colorCorrection", colorCorrection)
+        put("frameBlending", frameBlending); put("ndsLanguage", ndsLanguage.name)
         put("ndsLayout", ndsLayout.name); put("fastForwardSpeed", fastForwardSpeed); put("frameSkip", frameSkip)
         put("volume", volume); put("biosMode", biosMode.name)
         put("customBiosName", customBiosName ?: JSONObject.NULL)
@@ -97,6 +116,8 @@ data class ConsoleSettings(
                     scale = enumOr(o.optString("scale"), d.scale),
                     filter = enumOr(o.optString("filter"), d.filter),
                     colorCorrection = o.optBoolean("colorCorrection", d.colorCorrection),
+                    frameBlending = o.optBoolean("frameBlending", d.frameBlending),
+                    ndsLanguage = enumOr(o.optString("ndsLanguage"), d.ndsLanguage),
                     ndsLayout = enumOr(o.optString("ndsLayout"), d.ndsLayout),
                     fastForwardSpeed = o.optInt("fastForwardSpeed", d.fastForwardSpeed),
                     frameSkip = o.optInt("frameSkip", d.frameSkip),

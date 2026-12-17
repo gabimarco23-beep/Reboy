@@ -21,6 +21,9 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Télécharger les moteurs (mGBA, SameBoy, melonDS)
+        run: bash scripts/fetch-cores.sh
+
       - name: Compiler l'APK de test
         run: |
           chmod +x gradlew
@@ -40,8 +43,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete dernier-apk --yes --cleanup-tag || true
-          gh release create dernier-apk ReBoy.apk \
+          # main et v1-interface publient « dernier-apk » ; les autres branches ont leur propre lien
+          TAG=dernier-apk
+          case "$GITHUB_REF_NAME" in
+            main|v1-interface) ;;
+            *) TAG="apk-${GITHUB_REF_NAME//\//-}" ;;
+          esac
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" ReBoy.apk \
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "ReBoy, dernier APK (${GITHUB_REF_NAME})" \

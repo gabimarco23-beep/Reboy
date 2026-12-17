@@ -402,7 +402,7 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
             )
         }
 
-        if (!menuOpen && !editingPad) {
+        if (!menuOpen && !editingPad && !casting) { // en diffusion, le menu s'ouvre depuis le téléphone
             IconButton(
                 onClick = { menuOpen = true },
                 modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding().background(Color.Black.copy(alpha = 0.4f), RoundedCornerShape(50)),

@@ -462,8 +462,13 @@ fun QuickMenu(general: GeneralSettings, onDismiss: () -> Unit, extra: @Composabl
         ) {
             Text(stringResource(R.string.quick_menu), style = MaterialTheme.typography.titleLarge, color = Color.White)
             Spacer(Modifier.height(16.dp))
-            StepperRow(stringResource(R.string.volume), general.masterVolume, 0..100, step = 10, format = { "$it %" }) { v ->
-                scope.launch { app.settings.updateGeneral { it.copy(masterVolume = v) } }
+            // Sélection posée sur la première ligne dès l'ouverture (navigation à la manette)
+            val firstRow = remember { FocusRequester() }
+            LaunchedEffect(Unit) { runCatching { firstRow.requestFocus() } }
+            Box(Modifier.focusRequester(firstRow)) {
+                StepperRow(stringResource(R.string.volume), general.masterVolume, 0..100, step = 10, format = { "$it %" }) { v ->
+                    scope.launch { app.settings.updateGeneral { it.copy(masterVolume = v) } }
+                }
             }
             ToggleRow(stringResource(R.string.mute), general.muted) { m -> scope.launch { app.settings.updateGeneral { it.copy(muted = m) } } }
             StepperRow(stringResource(R.string.brightness), brightness, 10..100, step = 10, format = { "$it %" }) { v ->

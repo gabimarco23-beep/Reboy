@@ -173,6 +173,7 @@ private fun RootSection(onOpen: (String) -> Unit) {
     Box(Modifier.focusRequester(first)) {
         ActionRow(stringResource(R.string.settings_general), stringResource(R.string.settings_general_hint), Icons.Filled.Tune) { onOpen("general") }
     }
+    ActionRow(stringResource(R.string.background), stringResource(R.string.background_choose_image), Icons.Filled.Wallpaper) { onOpen("general") }
     ActionRow(stringResource(R.string.profiles), stringResource(R.string.profiles_hint), Icons.Filled.Person) { onOpen("profiles") }
     ActionRow(stringResource(R.string.library), stringResource(R.string.library_hint), Icons.Filled.FolderOpen) { onOpen("library") }
     ActionRow(stringResource(R.string.saves), stringResource(R.string.saves_hint), Icons.Filled.Save) { onOpen("saves") }

@@ -1,5 +1,6 @@
 package com.reboy.ui.game
 
+import android.content.res.Configuration
 import android.opengl.GLSurfaceView
 import android.view.KeyEvent
 import android.widget.Toast
@@ -36,6 +37,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -164,7 +166,7 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            controller?.show(WindowInsetsCompat.Type.systemBars())
+            // Les barres Android sont réaffichées par ReBoyNavHost selon l'écran suivant.
             view.keepScreenOn = false
         }
     }
@@ -192,7 +194,7 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
     val held = remember { mutableSetOf<Int>() }
     DisposableEffect(core, menuOpen) {
         if (!menuOpen) {
-            InputHub.interceptor = handler@{ event ->
+            val handler: (KeyEvent) -> Boolean = handler@{ event ->
                 val code = event.keyCode
                 val down = event.action == KeyEvent.ACTION_DOWN
                 if (event.action == KeyEvent.ACTION_DOWN) held += code else if (event.action == KeyEvent.ACTION_UP) held -= code
@@ -212,14 +214,23 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
                 if (event.repeatCount == 0) core.setButton(button, down)
                 true
             }
+            InputHub.interceptor = handler
+            // Ne retire que notre propre récepteur : l'écran suivant a pu poser le sien entre-temps.
+            onDispose { if (InputHub.interceptor === handler) InputHub.interceptor = null }
+        } else {
+            onDispose { }
         }
-        onDispose { InputHub.interceptor = null }
     }
     BackHandler(enabled = menuOpen) { menuOpen = false }
 
     val showPad = remember(general.autoVirtualPad) {
         !general.autoVirtualPad || !InputHub.isGamepadConnected(context)
     }
+
+    // En portrait, l'image du jeu se place entre les gâchettes et la manette tactile
+    // au lieu d'être recouverte par les boutons (et l'écran tactile NDS reste accessible).
+    val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
+    val reservePadSpace = showPad && portrait
 
     // ---- Affichage ----
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -233,6 +244,20 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
             renderer.filter = effective.filter
             glView?.requestRender()
         }
+        // Zone de l'image (réduite en portrait pour laisser la place à la manette tactile)
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(
+                    if (reservePadSpace) {
+                        Modifier.safeDrawingPadding().padding(
+                            top = virtualPadTopHeight(console.padSize),
+                            bottom = virtualPadBottomHeight(console.padSize),
+                        )
+                    } else Modifier,
+                )
+                .onSizeChanged { area = it },
+        ) {
         // Image de la console : OpenGL + filtres graphiques (voir GameRenderer)
         AndroidView(
             factory = { ctx ->
@@ -244,7 +269,7 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
                     glView = this
                 }
             },
-            modifier = Modifier.fillMaxSize().onSizeChanged { area = it },
+            modifier = Modifier.fillMaxSize(),
         )
         // Écran tactile de la NDS
         Box(
@@ -271,6 +296,7 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
                     }
                 },
         )
+        }
 
         if (showPad && !menuOpen) {
             VirtualGamepad(

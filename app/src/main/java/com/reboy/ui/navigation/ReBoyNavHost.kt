@@ -1,6 +1,13 @@
 package com.reboy.ui.navigation
 
 import android.net.Uri
+import com.reboy.ui.components.findActivity
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowCompat
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -44,6 +51,21 @@ fun rememberApp(): ReBoyApp = LocalContext.current.applicationContext as ReBoyAp
 fun ReBoyNavHost(nav: NavHostController = rememberNavController()) {
     val app = rememberApp()
     val general by app.settings.general.collectAsStateWithLifecycle(GeneralSettings())
+
+    // Plein écran (barres Android masquées) en mode ReBoy et en jeu, barres visibles ailleurs.
+    // Géré ici, d'après l'écran courant, pour ne pas dépendre de l'ordre de fermeture des écrans.
+    val view = LocalView.current
+    val route = nav.currentBackStackEntryAsState().value?.destination?.route
+    LaunchedEffect(route) {
+        val window = view.context.findActivity()?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        if (route == Routes.REBOY || route == Routes.GAME) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else if (route != null) {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
 
     CompositionLocalProvider(LocalUiSounds provides general.uiSounds) {
         NavHost(navController = nav, startDestination = Routes.SPLASH) {

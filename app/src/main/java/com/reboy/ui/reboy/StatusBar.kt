@@ -1,5 +1,7 @@
 package com.reboy.ui.reboy
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextOverflow
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
@@ -61,6 +63,9 @@ fun StatusCluster(profile: Profile, modifier: Modifier = Modifier) {
         Spacer(Modifier.width(14.dp))
         ProfileAvatar(profile.avatar, size = 30.dp)
         Spacer(Modifier.width(8.dp))
-        Text(profile.name, color = Color.White, style = MaterialTheme.typography.labelLarge)
+        Text(
+            profile.name, color = Color.White, style = MaterialTheme.typography.labelLarge,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 110.dp),
+        )
     }
 }

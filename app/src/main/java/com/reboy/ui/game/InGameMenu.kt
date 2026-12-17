@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Download
@@ -91,49 +93,74 @@ fun InGameMenu(
     BackHandler(enabled = panel != Panel.MAIN) { panel = Panel.MAIN }
 
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.82f)).safeDrawingPadding()) {
-        Row(Modifier.fillMaxSize().padding(24.dp)) {
-            // Colonne de gauche : actions principales
-            Column(Modifier.width(320.dp).fillMaxHeight().verticalScroll(rememberScrollState()).focusGroup()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ReBoyLogo(size = 36.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(game.title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1)
-                        Text("${game.platform.displayName} · ${profile.name}", color = ReBoyColors.Muted, style = MaterialTheme.typography.bodySmall)
+        BoxWithConstraints(Modifier.fillMaxSize().padding(24.dp)) {
+            // Écran étroit (téléphone en portrait) : une seule colonne, le sous-panneau remplace la liste.
+            val narrow = maxWidth < 640.dp
+            val mainList: @Composable (Modifier) -> Unit = { mod ->
+                Column(mod.fillMaxHeight().verticalScroll(rememberScrollState()).focusGroup()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ReBoyLogo(size = 36.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(game.title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1)
+                            Text("${game.platform.displayName} · ${profile.name}", color = ReBoyColors.Muted, style = MaterialTheme.typography.bodySmall)
+                        }
                     }
+                    Spacer(Modifier.height(16.dp))
+                    val first = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+                    Box(Modifier.focusRequester(first)) {
+                        ActionRow(stringResource(R.string.resume), icon = Icons.Filled.PlayArrow, onClick = onResume)
+                    }
+                    ActionRow(stringResource(R.string.quick_save), icon = Icons.Filled.Save) { panel = Panel.SAVE }
+                    ActionRow(stringResource(R.string.quick_load), icon = Icons.Filled.Download) { panel = Panel.LOAD }
+                    ActionRow(stringResource(R.string.configure_console, game.platform.displayName), icon = Icons.Filled.SportsEsports) { panel = Panel.CONSOLE }
+                    ActionRow(stringResource(R.string.quick_settings), icon = Icons.Filled.Tune) { panel = Panel.QUICK }
+                    ActionRow(stringResource(R.string.screenshot), icon = Icons.Filled.CameraAlt, onClick = onScreenshot)
+                    ActionRow(stringResource(R.string.restart_game), icon = Icons.Filled.RestartAlt, onClick = onReset)
+                    ActionRow(stringResource(R.string.quit_to_library), icon = Icons.AutoMirrored.Filled.ExitToApp, onClick = onQuit)
                 }
-                Spacer(Modifier.height(16.dp))
-                val first = remember { FocusRequester() }
-                LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
-                Box(Modifier.focusRequester(first)) {
-                    ActionRow(stringResource(R.string.resume), icon = Icons.Filled.PlayArrow, onClick = onResume)
-                }
-                ActionRow(stringResource(R.string.quick_save), icon = Icons.Filled.Save) { panel = Panel.SAVE }
-                ActionRow(stringResource(R.string.quick_load), icon = Icons.Filled.Download) { panel = Panel.LOAD }
-                ActionRow(stringResource(R.string.configure_console, game.platform.displayName), icon = Icons.Filled.SportsEsports) { panel = Panel.CONSOLE }
-                ActionRow(stringResource(R.string.quick_settings), icon = Icons.Filled.Tune) { panel = Panel.QUICK }
-                ActionRow(stringResource(R.string.screenshot), icon = Icons.Filled.CameraAlt, onClick = onScreenshot)
-                ActionRow(stringResource(R.string.restart_game), icon = Icons.Filled.RestartAlt, onClick = onReset)
-                ActionRow(stringResource(R.string.quit_to_library), icon = Icons.AutoMirrored.Filled.ExitToApp, onClick = onQuit)
             }
-            Spacer(Modifier.width(24.dp))
-            // Partie droite : sous-panneau
-            Box(Modifier.weight(1f).fillMaxHeight()) {
-                when (panel) {
-                    Panel.MAIN -> Text(
-                        stringResource(R.string.paused),
-                        style = MaterialTheme.typography.displaySmall,
-                        color = Color.White.copy(alpha = 0.3f),
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                    Panel.SAVE -> SlotGrid(game, profile, title = stringResource(R.string.quick_save), onPick = { onSaveState(it); panel = Panel.MAIN })
-                    Panel.LOAD -> SlotGrid(game, profile, title = stringResource(R.string.quick_load), onPick = onLoadState)
-                    Panel.CONSOLE -> Column(Modifier.widthIn(max = 640.dp).verticalScroll(rememberScrollState()).focusGroup()) {
-                        Text(stringResource(R.string.configure_console, game.platform.displayName), style = MaterialTheme.typography.titleLarge, color = Color.White)
-                        Text(stringResource(R.string.applied_live), color = ReBoyColors.Muted)
-                        ConsoleSettingsContent(game.platform)
+            val subPanel: @Composable (Modifier) -> Unit = { mod ->
+                Box(mod.fillMaxHeight()) {
+                    when (panel) {
+                        Panel.MAIN -> Text(
+                            stringResource(R.string.paused),
+                            style = MaterialTheme.typography.displaySmall,
+                            color = Color.White.copy(alpha = 0.3f),
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                        Panel.SAVE -> SlotGrid(game, profile, title = stringResource(R.string.quick_save), onPick = { onSaveState(it); panel = Panel.MAIN })
+                        Panel.LOAD -> SlotGrid(game, profile, title = stringResource(R.string.quick_load), onPick = onLoadState)
+                        Panel.CONSOLE -> Column(Modifier.widthIn(max = 640.dp).verticalScroll(rememberScrollState()).focusGroup()) {
+                            Text(stringResource(R.string.configure_console, game.platform.displayName), style = MaterialTheme.typography.titleLarge, color = Color.White)
+                            Text(stringResource(R.string.applied_live), color = ReBoyColors.Muted)
+                            ConsoleSettingsContent(game.platform)
+                        }
+                        Panel.QUICK -> QuickSettings(general)
                     }
-                    Panel.QUICK -> QuickSettings(general)
+                }
+            }
+
+            if (narrow) {
+                if (panel == Panel.MAIN) {
+                    mainList(Modifier.fillMaxWidth())
+                } else {
+                    Column(Modifier.fillMaxSize()) {
+                        val back = remember { FocusRequester() }
+                        LaunchedEffect(panel) { runCatching { back.requestFocus() } }
+                        Box(Modifier.focusRequester(back)) {
+                            ActionRow(stringResource(R.string.back), icon = Icons.AutoMirrored.Filled.ArrowBack) { panel = Panel.MAIN }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        subPanel(Modifier.fillMaxWidth().weight(1f))
+                    }
+                }
+            } else {
+                Row(Modifier.fillMaxSize()) {
+                    mainList(Modifier.width(320.dp))
+                    Spacer(Modifier.width(24.dp))
+                    subPanel(Modifier.weight(1f))
                 }
             }
         }

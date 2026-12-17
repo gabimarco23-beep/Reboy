@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -195,7 +196,7 @@ private fun CategoryHeader(platform: Platform, count: Int, onAdd: () -> Unit) {
     ) {
         Text(platform.displayName, style = MaterialTheme.typography.headlineSmall, color = Color.White)
         Spacer(Modifier.width(10.dp))
-        Text(stringResource(R.string.games_count, count), color = ReBoyColors.Muted)
+        Text(pluralStringResource(R.plurals.games_count, count, count), color = ReBoyColors.Muted)
         Spacer(Modifier.weight(1f))
         IconButton(onClick = onAdd) { Icon(Icons.Filled.Add, stringResource(R.string.add_folder)) }
     }

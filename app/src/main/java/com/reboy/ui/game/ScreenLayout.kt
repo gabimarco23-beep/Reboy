@@ -95,14 +95,16 @@ fun computeLayout(platform: Platform, area: Size, scale: ScaleMode, layout: NdsL
 
 /**
  * Mode ReBoy Remote : l'image part sur le PC. GBA / GBC : plus rien à afficher sur le téléphone
- * (il sert de manette) ; NDS : seul l'écran tactile (bas) reste, aussi grand que possible.
+ * (il sert de manette) ; NDS / 3DS : seul l'écran tactile (bas) reste, aussi grand que possible.
  */
 fun computeRemoteLayout(platform: Platform, area: Size, scale: ScaleMode): List<ScreenPart> {
     if (!platform.isDualScreen) return emptyList()
     val w = platform.frameWidth.toFloat()
     val sh = platform.frameHeight / 2f
-    val dst = fit(w, sh, Rect(Offset.Zero, area), scale)
-    return listOf(ScreenPart(Rect(0f, sh, w, sh * 2), dst, dst.width / w, true))
+    val bw = if (platform == Platform.N3DS) 320f else w
+    val bx = (w - bw) / 2f
+    val dst = fit(bw, sh, Rect(Offset.Zero, area), scale)
+    return listOf(ScreenPart(Rect(bx, sh, bx + bw, sh * 2), dst, dst.width / bw, true))
 }
 
 /** Diffusion de toute l'appli : sur le PC, la NDS n'affiche que l'écran du haut (le bas est sur le téléphone). */

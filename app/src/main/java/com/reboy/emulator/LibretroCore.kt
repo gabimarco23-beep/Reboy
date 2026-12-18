@@ -8,6 +8,8 @@ import com.reboy.core.EmuButton
 import com.reboy.core.Platform
 import com.reboy.data.BiosChoice
 import com.reboy.data.EffectiveSettings
+import com.reboy.data.GpuDriverManager
+import com.reboy.data.N3dsGraphicsApi
 import java.io.File
 
 /**
@@ -67,6 +69,14 @@ class LibretroCore(
         }
 
         synchronized(LibretroBridge.lock) {
+            val wantVulkan = platform == Platform.N3DS && request.settings?.n3dsGraphicsApi == N3dsGraphicsApi.VULKAN
+            val driver = if (wantVulkan) GpuDriverManager.find(context, request.settings?.console?.n3dsCustomDriverId) else null
+            LibretroBridge.nativeSetGpuDriver(
+                hookDir = context.applicationInfo.nativeLibraryDir,
+                driverDir = driver?.dir?.absolutePath.orEmpty(),
+                driverLib = driver?.libraryName.orEmpty(),
+                preferVulkan = wantVulkan,
+            )
             check(LibretroBridge.nativeInit(corePath.path, systemDir.path, saveDir.path)) { "impossible d'ouvrir ${spec.displayName}" }
             val sys = LibretroBridge.nativeSystemInfo()
             info = info.copy(name = sys[0].ifBlank { spec.displayName }, version = sys[1])
@@ -74,9 +84,11 @@ class LibretroCore(
                 val parts = line.split('\t')
                 if (parts.size < 3) null else DeclaredOption(parts[0], parts[1], parts[2].split('|').filter { it.isNotEmpty() })
             }
-            Log.i(TAG, "${info.name} ${info.version} : ${declared.size} options")
+            Log.i(TAG, "${info.name} ${info.version} : ${declared.size} options (Vulkan=${wantVulkan}, pilote=${driver?.label ?: "système"})")
             applyOptions(baseRules(request.bios, request.settings))
             val av = LibretroBridge.nativeLoadGame(rom.path) ?: error("le moteur n'a pas pu ouvrir ce jeu")
+            val activeGpu = LibretroBridge.nativeActiveGpu()
+            if (activeGpu.isNotBlank()) Log.i(TAG, "GPU Vulkan actif : $activeGpu")
             loadedFps = av[0]
             loaded = true
             saveFile = request.saveFile

@@ -370,3 +370,192 @@ private fun LocalFolderBrowserDialog(
         }
     }
 }
+
+/**
+ * Sélecteur de fichier `.zip` (ex. pilote GPU Turnip pour la 3DS).
+ * Utilise le navigateur interne quand MANAGE_EXTERNAL_STORAGE est accordé (contourne les bugs
+ * de DocumentsUI sur Android 17), avec repli sur le sélecteur Android.
+ */
+@Composable
+fun rememberZipFilePicker(title: String, onPicked: (Uri) -> Unit): () -> Unit {
+    val app = rememberApp()
+    var showBrowser by remember { mutableStateOf(false) }
+
+    val safPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onPicked(uri)
+    }
+
+    if (showBrowser) {
+        LocalFileBrowserDialog(
+            title = title,
+            extension = "zip",
+            onSelect = { file ->
+                showBrowser = false
+                onPicked(Uri.fromFile(file))
+            },
+            onUseAndroidPicker = {
+                showBrowser = false
+                safPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
+            },
+            onDismiss = { showBrowser = false },
+        )
+    }
+
+    return {
+        if (app.saves.hasPublicAccess) showBrowser = true
+        else safPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LocalFileBrowserDialog(
+    title: String,
+    extension: String,
+    onSelect: (File) -> Unit,
+    onUseAndroidPicker: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val root = remember { Environment.getExternalStorageDirectory() }
+    val defaultDir = remember { File(root, "Download").takeIf { it.isDirectory } ?: root }
+    var currentDir by remember { mutableStateOf(defaultDir) }
+
+    val entries = remember(currentDir) {
+        runCatching { currentDir.listFiles()?.toList() }.getOrNull()
+    }
+    val subdirs = remember(entries) {
+        entries.orEmpty()
+            .filter { it.isDirectory && !it.name.startsWith('.') }
+            .sortedBy { it.name.lowercase() }
+    }
+    val files = remember(entries, extension) {
+        entries.orEmpty()
+            .filter { it.isFile && it.extension.equals(extension, ignoreCase = true) }
+            .sortedBy { it.name.lowercase() }
+    }
+
+    val isAtRoot = currentDir.absolutePath == root.absolutePath
+    val internalStorageLabel = stringResource(R.string.folder_browser_internal)
+    val displayPath = remember(currentDir, root, internalStorageLabel) {
+        val rel = currentDir.absolutePath.removePrefix(root.absolutePath).trimStart('/')
+        if (rel.isEmpty()) internalStorageLabel else "$internalStorageLabel / ${rel.replace("/", " / ")}"
+    }
+
+    val goUp: () -> Unit = {
+        val parent = currentDir.parentFile
+        if (parent != null && parent.absolutePath.startsWith(root.absolutePath)) {
+            currentDir = parent
+        }
+    }
+
+    BackHandler(enabled = !isAtRoot) { goUp() }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        val shape = RoundedCornerShape(16.dp)
+        Column(
+            Modifier
+                .fillMaxWidth(0.94f)
+                .widthIn(max = 560.dp)
+                .fillMaxHeight(0.82f)
+                .background(ReBoyColors.Surface, shape)
+                .border(1.dp, ReBoyColors.Line, shape)
+                .padding(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                if (!isAtRoot) {
+                    IconButton(onClick = goUp) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White)
+                    }
+                } else {
+                    Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = Color.White, modifier = Modifier.padding(10.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(displayPath, style = MaterialTheme.typography.bodySmall, color = ReBoyColors.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = ReBoyColors.Line)
+
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (subdirs.isEmpty() && files.isEmpty()) {
+                    Text(
+                        stringResource(R.string.folder_browser_no_subfolders),
+                        color = ReBoyColors.Muted,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.align(Alignment.Center).padding(16.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    ) {
+                        items(files, key = { "f:" + it.absolutePath }) { file ->
+                            val rowShape = RoundedCornerShape(10.dp)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .reboyFocus(rowShape)
+                                    .clickable { onSelect(file) }
+                                    .padding(horizontal = 10.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = Color(0xFF4ADE80), modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    file.name,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        items(subdirs, key = { "d:" + it.absolutePath }) { dir ->
+                            val rowShape = RoundedCornerShape(10.dp)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .reboyFocus(rowShape)
+                                    .clickable { currentDir = dir }
+                                    .padding(horizontal = 10.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Filled.Folder, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    dir.name,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = ReBoyColors.Muted)
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = ReBoyColors.Line)
+            Spacer(Modifier.height(10.dp))
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.cancel), color = ReBoyColors.Muted, maxLines = 1, softWrap = false)
+                }
+                TextButton(onClick = onUseAndroidPicker) {
+                    Text(stringResource(R.string.folder_access_saf_fallback), color = ReBoyColors.Muted, maxLines = 1, softWrap = false)
+                }
+            }
+        }
+    }
+}

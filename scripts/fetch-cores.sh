@@ -68,6 +68,21 @@ fetch_azahar() {
   echo "  + azahar ($abi) : $(du -h "$out/libazahar_libretro.so" | cut -f1)"
 }
 
+# Télécharge libadrenotools (+ linkernsbypass) pour charger les pilotes GPU Turnip custom sur Adreno (arm64-v8a).
+fetch_adrenotools() {
+  local dest="$ROOT/app/src/main/cpp/third_party/libadrenotools"
+  if [ -f "$dest/CMakeLists.txt" ] && [ -f "$dest/lib/linkernsbypass/CMakeLists.txt" ]; then
+    echo "  + libadrenotools déjà présent"
+    return 0
+  fi
+  rm -rf "$dest"
+  mkdir -p "$(dirname "$dest")"
+  git clone --depth 1 --recursive https://github.com/bylaws/libadrenotools.git "$dest"
+  echo "  + libadrenotools cloné ($(git -C "$dest" rev-parse --short HEAD))"
+}
+
+fetch_adrenotools
+
 for abi in "${ABIS[@]}"; do
   echo "Moteurs pour $abi :"
   fetch "$abi" mgba

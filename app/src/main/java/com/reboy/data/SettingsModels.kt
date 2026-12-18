@@ -24,9 +24,10 @@ enum class NdsLanguage(vararg val coreValues: String) {
 /** Disposition des deux écrans NDS. [LARGE_SMALL] = grand écran + petit écran à droite (façon DraStic). */
 enum class NdsLayout { VERTICAL, SIDE_BY_SIDE, LARGE_SMALL, TOP_FOCUS, BOTTOM_FOCUS }
 
-/** API graphique Azahar (3DS). Vulkan nécessite le frontal Vulkan + pilote Turnip natif (non encore branché). */
+/** API graphique Azahar (3DS). Vulkan prend en charge les pilotes Mesa Turnip via libadrenotools. */
 enum class N3dsGraphicsApi(val coreValue: String) {
     OPENGL("OpenGL"),
+    VULKAN("Vulkan"),
     SOFTWARE("Software"),
 }
 enum class N3dsTextureFilter(val coreValue: String) {
@@ -166,6 +167,8 @@ data class ConsoleSettings(
     val padLayout: Map<String, PadPlacement> = emptyMap(),
     // ---- Nintendo 3DS (Azahar) ----
     val n3dsGraphicsApi: N3dsGraphicsApi = N3dsGraphicsApi.OPENGL,
+    /** Identifiant du pilote Turnip importé (null = pilote Vulkan système Android). */
+    val n3dsCustomDriverId: String? = null,
     val n3dsResolutionFactor: Int = 1,
     val n3dsHwShader: Boolean = true,
     val n3dsShaderJit: Boolean = true,
@@ -201,6 +204,7 @@ data class ConsoleSettings(
             padLayout.forEach { (k, v) -> put(k, org.json.JSONArray(listOf(v.dx.toDouble(), v.dy.toDouble(), v.scale.toDouble()))) }
         })
         put("n3dsGraphicsApi", n3dsGraphicsApi.name)
+        put("n3dsCustomDriverId", n3dsCustomDriverId ?: JSONObject.NULL)
         put("n3dsResolutionFactor", n3dsResolutionFactor)
         put("n3dsHwShader", n3dsHwShader)
         put("n3dsShaderJit", n3dsShaderJit)
@@ -258,6 +262,7 @@ data class ConsoleSettings(
                         }.toMap()
                     } ?: emptyMap(),
                     n3dsGraphicsApi = enumOr(o.optString("n3dsGraphicsApi"), d.n3dsGraphicsApi),
+                    n3dsCustomDriverId = o.optStringOrNull("n3dsCustomDriverId"),
                     n3dsResolutionFactor = o.optInt("n3dsResolutionFactor", d.n3dsResolutionFactor).coerceIn(1, 4),
                     n3dsHwShader = o.optBoolean("n3dsHwShader", d.n3dsHwShader),
                     n3dsShaderJit = o.optBoolean("n3dsShaderJit", d.n3dsShaderJit),

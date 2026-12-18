@@ -9,6 +9,12 @@ internal object LibretroBridge {
 
     val available: Boolean = runCatching { System.loadLibrary("reboy_frontend") }.isSuccess
 
+    /** Configure le pilote Vulkan (libadrenotools) avant [nativeInit]. */
+    @JvmStatic external fun nativeSetGpuDriver(hookDir: String, driverDir: String, driverLib: String, preferVulkan: Boolean)
+
+    /** Nom du GPU Vulkan actif (vide si OpenGL ES / logiciel). */
+    @JvmStatic external fun nativeActiveGpu(): String
+
     /** Ouvre le cœur (.so) et l'initialise. Les dossiers « système » (BIOS) et « sauvegardes » sont donnés ici. */
     @JvmStatic external fun nativeInit(corePath: String, systemDir: String, saveDir: String): Boolean
 

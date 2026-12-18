@@ -55,6 +55,7 @@ import com.reboy.data.VideoFilter
 
 @StringRes fun N3dsGraphicsApi.label() = when (this) {
     N3dsGraphicsApi.OPENGL -> R.string.n3ds_api_opengl
+    N3dsGraphicsApi.VULKAN -> R.string.n3ds_api_vulkan
     N3dsGraphicsApi.SOFTWARE -> R.string.n3ds_api_software
 }
 

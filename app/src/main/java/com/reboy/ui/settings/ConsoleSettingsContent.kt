@@ -5,11 +5,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -19,6 +23,7 @@ import com.reboy.core.Platform
 import com.reboy.data.BiosMode
 import com.reboy.data.ConsoleSettings
 import com.reboy.data.GameOverrides
+import com.reboy.data.GpuDriverManager
 import com.reboy.data.N3dsAudioEmulation
 import com.reboy.data.N3dsGraphicsApi
 import com.reboy.data.N3dsRegion
@@ -38,8 +43,11 @@ import com.reboy.ui.components.SectionHeader
 import com.reboy.ui.components.StepperRow
 import com.reboy.ui.components.ToggleRow
 import com.reboy.ui.components.label
+import com.reboy.ui.components.rememberZipFilePicker
 import com.reboy.ui.navigation.rememberApp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Paramètres d'une console (touches, image, son, BIOS). Utilisé dans Paramètres et dans le menu en jeu. */
 @Composable
@@ -49,6 +57,25 @@ fun ConsoleSettingsContent(platform: Platform) {
     val scope = rememberCoroutineScope()
     val s by app.settings.console(platform).collectAsStateWithLifecycle(ConsoleSettings())
     val update: ((ConsoleSettings) -> ConsoleSettings) -> Unit = { t -> scope.launch { app.settings.updateConsole(platform, t) } }
+
+    var gpuDrivers by remember(platform) {
+        mutableStateOf(if (platform == Platform.N3DS) GpuDriverManager.list(context) else emptyList())
+    }
+    val importDriverTitle = stringResource(R.string.n3ds_driver_import)
+    val importDriverFailed = stringResource(R.string.n3ds_driver_import_failed)
+    val importDriverOk = stringResource(R.string.n3ds_driver_import_ok)
+    val pickGpuDriver = rememberZipFilePicker(importDriverTitle) { uri ->
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { GpuDriverManager.importZip(context, uri) }
+            result.onSuccess { driver ->
+                gpuDrivers = GpuDriverManager.list(context)
+                update { it.copy(n3dsGraphicsApi = N3dsGraphicsApi.VULKAN, n3dsCustomDriverId = driver.id) }
+                Toast.makeText(context, importDriverOk.format(driver.label), Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(context, importDriverFailed.format(err.message ?: "?"), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     val biosPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
@@ -101,10 +128,36 @@ fun ConsoleSettingsContent(platform: Platform) {
                 { stringResource(it.label()) },
                 subtitle = stringResource(R.string.n3ds_restart_hint),
             ) { v -> update { it.copy(n3dsGraphicsApi = v) } }
-            InfoRow(
-                stringResource(R.string.n3ds_vulkan_status_title),
-                stringResource(R.string.n3ds_vulkan_status_text),
-            )
+            val systemDriverLabel = stringResource(R.string.n3ds_driver_system)
+            val driverOptions = listOf<String?>(null) + gpuDrivers.map { it.id }
+            val activeDriver = gpuDrivers.firstOrNull { it.id == s.n3dsCustomDriverId }
+            ChoiceRow(
+                stringResource(R.string.n3ds_driver_title),
+                driverOptions,
+                activeDriver?.id,
+                { id -> gpuDrivers.firstOrNull { it.id == id }?.label ?: systemDriverLabel },
+                subtitle = if (s.n3dsGraphicsApi == N3dsGraphicsApi.VULKAN) {
+                    activeDriver?.libraryName ?: stringResource(R.string.n3ds_driver_system_hint)
+                } else {
+                    stringResource(R.string.n3ds_driver_vulkan_only)
+                },
+            ) { id -> update { it.copy(n3dsCustomDriverId = id) } }
+            ActionRow(
+                stringResource(R.string.n3ds_driver_import),
+                subtitle = stringResource(R.string.n3ds_driver_import_hint),
+                icon = Icons.Filled.Memory,
+            ) { pickGpuDriver() }
+            if (activeDriver != null) {
+                ActionRow(
+                    stringResource(R.string.n3ds_driver_delete),
+                    subtitle = activeDriver.label,
+                    icon = Icons.Filled.Delete,
+                ) {
+                    GpuDriverManager.delete(context, activeDriver.id)
+                    gpuDrivers = GpuDriverManager.list(context)
+                    update { it.copy(n3dsCustomDriverId = null) }
+                }
+            }
             StepperRow(
                 stringResource(R.string.n3ds_resolution),
                 s.n3dsResolutionFactor,

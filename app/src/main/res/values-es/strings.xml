@@ -298,4 +298,5 @@ Cruceta: moverse · A: aceptar · B: volver</string>
     <string name="cast_hint_game">El juego se ve en el PC.
 El botón de menú de arriba abre el menú del juego.</string>
     <string name="cast_touch_screen">Pantalla táctil de la DS</string>
+    <string name="rpgm_copying">Preparando el juego (solo la primera vez): %1$d %% (%2$d / %3$d MB)\nMantén ReBoy abierto y la pantalla encendida.</string>
 </resources>

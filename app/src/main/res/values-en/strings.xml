@@ -298,4 +298,5 @@ D-pad: move · A: confirm · B: back</string>
     <string name="cast_hint_game">The game is showing on the PC.
 The menu button at the top opens the game menu.</string>
     <string name="cast_touch_screen">DS touch screen</string>
+    <string name="rpgm_copying">Preparing the game (first launch only): %1$d %% (%2$d / %3$d MB)\nKeep ReBoy open and the screen on.</string>
 </resources>

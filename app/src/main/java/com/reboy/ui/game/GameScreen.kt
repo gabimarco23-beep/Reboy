@@ -62,6 +62,7 @@ import com.reboy.data.PadPlacement
 import com.reboy.emulator.AudioOutput
 import com.reboy.emulator.CoreRegistry
 import com.reboy.emulator.EmulationLoop
+import com.reboy.emulator.RpgMakerFiles
 import com.reboy.emulator.FrameBuffer
 import com.reboy.emulator.LaunchRequest
 import com.reboy.input.InputHub
@@ -423,6 +424,17 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
 
         if (!loaded && loadError == null) {
             CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
+            // Fan game RPG Maker : premier lancement, le dossier du jeu est recopié (peut prendre quelques minutes)
+            val copy by RpgMakerFiles.progress.collectAsStateWithLifecycle()
+            copy?.let { (done, total) ->
+                val mb = 1024 * 1024
+                val percent = if (total > 0) (done * 100 / total).toInt() else 0
+                Text(
+                    stringResource(R.string.rpgm_copying, percent, (done / mb).toInt(), (total / mb).toInt()),
+                    color = Color.White,
+                    modifier = Modifier.align(Alignment.Center).padding(top = 96.dp, start = 24.dp, end = 24.dp),
+                )
+            }
         }
 
         loadError?.let {

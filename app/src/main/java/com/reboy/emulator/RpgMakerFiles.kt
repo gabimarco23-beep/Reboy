@@ -7,6 +7,9 @@ import android.util.Log
 import com.reboy.core.Platform
 import com.reboy.util.shortHash
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * Fan games RPG Maker (Pokémon Essentials…) : le jeu est un dossier entier (Game.ini, Data/, Graphics/,
@@ -18,6 +21,11 @@ internal object RpgMakerFiles {
     private const val TAG = "ReBoyRpgm"
     private const val DONE_MARKER = ".reboy-copie-ok"
 
+    /** Avancement de la copie en cours (octets copiés, octets au total), ou null s'il n'y en a pas. */
+    val progress = MutableStateFlow<Pair<Long, Long>?>(null)
+
+    private class Entry(val uri: Uri, val out: File, val size: Long)
+
     /** Copie (ou reprend la copie de) [folder] et renvoie le Game.ini à donner au moteur. */
     fun prepare(context: Context, folder: Uri): File {
         val base = context.getExternalFilesDir("rpgmaker") ?: File(context.filesDir, "rpgmaker")
@@ -25,18 +33,22 @@ internal object RpgMakerFiles {
         val marker = File(target, DONE_MARKER)
         if (!marker.exists()) {
             val start = System.currentTimeMillis()
-            val rootId = DocumentsContract.getDocumentId(folder)
-            val copied = copyTree(context, folder, rootId, target)
-            marker.writeText(folder.toString())
-            Log.i(TAG, "Jeu copié : $copied fichiers en ${(System.currentTimeMillis() - start) / 1000} s")
+            try {
+                val files = mutableListOf<Entry>()
+                listTree(context, folder, DocumentsContract.getDocumentId(folder), target, files)
+                copyAll(context, files)
+                marker.writeText(folder.toString())
+                Log.i(TAG, "Jeu copié : ${files.size} fichiers en ${(System.currentTimeMillis() - start) / 1000} s")
+            } finally {
+                progress.value = null
+            }
         }
         return target.listFiles()?.firstOrNull { it.isFile && it.name.equals(Platform.RPGM_MARKER, ignoreCase = true) }
             ?: error("Game.ini introuvable dans ce dossier")
     }
 
-    /** Copie récursive ; un fichier déjà présent avec la bonne taille n'est pas recopié (reprise après coupure). */
-    private fun copyTree(context: Context, treeUri: Uri, docId: String, dest: File): Int {
-        val resolver = context.contentResolver
+    /** Liste tous les fichiers du jeu (une requête par dossier, sans ouvrir les fichiers). */
+    private fun listTree(context: Context, treeUri: Uri, docId: String, dest: File, out: MutableList<Entry>) {
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
         val columns = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -44,36 +56,52 @@ internal object RpgMakerFiles {
             DocumentsContract.Document.COLUMN_MIME_TYPE,
             DocumentsContract.Document.COLUMN_SIZE,
         )
-        data class Entry(val id: String, val name: String, val isDir: Boolean, val size: Long)
-        val entries = mutableListOf<Entry>()
-        val cursor = resolver.query(children, columns, null, null, null) ?: error("dossier du jeu illisible")
+        dest.mkdirs()
+        val dirs = mutableListOf<Pair<String, File>>()
+        val cursor = context.contentResolver.query(children, columns, null, null, null) ?: error("dossier du jeu illisible")
         cursor.use { c ->
             while (c.moveToNext()) {
                 val id: String = c.getString(0) ?: continue
                 val name: String = c.getString(1)?.replace('/', '_') ?: continue
-                entries += Entry(id, name, c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR, if (c.isNull(3)) -1L else c.getLong(3))
+                if (c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    dirs += id to File(dest, name)
+                    continue
+                }
+                // Inutile sur Android : l'exécutable Windows et ses bibliothèques
+                val lower = name.lowercase()
+                if (lower.endsWith(".exe") || lower.endsWith(".dll")) continue
+                out += Entry(DocumentsContract.buildDocumentUriUsingTree(treeUri, id), File(dest, name), if (c.isNull(3)) -1L else c.getLong(3))
             }
         }
+        dirs.forEach { (id, dir) -> listTree(context, treeUri, id, dir, out) }
+    }
 
-        var count = 0
-        dest.mkdirs()
-        for (e in entries) {
-            val out = File(dest, e.name)
-            if (e.isDir) {
-                count += copyTree(context, treeUri, e.id, out)
-                continue
+    /**
+     * Copie en parallèle : les jeux RPG Maker contiennent des milliers de petites images et de sons,
+     * et l'accès « document » d'Android est lent fichier par fichier. Un fichier déjà présent avec
+     * la bonne taille n'est pas recopié (reprise après coupure).
+     */
+    private fun copyAll(context: Context, files: List<Entry>) {
+        val total = files.sumOf { it.size.coerceAtLeast(0) }
+        val done = AtomicLong(0)
+        progress.value = 0L to total
+        val pool = Executors.newFixedThreadPool(8)
+        try {
+            val tasks = files.map { e ->
+                pool.submit(Runnable {
+                    if (!(e.out.exists() && e.size >= 0 && e.out.length() == e.size)) {
+                        val tmp = File(e.out.parentFile, "${e.out.name}.part")
+                        context.contentResolver.openInputStream(e.uri)?.use { input ->
+                            tmp.outputStream().use { input.copyTo(it, 1 shl 17) }
+                        } ?: error("fichier illisible : ${e.out.name}")
+                        if (!tmp.renameTo(e.out)) { e.out.delete(); tmp.renameTo(e.out) }
+                    }
+                    progress.value = done.addAndGet(e.size.coerceAtLeast(0)) to total
+                })
             }
-            // Inutile sur Android : l'exécutable Windows et ses bibliothèques
-            val lower = e.name.lowercase()
-            if (lower.endsWith(".exe") || lower.endsWith(".dll")) continue
-            if (out.exists() && e.size >= 0 && out.length() == e.size) continue
-            val tmp = File(dest, "${e.name}.part")
-            resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(treeUri, e.id))?.use { input ->
-                tmp.outputStream().use { input.copyTo(it, 1 shl 17) }
-            } ?: error("fichier illisible : ${e.name}")
-            if (!tmp.renameTo(out)) { out.delete(); tmp.renameTo(out) }
-            count++
+            tasks.forEach { it.get() }
+        } finally {
+            pool.shutdownNow()
         }
-        return count
     }
 }

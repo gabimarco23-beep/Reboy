@@ -25,6 +25,7 @@ internal object LibretroBridge {
     @JvmStatic external fun nativeDrainAudio(): ShortArray?
     @JvmStatic external fun nativeFps(): Double
     @JvmStatic external fun nativeSetButtons(mask: Int)
+    @JvmStatic external fun nativeSetAnalog(x: Int, y: Int)
     @JvmStatic external fun nativeSetTouch(x: Int, y: Int, pressed: Boolean)
     @JvmStatic external fun nativeGetMemory(type: Int): ByteArray?
     @JvmStatic external fun nativeSetMemory(type: Int, data: ByteArray): Boolean

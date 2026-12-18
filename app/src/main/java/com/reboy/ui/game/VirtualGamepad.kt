@@ -7,11 +7,13 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import com.reboy.R
 import com.reboy.data.PadPlacement
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -67,6 +69,7 @@ fun VirtualGamepad(
     onButton: (EmuButton, Boolean) -> Unit,
     onFastForward: () -> Unit,
     modifier: Modifier = Modifier,
+    onAnalog: (Float, Float) -> Unit = { _, _ -> },
     layout: Map<String, PadPlacement> = emptyMap(),
     portrait: Boolean = true,
     editing: Boolean = false,
@@ -126,16 +129,35 @@ fun VirtualGamepad(
             PadButton("R", EmuButton.R, unit * 1.6f, unit * 0.8f, RoundedCornerShape(12.dp), vibration, onButton)
         }
 
-        // Croix directionnelle
-        group("dpad", Modifier.align(Alignment.BottomStart).padding(bottom = clusterLift)) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                PadButton("▲", EmuButton.UP, dpad, dpad, RoundedCornerShape(10.dp), vibration, onButton)
-                Row {
-                    PadButton("◀", EmuButton.LEFT, dpad, dpad, RoundedCornerShape(10.dp), vibration, onButton)
-                    Spacer(Modifier.size(dpad))
-                    PadButton("▶", EmuButton.RIGHT, dpad, dpad, RoundedCornerShape(10.dp), vibration, onButton)
+        // Croix directionnelle (+ Circle Pad analogique sur 3DS)
+        if (platform == Platform.N3DS) {
+            val cpadSize = unit * 2.0f
+            val miniDpad = unit * 0.6f
+            group("cpad", Modifier.align(Alignment.BottomStart).padding(bottom = clusterLift)) {
+                CirclePad(cpadSize, vibration, onAnalog)
+            }
+            group("dpad", Modifier.align(Alignment.BottomStart).padding(bottom = clusterLift + cpadSize + 8.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    PadButton("▲", EmuButton.UP, miniDpad, miniDpad, RoundedCornerShape(8.dp), vibration, onButton)
+                    Row {
+                        PadButton("◀", EmuButton.LEFT, miniDpad, miniDpad, RoundedCornerShape(8.dp), vibration, onButton)
+                        Spacer(Modifier.size(miniDpad))
+                        PadButton("▶", EmuButton.RIGHT, miniDpad, miniDpad, RoundedCornerShape(8.dp), vibration, onButton)
+                    }
+                    PadButton("▼", EmuButton.DOWN, miniDpad, miniDpad, RoundedCornerShape(8.dp), vibration, onButton)
                 }
-                PadButton("▼", EmuButton.DOWN, dpad, dpad, RoundedCornerShape(10.dp), vibration, onButton)
+            }
+        } else {
+            group("dpad", Modifier.align(Alignment.BottomStart).padding(bottom = clusterLift)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    PadButton("▲", EmuButton.UP, dpad, dpad, RoundedCornerShape(10.dp), vibration, onButton)
+                    Row {
+                        PadButton("◀", EmuButton.LEFT, dpad, dpad, RoundedCornerShape(10.dp), vibration, onButton)
+                        Spacer(Modifier.size(dpad))
+                        PadButton("▶", EmuButton.RIGHT, dpad, dpad, RoundedCornerShape(10.dp), vibration, onButton)
+                    }
+                    PadButton("▼", EmuButton.DOWN, dpad, dpad, RoundedCornerShape(10.dp), vibration, onButton)
+                }
             }
         }
 
@@ -227,7 +249,8 @@ fun virtualPadBottomHeight(platform: Platform, sizePercent: Int): Dp {
     val unit = 56.dp * (sizePercent / 100f)
     val style = padStyle(platform)
     val actions = if (EmuButton.X in platform.buttons) unit * style.actionScale * 3f else unit * style.actionScale * 1.55f
-    val cluster = maxOf(unit * style.dpadScale * 3f, actions)
+    val left = if (platform == Platform.N3DS) unit * 2.0f + 8.dp + unit * 0.6f * 3f else unit * style.dpadScale * 3f
+    val cluster = maxOf(left, actions)
     return cluster + unit * 0.55f + 12.dp + 16.dp * 2
 }
 
@@ -267,6 +290,68 @@ private fun PadButton(
         contentAlignment = Alignment.Center,
     ) {
         Text(label, color = if (pressed) Color.Black else Color.White, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun CirclePad(
+    size: Dp,
+    vibration: Boolean,
+    onAnalog: (Float, Float) -> Unit,
+) {
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val currentCallback by rememberUpdatedState(onAnalog)
+    var knob by remember { mutableStateOf(Offset.Zero) }
+    var active by remember { mutableStateOf(false) }
+    val knobSize = size * 0.44f
+    val maxTravelPx = with(density) { ((size - knobSize) / 2f).toPx() }.coerceAtLeast(1f)
+
+    Box(
+        Modifier
+            .size(size)
+            .background(Color.White.copy(alpha = 0.08f), CircleShape)
+            .border(1.5.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    active = true
+                    if (vibration) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    val center = Offset(this.size.width / 2f, this.size.height / 2f)
+                    fun update(pos: Offset) {
+                        val dx = pos.x - center.x
+                        val dy = pos.y - center.y
+                        val dist = hypot(dx, dy)
+                        val clamped = if (dist > maxTravelPx) Offset(dx / dist * maxTravelPx, dy / dist * maxTravelPx) else Offset(dx, dy)
+                        knob = clamped
+                        currentCallback(clamped.x / maxTravelPx, clamped.y / maxTravelPx)
+                    }
+                    update(down.position)
+                    do {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.pressed) {
+                            change.consume()
+                            update(change.position)
+                        }
+                    } while (change.pressed)
+                    active = false
+                    knob = Offset.Zero
+                    currentCallback(0f, 0f)
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .offset(
+                    x = with(density) { knob.x.toDp() },
+                    y = with(density) { knob.y.toDp() },
+                )
+                .size(knobSize)
+                .background(if (active) Color.White else Color.White.copy(alpha = 0.25f), CircleShape)
+                .border(1.5.dp, Color.White.copy(alpha = 0.9f), CircleShape),
+        )
     }
 }
 

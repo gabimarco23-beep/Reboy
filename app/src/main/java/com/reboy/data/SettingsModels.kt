@@ -23,6 +23,55 @@ enum class NdsLanguage(vararg val coreValues: String) {
 }
 /** Disposition des deux écrans NDS. [LARGE_SMALL] = grand écran + petit écran à droite (façon DraStic). */
 enum class NdsLayout { VERTICAL, SIDE_BY_SIDE, LARGE_SMALL, TOP_FOCUS, BOTTOM_FOCUS }
+
+/** API graphique Azahar (3DS). Vulkan nécessite le frontal Vulkan + pilote Turnip natif (non encore branché). */
+enum class N3dsGraphicsApi(val coreValue: String) {
+    OPENGL("OpenGL"),
+    SOFTWARE("Software"),
+}
+enum class N3dsTextureFilter(val coreValue: String) {
+    NONE("none"),
+    ANIME4K("Anime4K"),
+    BICUBIC("Bicubic"),
+    SCALE_FORCE("ScaleForce"),
+    XBRZ("xBRZ"),
+    MMPX("MMPX"),
+}
+enum class N3dsTextureSampling(val coreValue: String) {
+    GAME_CONTROLLED("GameControlled"),
+    NEAREST("NearestNeighbor"),
+    LINEAR("Linear"),
+}
+enum class N3dsAudioEmulation(val coreValue: String) {
+    HLE("hle"),
+    LLE("lle"),
+    LLE_MULTITHREAD("lle_multithread"),
+}
+enum class N3dsRegion(val coreValue: String) {
+    AUTO("Auto"),
+    EUROPE("Europe"),
+    USA("USA"),
+    JAPAN("Japan"),
+    AUSTRALIA("Australia"),
+    CHINA("China"),
+    KOREA("Korea"),
+    TAIWAN("Taiwan"),
+}
+enum class N3dsStereoMode(val coreValue: String) {
+    OFF("off"),
+    SIDE_BY_SIDE("side-by-side"),
+    SIDE_BY_SIDE_FULL("side-by-side-full"),
+    ANAGLYPH("anaglyph"),
+    INTERLACED("interlaced"),
+    REVERSE_INTERLACED("reverse-interlaced"),
+    CARDBOARD("cardboard"),
+}
+enum class N3dsRightAnalog(val coreValue: String) {
+    C_STICK_AND_TOUCH("c_stick_and_touchscreen"),
+    C_STICK("c_stick"),
+    TOUCH("touchscreen_pointer"),
+}
+
 enum class StartInterface { SIMPLE, REBOY }
 enum class BiosMode { BUILT_IN, CUSTOM }
 enum class BackgroundStyle { CUBES, GRID, STARS, CUSTOM_IMAGE, NONE }
@@ -115,6 +164,30 @@ data class ConsoleSettings(
     val padOpacity: Int = 60,
     val padSize: Int = 100,
     val padLayout: Map<String, PadPlacement> = emptyMap(),
+    // ---- Nintendo 3DS (Azahar) ----
+    val n3dsGraphicsApi: N3dsGraphicsApi = N3dsGraphicsApi.OPENGL,
+    val n3dsResolutionFactor: Int = 1,
+    val n3dsHwShader: Boolean = true,
+    val n3dsShaderJit: Boolean = true,
+    val n3dsAccurateMul: Boolean = true,
+    val n3dsDiskShaderCache: Boolean = true,
+    val n3dsTextureFilter: N3dsTextureFilter = N3dsTextureFilter.NONE,
+    val n3dsTextureSampling: N3dsTextureSampling = N3dsTextureSampling.GAME_CONTROLLED,
+    val n3dsCustomTextures: Boolean = false,
+    val n3dsDumpTextures: Boolean = false,
+    val n3dsRender3d: N3dsStereoMode = N3dsStereoMode.OFF,
+    val n3dsFactor3d: Int = 0,
+    val n3dsCpuJit: Boolean = true,
+    val n3dsFastInterp: Boolean = true,
+    val n3dsCpuClock: Int = 100,
+    val n3dsNew3ds: Boolean = true,
+    val n3dsRegion: N3dsRegion = N3dsRegion.AUTO,
+    val n3dsVirtualSd: Boolean = true,
+    val n3dsAudioEmulation: N3dsAudioEmulation = N3dsAudioEmulation.HLE,
+    val n3dsRightAnalog: N3dsRightAnalog = N3dsRightAnalog.C_STICK_AND_TOUCH,
+    val n3dsAnalogDeadzone: Int = 15,
+    val n3dsMotion: Boolean = true,
+    val n3dsMotionSensitivity: Int = 100,
 ) {
     fun toJson(): String = JSONObject().apply {
         put("scale", scale.name); put("filter", filter.name); put("colorCorrection", colorCorrection)
@@ -127,6 +200,29 @@ data class ConsoleSettings(
         put("padLayout", JSONObject().apply {
             padLayout.forEach { (k, v) -> put(k, org.json.JSONArray(listOf(v.dx.toDouble(), v.dy.toDouble(), v.scale.toDouble()))) }
         })
+        put("n3dsGraphicsApi", n3dsGraphicsApi.name)
+        put("n3dsResolutionFactor", n3dsResolutionFactor)
+        put("n3dsHwShader", n3dsHwShader)
+        put("n3dsShaderJit", n3dsShaderJit)
+        put("n3dsAccurateMul", n3dsAccurateMul)
+        put("n3dsDiskShaderCache", n3dsDiskShaderCache)
+        put("n3dsTextureFilter", n3dsTextureFilter.name)
+        put("n3dsTextureSampling", n3dsTextureSampling.name)
+        put("n3dsCustomTextures", n3dsCustomTextures)
+        put("n3dsDumpTextures", n3dsDumpTextures)
+        put("n3dsRender3d", n3dsRender3d.name)
+        put("n3dsFactor3d", n3dsFactor3d)
+        put("n3dsCpuJit", n3dsCpuJit)
+        put("n3dsFastInterp", n3dsFastInterp)
+        put("n3dsCpuClock", n3dsCpuClock)
+        put("n3dsNew3ds", n3dsNew3ds)
+        put("n3dsRegion", n3dsRegion.name)
+        put("n3dsVirtualSd", n3dsVirtualSd)
+        put("n3dsAudioEmulation", n3dsAudioEmulation.name)
+        put("n3dsRightAnalog", n3dsRightAnalog.name)
+        put("n3dsAnalogDeadzone", n3dsAnalogDeadzone)
+        put("n3dsMotion", n3dsMotion)
+        put("n3dsMotionSensitivity", n3dsMotionSensitivity)
     }.toString()
 
     companion object {
@@ -161,6 +257,29 @@ data class ConsoleSettings(
                             k to PadPlacement(a.optDouble(0, 0.0).toFloat(), a.optDouble(1, 0.0).toFloat(), a.optDouble(2, 1.0).toFloat())
                         }.toMap()
                     } ?: emptyMap(),
+                    n3dsGraphicsApi = enumOr(o.optString("n3dsGraphicsApi"), d.n3dsGraphicsApi),
+                    n3dsResolutionFactor = o.optInt("n3dsResolutionFactor", d.n3dsResolutionFactor).coerceIn(1, 4),
+                    n3dsHwShader = o.optBoolean("n3dsHwShader", d.n3dsHwShader),
+                    n3dsShaderJit = o.optBoolean("n3dsShaderJit", d.n3dsShaderJit),
+                    n3dsAccurateMul = o.optBoolean("n3dsAccurateMul", d.n3dsAccurateMul),
+                    n3dsDiskShaderCache = o.optBoolean("n3dsDiskShaderCache", d.n3dsDiskShaderCache),
+                    n3dsTextureFilter = enumOr(o.optString("n3dsTextureFilter"), d.n3dsTextureFilter),
+                    n3dsTextureSampling = enumOr(o.optString("n3dsTextureSampling"), d.n3dsTextureSampling),
+                    n3dsCustomTextures = o.optBoolean("n3dsCustomTextures", d.n3dsCustomTextures),
+                    n3dsDumpTextures = o.optBoolean("n3dsDumpTextures", d.n3dsDumpTextures),
+                    n3dsRender3d = enumOr(o.optString("n3dsRender3d"), d.n3dsRender3d),
+                    n3dsFactor3d = o.optInt("n3dsFactor3d", d.n3dsFactor3d).coerceIn(0, 100),
+                    n3dsCpuJit = o.optBoolean("n3dsCpuJit", d.n3dsCpuJit),
+                    n3dsFastInterp = o.optBoolean("n3dsFastInterp", d.n3dsFastInterp),
+                    n3dsCpuClock = o.optInt("n3dsCpuClock", d.n3dsCpuClock).coerceIn(25, 400),
+                    n3dsNew3ds = o.optBoolean("n3dsNew3ds", d.n3dsNew3ds),
+                    n3dsRegion = enumOr(o.optString("n3dsRegion"), d.n3dsRegion),
+                    n3dsVirtualSd = o.optBoolean("n3dsVirtualSd", d.n3dsVirtualSd),
+                    n3dsAudioEmulation = enumOr(o.optString("n3dsAudioEmulation"), d.n3dsAudioEmulation),
+                    n3dsRightAnalog = enumOr(o.optString("n3dsRightAnalog"), d.n3dsRightAnalog),
+                    n3dsAnalogDeadzone = o.optInt("n3dsAnalogDeadzone", d.n3dsAnalogDeadzone).coerceIn(0, 35),
+                    n3dsMotion = o.optBoolean("n3dsMotion", d.n3dsMotion),
+                    n3dsMotionSensitivity = o.optInt("n3dsMotionSensitivity", d.n3dsMotionSensitivity).coerceIn(10, 200),
                 )
             }.getOrDefault(d)
         }
@@ -174,6 +293,9 @@ data class GameOverrides(
     val ndsLayout: NdsLayout? = null,
     val volume: Int? = null,
     val keyMap: Map<EmuButton, Int>? = null,
+    val n3dsGraphicsApi: N3dsGraphicsApi? = null,
+    val n3dsResolutionFactor: Int? = null,
+    val n3dsCpuClock: Int? = null,
 ) {
     val isEmpty: Boolean get() = this == GameOverrides()
 
@@ -183,6 +305,9 @@ data class GameOverrides(
         ndsLayout?.let { put("ndsLayout", it.name) }
         volume?.let { put("volume", it) }
         keyMap?.let { put("keyMap", keyMapToJson(it)) }
+        n3dsGraphicsApi?.let { put("n3dsGraphicsApi", it.name) }
+        n3dsResolutionFactor?.let { put("n3dsResolutionFactor", it) }
+        n3dsCpuClock?.let { put("n3dsCpuClock", it) }
     }.toString()
 
     companion object {
@@ -196,6 +321,9 @@ data class GameOverrides(
                     ndsLayout = o.optStringOrNull("ndsLayout")?.let { enumOrNull<NdsLayout>(it) },
                     volume = if (o.has("volume")) o.getInt("volume") else null,
                     keyMap = o.optJSONObject("keyMap")?.let(::keyMapFromJson),
+                    n3dsGraphicsApi = o.optStringOrNull("n3dsGraphicsApi")?.let { enumOrNull<N3dsGraphicsApi>(it) },
+                    n3dsResolutionFactor = if (o.has("n3dsResolutionFactor")) o.getInt("n3dsResolutionFactor").coerceIn(1, 4) else null,
+                    n3dsCpuClock = if (o.has("n3dsCpuClock")) o.getInt("n3dsCpuClock").coerceIn(25, 400) else null,
                 )
             }.getOrDefault(GameOverrides())
         }
@@ -213,6 +341,9 @@ data class EffectiveSettings(
     val filter get() = game.filter ?: console.filter
     fun ndsLayout(portrait: Boolean) = game.ndsLayout ?: if (portrait) console.ndsLayout else console.ndsLayoutLandscape
     val keyMap get() = game.keyMap ?: console.keyMap
+    val n3dsGraphicsApi get() = game.n3dsGraphicsApi ?: console.n3dsGraphicsApi
+    val n3dsResolutionFactor get() = (game.n3dsResolutionFactor ?: console.n3dsResolutionFactor).coerceIn(1, 4)
+    val n3dsCpuClock get() = (game.n3dsCpuClock ?: console.n3dsCpuClock).coerceIn(25, 400)
 
     /** Volume final de 0 à 1 (général × console × jeu). */
     val volume: Float

@@ -82,23 +82,39 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** Écran de jeu : attend que le jeu soit trouvé dans la bibliothèque, puis lance la partie. */
+/** Écran de jeu : attend que le jeu et les réglages soient lus, puis lance la partie. */
 @Composable
 fun GameScreen(gameId: String, onExit: () -> Unit) {
     val app = rememberApp()
     val games by app.library.games.collectAsStateWithLifecycle()
     val game = games.firstOrNull { it.id == gameId }
-    if (game == null) {
+    var initial by remember(gameId) { mutableStateOf<Triple<GeneralSettings, ConsoleSettings, GameOverrides>?>(null) }
+    LaunchedEffect(game?.id) {
+        val g = game ?: return@LaunchedEffect
+        initial = Triple(
+            app.settings.general.first(),
+            app.settings.console(g.platform).first(),
+            app.settings.game(g.id).first(),
+        )
+    }
+    if (game == null || initial == null) {
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = Color.White)
         }
         return
     }
-    GameSession(game, onExit)
+    val (g0, c0, o0) = initial!!
+    GameSession(game, g0, c0, o0, onExit)
 }
 
 @Composable
-private fun GameSession(game: Game, onExit: () -> Unit) {
+private fun GameSession(
+    game: Game,
+    initialGeneral: GeneralSettings,
+    initialConsole: ConsoleSettings,
+    initialOverrides: GameOverrides,
+    onExit: () -> Unit,
+) {
     val app = rememberApp()
     val context = LocalContext.current
     val view = LocalView.current
@@ -106,30 +122,49 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
     val profile = rememberActiveProfile()
     val platform = game.platform
 
-    val general by app.settings.general.collectAsStateWithLifecycle(GeneralSettings())
-    val console by app.settings.console(platform).collectAsStateWithLifecycle(ConsoleSettings())
-    val overrides by app.settings.game(game.id).collectAsStateWithLifecycle(GameOverrides())
+    val general by app.settings.general.collectAsStateWithLifecycle(initialGeneral)
+    val console by app.settings.console(platform).collectAsStateWithLifecycle(initialConsole)
+    val overrides by app.settings.game(game.id).collectAsStateWithLifecycle(initialOverrides)
     val effective = EffectiveSettings(platform, general, console, overrides)
     val settingsState = rememberUpdatedState(effective)
 
     // ---- Moteur ----
     val core = remember(game.id) { CoreRegistry.create(platform) }
-    val frame = remember(game.id) { FrameBuffer(platform.frameWidth, platform.frameHeight) }
+    val resScale = remember(game.id) {
+        if (platform == com.reboy.core.Platform.N3DS) {
+            (initialOverrides.n3dsResolutionFactor ?: initialConsole.n3dsResolutionFactor).coerceIn(1, 4)
+        } else 1
+    }
+    val frame = remember(game.id) { FrameBuffer(platform.frameWidth * resScale, platform.frameHeight * resScale) }
     val renderer = remember(game.id) { GameRenderer(frame.width, frame.height) }
     val audio = remember(game.id) { runCatching { AudioOutput() }.getOrNull() }
     // Mode ReBoy Remote : l'image et le son partent aussi vers le PC ; le clavier du PC joue ici
     val remote = remember(game.id) { RemoteSession(platform, game.title) { b, p -> core.setButton(b, p) } }
     // Toute l'appli diffusée sur le PC : cet écran y est déjà, le son des jeux part avec l'image
     val casting = LocalCastScreen.current
-    // NDS en diffusion : l'écran du bas est recopié pour s'afficher sur le téléphone
-    val castBottom = remember(game.id) { if (casting && platform.isDualScreen) IntArray(platform.frameWidth * platform.frameHeight / 2) else null }
+    val baseW = platform.frameWidth
+    val baseHalfH = platform.frameHeight / 2
+    val scaledTop = remember(game.id) { if (resScale > 1) IntArray(remote.width * remote.height) else null }
+    // NDS / 3DS en diffusion : l'écran du bas est recopié (en 1×) pour s'afficher sur le téléphone
+    val castBottom = remember(game.id) { if (casting && platform.isDualScreen) IntArray(baseW * baseHalfH) else null }
     val castVersion = remember(game.id) { java.util.concurrent.atomic.AtomicLong() }
     val loop = remember(game.id) {
         EmulationLoop(core, frame, audio) {
             renderer.submit(it)
-            remote.submitFrame(it)
+            if (scaledTop == null) {
+                remote.submitFrame(it)
+            } else {
+                downsample(it, frame.width, 0, scaledTop, remote.width, remote.height, resScale)
+                remote.submitFrame(scaledTop)
+            }
             if (castBottom != null) {
-                synchronized(castBottom) { System.arraycopy(it, castBottom.size, castBottom, 0, castBottom.size) }
+                synchronized(castBottom) {
+                    if (resScale == 1) {
+                        System.arraycopy(it, castBottom.size, castBottom, 0, castBottom.size)
+                    } else {
+                        downsample(it, frame.width, baseHalfH * resScale, castBottom, baseW, baseHalfH, resScale)
+                    }
+                }
                 castVersion.incrementAndGet()
             }
         }
@@ -152,10 +187,12 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
 
     // Chargement du jeu (copie du fichier, ouverture du moteur) hors du fil de l'interface
     LaunchedEffect(core, profile.id) {
+        val initialSettings = EffectiveSettings(platform, initialGeneral, initialConsole, initialOverrides)
         val request = LaunchRequest(
             rom = game.uri,
-            bios = app.bios.choice(platform, console),
+            bios = app.bios.choice(platform, initialConsole),
             saveFile = app.saves.saveFile(game, profile),
+            settings = initialSettings,
         )
         withContext(Dispatchers.IO) { core.load(context, request) }
             .onSuccess {
@@ -283,12 +320,13 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
                     CastGame(
                         platform = platform,
                         setButton = { b, p -> core.setButton(b, p) },
-                        touch = { x, y, p -> core.touch(x, y, p) },
+                        touch = { x, y, p -> core.touch(x * resScale, y * resScale, p) },
                         openMenu = {
                             EmuButton.entries.forEach { core.setButton(it, false) }
                             menuOpen = true
                         },
                         toggleFastForward = { fastForward = !fastForward },
+                        setAnalog = { x, y -> core.setAnalog(x, y) },
                         bottomScreen = castBottom,
                         bottomVersion = castVersion,
                     ),
@@ -307,13 +345,13 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         var area by remember { mutableStateOf(IntSize.Zero) }
         val ndsLayout = effective.ndsLayout(portrait)
-        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens, remoteOn, casting) {
+        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens, remoteOn, casting, frame.width, frame.height) {
             val size = Size(area.width.toFloat(), area.height.toFloat())
             when {
                 area == IntSize.Zero -> emptyList()
-                remoteOn -> computeRemoteLayout(platform, size, effective.scale)
-                casting && platform.isDualScreen -> computeCastLayout(platform, size, effective.scale)
-                else -> computeLayout(platform, size, effective.scale, ndsLayout, console.ndsSwapScreens)
+                remoteOn -> computeRemoteLayout(platform, size, effective.scale, frame.width, frame.height)
+                casting && platform.isDualScreen -> computeCastLayout(platform, size, effective.scale, frame.width, frame.height)
+                else -> computeLayout(platform, size, effective.scale, ndsLayout, console.ndsSwapScreens, frame.width, frame.height)
             }
         }
         SideEffect {
@@ -402,6 +440,7 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
                 fastForward = fastForward,
                 onButton = { b, p -> core.setButton(b, p) },
                 onFastForward = { fastForward = !fastForward },
+                onAnalog = { x, y -> core.setAnalog(x, y) },
             )
         }
 
@@ -473,5 +512,14 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
                 onQuit = { menuOpen = false; onExit() },
             )
         }
+    }
+}
+
+/** Réduit une zone de l'image haute résolution (2×–4×) vers 1× pour ReBoy Remote / la diffusion PC. */
+private fun downsample(src: IntArray, srcW: Int, srcStartY: Int, dst: IntArray, dstW: Int, dstH: Int, factor: Int) {
+    for (y in 0 until dstH) {
+        val srcRow = (srcStartY + y * factor) * srcW
+        val dstRow = y * dstW
+        for (x in 0 until dstW) dst[dstRow + x] = src[srcRow + x * factor]
     }
 }

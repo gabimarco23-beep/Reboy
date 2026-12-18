@@ -16,18 +16,27 @@ data class ScreenPart(val src: Rect, val dst: Rect, val pixelScale: Float, val i
  * Calcule la position des écrans selon la console, la mise à l'échelle et (NDS) la disposition.
  * [swap] = inverser les deux écrans NDS (l'écran du bas devient le premier / le grand).
  */
-fun computeLayout(platform: Platform, area: Size, scale: ScaleMode, layout: NdsLayout, swap: Boolean = false): List<ScreenPart> {
-    val w = platform.frameWidth.toFloat()
-    val h = platform.frameHeight.toFloat()
+fun computeLayout(
+    platform: Platform,
+    area: Size,
+    scale: ScaleMode,
+    layout: NdsLayout,
+    swap: Boolean = false,
+    srcWidth: Int = platform.frameWidth,
+    srcHeight: Int = platform.frameHeight,
+): List<ScreenPart> {
+    val w = srcWidth.toFloat()
+    val h = srcHeight.toFloat()
     if (!platform.isDualScreen) {
         val dst = fit(w, h, Rect(Offset.Zero, area), scale)
         return listOf(ScreenPart(Rect(0f, 0f, w, h), dst, dst.width / w, false))
     }
-    val sh = h / 2 // une moitié = un écran (NDS : 256 × 192, 3DS : haut 400 × 240, bas 320 × 240 centré)
+    val sh = h / 2 // une moitié = un écran (NDS : 256 × 192, 3DS : haut 400 × 240, bas 320 × 240 centré, × facteur de résolution)
     val top = Rect(0f, 0f, w, sh)
     val bottom = if (platform == Platform.N3DS) {
-        val bx = (w - 320f) / 2f // 40 px de marge de chaque côté dans 400 px
-        Rect(bx, sh, bx + 320f, h)
+        val bw = w * 320f / 400f
+        val bx = (w - bw) / 2f
+        Rect(bx, sh, bx + bw, h)
     } else {
         Rect(0f, sh, w, h)
     }
@@ -83,7 +92,7 @@ fun computeLayout(platform: Platform, area: Size, scale: ScaleMode, layout: NdsL
             val smallSrc = if (bigIsTop) bottom else top
             val main = fit(bigSrc.width, bigSrc.height, full, scale)
             val s = main.width / bigSrc.width
-            val smallScale = 0.35f * s.coerceAtMost(3f)
+            val smallScale = 0.35f * s
             val small = Rect(area.width - smallSrc.width * smallScale, area.height - smallSrc.height * smallScale, area.width, area.height)
             listOf(
                 ScreenPart(bigSrc, main, s, !bigIsTop),
@@ -97,20 +106,32 @@ fun computeLayout(platform: Platform, area: Size, scale: ScaleMode, layout: NdsL
  * Mode ReBoy Remote : l'image part sur le PC. GBA / GBC : plus rien à afficher sur le téléphone
  * (il sert de manette) ; NDS / 3DS : seul l'écran tactile (bas) reste, aussi grand que possible.
  */
-fun computeRemoteLayout(platform: Platform, area: Size, scale: ScaleMode): List<ScreenPart> {
+fun computeRemoteLayout(
+    platform: Platform,
+    area: Size,
+    scale: ScaleMode,
+    srcWidth: Int = platform.frameWidth,
+    srcHeight: Int = platform.frameHeight,
+): List<ScreenPart> {
     if (!platform.isDualScreen) return emptyList()
-    val w = platform.frameWidth.toFloat()
-    val sh = platform.frameHeight / 2f
-    val bw = if (platform == Platform.N3DS) 320f else w
+    val w = srcWidth.toFloat()
+    val sh = srcHeight / 2f
+    val bw = if (platform == Platform.N3DS) w * 320f / 400f else w
     val bx = (w - bw) / 2f
     val dst = fit(bw, sh, Rect(Offset.Zero, area), scale)
     return listOf(ScreenPart(Rect(bx, sh, bx + bw, sh * 2), dst, dst.width / bw, true))
 }
 
-/** Diffusion de toute l'appli : sur le PC, la NDS n'affiche que l'écran du haut (le bas est sur le téléphone). */
-fun computeCastLayout(platform: Platform, area: Size, scale: ScaleMode): List<ScreenPart> {
-    val w = platform.frameWidth.toFloat()
-    val sh = platform.frameHeight / 2f
+/** Diffusion de toute l'appli : sur le PC, la NDS / 3DS n'affiche que l'écran du haut (le bas est sur le téléphone). */
+fun computeCastLayout(
+    platform: Platform,
+    area: Size,
+    scale: ScaleMode,
+    srcWidth: Int = platform.frameWidth,
+    srcHeight: Int = platform.frameHeight,
+): List<ScreenPart> {
+    val w = srcWidth.toFloat()
+    val sh = srcHeight / 2f
     val dst = fit(w, sh, Rect(Offset.Zero, area), scale)
     return listOf(ScreenPart(Rect(0f, 0f, w, sh), dst, dst.width / w, false))
 }

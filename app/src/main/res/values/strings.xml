@@ -317,4 +317,76 @@ Le bouton menu en haut ouvre le menu du jeu.</string>
     </plurals>
     <string name="folder_browser_no_subfolders">Aucun sous-dossier</string>
     <string name="folder_browser_unreadable">Impossible de lire ce dossier</string>
+
+    <!-- Paramètres Nintendo 3DS (Azahar) -->
+    <string name="n3ds_section_graphics">Graphismes 3DS (Azahar)</string>
+    <string name="n3ds_graphics_api">API graphique</string>
+    <string name="n3ds_api_opengl">OpenGL ES 3.2</string>
+    <string name="n3ds_api_software">Logiciel (lent)</string>
+    <string name="n3ds_vulkan_status_title">Vulkan &amp; pilotes Turnip</string>
+    <string name="n3ds_vulkan_status_text">Inclus dans le cœur Azahar, mais le frontal natif de ReBoy n\'utilise encore qu\'OpenGL ES. Le moteur Vulkan et le chargeur Turnip (.zip) demandent une mise à jour native dédiée.</string>
+    <string name="n3ds_restart_hint">Prend effet au prochain lancement du jeu</string>
+    <string name="n3ds_resolution">Résolution interne</string>
+    <string name="n3ds_hw_shader">Shaders matériels (GPU)</string>
+    <string name="n3ds_shader_jit">Compilation JIT des shaders</string>
+    <string name="n3ds_accurate_mul">Multiplication précise des shaders</string>
+    <string name="n3ds_accurate_mul_hint">Plus fidèle, parfois un peu plus lent</string>
+    <string name="n3ds_disk_shader_cache">Cache de shaders sur disque</string>
+    <string name="n3ds_disk_shader_cache_hint">Réduit les saccades après le premier lancement</string>
+    <string name="n3ds_texture_filter">Filtre de textures</string>
+    <string name="n3ds_tex_filter_none">Aucun</string>
+    <string name="n3ds_tex_filter_anime4k">Anime4K</string>
+    <string name="n3ds_tex_filter_bicubic">Bicubique</string>
+    <string name="n3ds_tex_filter_scaleforce">ScaleForce</string>
+    <string name="n3ds_tex_filter_xbrz">xBRZ</string>
+    <string name="n3ds_tex_filter_mmpx">MMPX</string>
+    <string name="n3ds_texture_sampling">Échantillonnage des textures</string>
+    <string name="n3ds_tex_sampling_game">Contrôlé par le jeu</string>
+    <string name="n3ds_tex_sampling_nearest">Plus proche (net)</string>
+    <string name="n3ds_tex_sampling_linear">Linéaire (lissé)</string>
+    <string name="n3ds_custom_textures">Textures personnalisées</string>
+    <string name="n3ds_dump_textures">Extraire les textures du jeu</string>
+
+    <string name="n3ds_section_stereo">3D stéréoscopique</string>
+    <string name="n3ds_stereo_mode">Mode 3D</string>
+    <string name="n3ds_stereo_off">Désactivé (2D)</string>
+    <string name="n3ds_stereo_sbs">Côte à côte</string>
+    <string name="n3ds_stereo_sbs_full">Côte à côte (largeur complète)</string>
+    <string name="n3ds_stereo_anaglyph">Anaglyphe (rouge / cyan)</string>
+    <string name="n3ds_stereo_interlaced">Entrelacé</string>
+    <string name="n3ds_stereo_rev_interlaced">Entrelacé inversé</string>
+    <string name="n3ds_stereo_cardboard">Cardboard VR</string>
+    <string name="n3ds_stereo_depth">Profondeur 3D</string>
+
+    <string name="n3ds_section_system">CPU et système 3DS</string>
+    <string name="n3ds_cpu_jit">JIT CPU (ARM)</string>
+    <string name="n3ds_fast_interp">Interpréteur rapide</string>
+    <string name="n3ds_fast_interp_hint">Utilisé si le JIT CPU est désactivé (redémarrage requis)</string>
+    <string name="n3ds_cpu_clock">Fréquence CPU émulée</string>
+    <string name="n3ds_new_3ds">Mode New 3DS</string>
+    <string name="n3ds_new_3ds_hint">Plus de puissance et de mémoire (redémarrage requis)</string>
+    <string name="n3ds_region">Région de la console</string>
+    <string name="n3ds_region_europe">Europe</string>
+    <string name="n3ds_region_usa">États-Unis</string>
+    <string name="n3ds_region_japan">Japon</string>
+    <string name="n3ds_region_australia">Australie</string>
+    <string name="n3ds_region_china">Chine</string>
+    <string name="n3ds_region_korea">Corée</string>
+    <string name="n3ds_region_taiwan">Taïwan</string>
+    <string name="n3ds_virtual_sd">Carte SD virtuelle</string>
+
+    <string name="n3ds_section_audio">Audio 3DS</string>
+    <string name="n3ds_audio_emulation">Émulation audio</string>
+    <string name="n3ds_audio_hle">HLE (rapide)</string>
+    <string name="n3ds_audio_lle">LLE (précis)</string>
+    <string name="n3ds_audio_lle_mt">LLE multithread</string>
+
+    <string name="n3ds_section_input">Contrôles 3DS avancés</string>
+    <string name="n3ds_right_analog">Fonction du stick droit</string>
+    <string name="n3ds_analog_both">C-Stick et tactile</string>
+    <string name="n3ds_analog_cstick">C-Stick uniquement</string>
+    <string name="n3ds_analog_touch">Pointeur tactile</string>
+    <string name="n3ds_analog_deadzone">Zone morte analogique</string>
+    <string name="n3ds_motion">Gyroscope / accéléromètre</string>
+    <string name="n3ds_motion_sensitivity">Sensibilité des mouvements</string>
 </resources>

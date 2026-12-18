@@ -28,6 +28,8 @@ data class LaunchRequest(
     val bios: BiosChoice,
     /** Fichier de sauvegarde du jeu pour le profil actif (« Nom du jeu - Profil.sav »). */
     val saveFile: File,
+    /** Réglages lus avant le chargement (utile pour les options exigeant un redémarrage du cœur, ex. 3DS). */
+    val settings: EffectiveSettings? = null,
 )
 
 /**
@@ -58,6 +60,9 @@ interface EmulatorCore {
     fun drainAudio(): ShortArray? = null
 
     fun setButton(button: EmuButton, pressed: Boolean)
+
+    /** Stick analogique / Circle Pad 3DS : composantes normalisées entre -1 et 1. */
+    fun setAnalog(x: Float, y: Float) {}
 
     /** Écran tactile de la NDS, en pixels de l'écran du bas (256 × 192). */
     fun touch(x: Int, y: Int, pressed: Boolean) {}

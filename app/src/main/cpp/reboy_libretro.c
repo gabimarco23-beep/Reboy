@@ -441,6 +441,7 @@ static size_t audio_sample_batch(const int16_t *data, size_t frames) {
 /* ------------------------------------------------------------------ */
 
 static volatile uint32_t buttons = 0; /* bits RETRO_DEVICE_ID_JOYPAD_* */
+static volatile int16_t analog_lx = 0, analog_ly = 0; /* stick analogique gauche (Circle Pad 3DS) */
 static volatile int touch_x = 0, touch_y = 0, touch_down = 0;
 
 static void input_poll(void) {}
@@ -452,16 +453,23 @@ static int16_t input_state(unsigned port, unsigned device, unsigned index, unsig
         if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return (int16_t)buttons;
         return (buttons >> id) & 1;
     case RETRO_DEVICE_ANALOG:
-        if (analog_dpad && index == RETRO_DEVICE_INDEX_ANALOG_LEFT) {
-            if (id == RETRO_DEVICE_ID_ANALOG_X) {
-                int left = (buttons >> RETRO_DEVICE_ID_JOYPAD_LEFT) & 1;
-                int right = (buttons >> RETRO_DEVICE_ID_JOYPAD_RIGHT) & 1;
-                return (int16_t)((right - left) * 0x7FFF);
+        if (index == RETRO_DEVICE_INDEX_ANALOG_LEFT) {
+            int16_t ax = analog_lx, ay = analog_ly;
+            if (ax != 0 || ay != 0) {
+                if (id == RETRO_DEVICE_ID_ANALOG_X) return ax;
+                if (id == RETRO_DEVICE_ID_ANALOG_Y) return ay;
             }
-            if (id == RETRO_DEVICE_ID_ANALOG_Y) {
-                int up = (buttons >> RETRO_DEVICE_ID_JOYPAD_UP) & 1;
-                int down = (buttons >> RETRO_DEVICE_ID_JOYPAD_DOWN) & 1;
-                return (int16_t)((down - up) * 0x7FFF);
+            if (analog_dpad) {
+                if (id == RETRO_DEVICE_ID_ANALOG_X) {
+                    int left = (buttons >> RETRO_DEVICE_ID_JOYPAD_LEFT) & 1;
+                    int right = (buttons >> RETRO_DEVICE_ID_JOYPAD_RIGHT) & 1;
+                    return (int16_t)((right - left) * 0x7FFF);
+                }
+                if (id == RETRO_DEVICE_ID_ANALOG_Y) {
+                    int up = (buttons >> RETRO_DEVICE_ID_JOYPAD_UP) & 1;
+                    int down = (buttons >> RETRO_DEVICE_ID_JOYPAD_DOWN) & 1;
+                    return (int16_t)((down - up) * 0x7FFF);
+                }
             }
         }
         return 0;
@@ -645,6 +653,7 @@ static void shutdown_core(void) {
     audio_in_frames = 0;
     resample_pos = 0;
     buttons = 0;
+    analog_lx = analog_ly = 0;
     touch_down = 0;
     frame_w = frame_h = 0;
 }
@@ -796,11 +805,19 @@ JNIEXPORT void JNICALL JNI(nativeRunFrame)(JNIEnv *env, jclass cls, jintArray jp
     if (!copy || !frame || frame_w == 0) return;
     jint *dst = (*env)->GetPrimitiveArrayCritical(env, jpixels, NULL);
     if (!dst) return;
-    unsigned cw = frame_w < (unsigned)w ? frame_w : (unsigned)w;
-    unsigned ch = frame_h < (unsigned)h ? frame_h : (unsigned)h;
-    /* Image plus petite que prévu (RPG Maker VX : 544 × 416 dans 640 × 480) : centrée */
-    size_t off = (size_t)(((unsigned)h - ch) / 2) * w + ((unsigned)w - cw) / 2;
-    for (unsigned y = 0; y < ch; y++) memcpy(dst + off + (size_t)y * w, frame + (size_t)y * frame_w, cw * sizeof(uint32_t));
+    unsigned uw = (unsigned)w, uh = (unsigned)h;
+    if (frame_w > uw || frame_h > uh) {
+        /* Image plus grande que le tampon (ex. 3DS en résolution 2×/3× changée en cours de partie) : réduction propre. */
+        for (unsigned y = 0; y < uh; y++) {
+            const uint32_t *src = frame + (size_t)((y * frame_h) / uh) * frame_w;
+            uint32_t *row = (uint32_t *)dst + (size_t)y * uw;
+            for (unsigned x = 0; x < uw; x++) row[x] = src[(x * frame_w) / uw];
+        }
+    } else {
+        /* Image plus petite ou égale : centrée (RPG Maker VX : 544 × 416 dans 640 × 480) */
+        size_t off = (size_t)((uh - frame_h) / 2) * uw + (uw - frame_w) / 2;
+        for (unsigned y = 0; y < frame_h; y++) memcpy(dst + off + (size_t)y * uw, frame + (size_t)y * frame_w, frame_w * sizeof(uint32_t));
+    }
     (*env)->ReleasePrimitiveArrayCritical(env, jpixels, dst, 0);
 }
 
@@ -843,6 +860,15 @@ JNIEXPORT jdouble JNICALL JNI(nativeFps)(JNIEnv *env, jclass cls) {
 JNIEXPORT void JNICALL JNI(nativeSetButtons)(JNIEnv *env, jclass cls, jint mask) {
     (void)env; (void)cls;
     buttons = (uint32_t)mask;
+}
+
+/** Stick analogique gauche / Circle Pad 3DS, entre -32767 et 32767. */
+JNIEXPORT void JNICALL JNI(nativeSetAnalog)(JNIEnv *env, jclass cls, jint x, jint y) {
+    (void)env; (void)cls;
+    if (x < -32767) x = -32767; else if (x > 32767) x = 32767;
+    if (y < -32767) y = -32767; else if (y > 32767) y = 32767;
+    analog_lx = (int16_t)x;
+    analog_ly = (int16_t)y;
 }
 
 /** Position du stylet, en pixels de l'image complète du cœur (NDS : 256 × 384, écran du bas en dessous). */

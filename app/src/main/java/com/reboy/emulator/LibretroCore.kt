@@ -75,7 +75,7 @@ class LibretroCore(
                 if (parts.size < 3) null else DeclaredOption(parts[0], parts[1], parts[2].split('|').filter { it.isNotEmpty() })
             }
             Log.i(TAG, "${info.name} ${info.version} : ${declared.size} options")
-            applyOptions(baseRules(request.bios))
+            applyOptions(baseRules(request.bios, request.settings))
             val av = LibretroBridge.nativeLoadGame(rom.path) ?: error("le moteur n'a pas pu ouvrir ce jeu")
             loadedFps = av[0]
             loaded = true
@@ -102,13 +102,69 @@ class LibretroCore(
             for (opt in declared) {
                 if (!rule.key.containsMatchIn(opt.key)) continue
                 val v = rule.preferences.firstNotNullOfOrNull { pref -> opt.values.firstOrNull { pref.matches(it) } } ?: continue
+                if (platform == Platform.N3DS) Log.i(TAG, "  ${opt.key} = $v")
                 LibretroBridge.nativeSetOption(opt.key, v)
             }
         }
     }
 
+    private fun flag(on: Boolean): String = if (on) "enabled" else "disabled"
+
+    private fun motionSensitivityValue(percent: Int): String = when (percent) {
+        10 -> "0.1"
+        25 -> "0.25"
+        50 -> "0.5"
+        75 -> "0.75"
+        125 -> "1.25"
+        150 -> "1.5"
+        200 -> "2.0"
+        else -> "1.0"
+    }
+
+    private fun n3dsRules(settings: EffectiveSettings?, liveOnly: Boolean): List<Rule> {
+        val c = settings?.console
+        return buildList {
+            if (!liveOnly) {
+                val api = settings?.n3dsGraphicsApi?.coreValue ?: "OpenGL"
+                add(Rule("^citra_graphics_api$", Regex.escape(api), "opengl", "gles", "open.*"))
+                add(Rule("^citra_layout_option$", "^default$", "default top-bottom", "top-bottom"))
+                add(Rule("^citra_swap_screen$", "^top$", "disabled", "off"))
+                add(Rule("^citra_use_libretro_save_path$", "^LibRetro Default$", "enabled", "on"))
+                add(Rule("^citra_enable_touch_touchscreen$", "enabled", "on"))
+                add(Rule("^citra_enable_mouse_touchscreen$", "enabled", "on"))
+                add(Rule("^citra_use_cpu_jit$", flag(c?.n3dsCpuJit ?: true)))
+                add(Rule("^citra_use_fastinterp$", flag(c?.n3dsFastInterp ?: true)))
+                add(Rule("^citra_is_new_3ds$", if (c?.n3dsNew3ds != false) "^New 3DS$" else "^Old 3DS$"))
+                add(Rule("^citra_use_hw_shader$", flag(c?.n3dsHwShader ?: true)))
+                add(Rule("^citra_use_shader_jit$", flag(c?.n3dsShaderJit ?: true)))
+                add(Rule("^citra_use_disk_shader_cache$", flag(c?.n3dsDiskShaderCache ?: true)))
+                add(Rule("^citra_use_virtual_sd$", flag(c?.n3dsVirtualSd ?: true)))
+                add(Rule("^citra_audio_emulation$", Regex.escape(c?.n3dsAudioEmulation?.coreValue ?: "hle"), "hle"))
+            }
+            val res = (settings?.n3dsResolutionFactor ?: 1).coerceIn(1, 4)
+            add(Rule("^citra_resolution_factor$", "^$res$", "^${res}x"))
+            add(Rule("^citra_shaders_accurate_mul$", flag(c?.n3dsAccurateMul ?: true)))
+            add(Rule("^citra_texture_filter$", Regex.escape(c?.n3dsTextureFilter?.coreValue ?: "none"), "none"))
+            add(Rule("^citra_texture_sampling$", Regex.escape(c?.n3dsTextureSampling?.coreValue ?: "GameControlled"), "GameControlled"))
+            add(Rule("^citra_custom_textures$", flag(c?.n3dsCustomTextures ?: false)))
+            add(Rule("^citra_dump_textures$", flag(c?.n3dsDumpTextures ?: false)))
+            add(Rule("^citra_render_3d$", Regex.escape(c?.n3dsRender3d?.coreValue ?: "off"), "off"))
+            val depth = ((c?.n3dsFactor3d ?: 0).coerceIn(0, 100) / 10) * 10
+            add(Rule("^citra_factor_3d$", "^$depth$"))
+            val clock = ((settings?.n3dsCpuClock ?: 100).coerceIn(25, 400) / 25) * 25
+            add(Rule("^citra_cpu_clock_percentage$", "^$clock$"))
+            add(Rule("^citra_region_value$", Regex.escape(c?.n3dsRegion?.coreValue ?: "Auto"), "Auto"))
+            if (c != null) add(Rule("^citra_language_value$", *c.ndsLanguage.coreValues))
+            add(Rule("^citra_analog_function$", Regex.escape(c?.n3dsRightAnalog?.coreValue ?: "c_stick_and_touchscreen")))
+            val deadzone = ((c?.n3dsAnalogDeadzone ?: 15).coerceIn(0, 35) / 5) * 5
+            add(Rule("^citra_analog_deadzone$", "^$deadzone$"))
+            add(Rule("^citra_enable_motion$", flag(c?.n3dsMotion ?: true)))
+            add(Rule("^citra_motion_sensitivity$", Regex.escape(motionSensitivityValue(c?.n3dsMotionSensitivity ?: 100))))
+        }
+    }
+
     /** Options fixées au démarrage : BIOS, rendu logiciel, écrans NDS l'un au-dessus de l'autre… */
-    private fun baseRules(bios: BiosChoice): List<Rule> {
+    private fun baseRules(bios: BiosChoice, settings: EffectiveSettings?): List<Rule> {
         val custom = bios is BiosChoice.Custom
         return buildList {
             when (platform) {
@@ -131,20 +187,7 @@ class LibretroCore(
                     add(Rule("use_external_bios$", if (custom) "enabled" else "disabled", if (custom) "on" else "off"))
                     add(Rule("jit_enable$", "enabled", "on"))
                 }
-                Platform.N3DS -> {
-                    // Azahar (3DS) : rendu OpenGL ES 3.x natif 1×, écrans empilés (400 × 480)
-                    add(Rule("^citra_graphics_api$", "opengl", "gles", "open.*"))
-                    add(Rule("^citra_layout_option$", "default top-bottom", "top-bottom"))
-                    add(Rule("^citra_resolution_factor$", "^1x"))
-                    add(Rule("^citra_use_cpu_jit$", "enabled", "on"))
-                    add(Rule("^citra_use_hw_shader$", "enabled", "on"))
-                    add(Rule("^citra_use_shader_jit$", "enabled", "on"))
-                    add(Rule("^citra_use_disk_shader_cache$", "enabled", "on"))
-                    add(Rule("^citra_use_libretro_save_path$", "enabled", "on"))
-                    add(Rule("^citra_enable_touch_touchscreen$", "enabled", "on"))
-                    add(Rule("^citra_enable_mouse_touchscreen$", "enabled", "on"))
-                    add(Rule("^citra_swap_screen$", "disabled", "off"))
-                }
+                Platform.N3DS -> addAll(n3dsRules(settings, liveOnly = false))
                 Platform.RPGM -> {
                     add(Rule("frame_?skip$", "disabled", "off", "0"))
                     add(Rule("rgss_version$", "inherit", "auto"))
@@ -166,9 +209,7 @@ class LibretroCore(
                     add(Rule("interframe_blending$|mix_frames$", *if (c.frameBlending) arrayOf("mix_smart", "mix", "accurate", "enabled", "on") else off))
                 }
                 Platform.NDS -> add(Rule("language$", *c.ndsLanguage.coreValues))
-                Platform.N3DS -> {
-                    add(Rule("^citra_language_value$", *c.ndsLanguage.coreValues))
-                }
+                Platform.N3DS -> addAll(n3dsRules(settings, liveOnly = true))
                 Platform.RPGM -> Unit
             }
         }
@@ -196,6 +237,13 @@ class LibretroCore(
         val bit = 1 shl button.retroId
         buttonMask = if (pressed) buttonMask or bit else buttonMask and bit.inv()
         LibretroBridge.nativeSetButtons(buttonMask)
+    }
+
+    override fun setAnalog(x: Float, y: Float) {
+        if (platform != Platform.N3DS) return
+        val ix = (x.coerceIn(-1f, 1f) * 32767f).toInt()
+        val iy = (y.coerceIn(-1f, 1f) * 32767f).toInt()
+        LibretroBridge.nativeSetAnalog(ix, iy)
     }
 
     /** (x, y) en pixels dans l'image complète produite par le cœur (NDS : 256 × 384, 3DS : 400 × 480). */

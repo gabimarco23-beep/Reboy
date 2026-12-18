@@ -197,6 +197,7 @@ fun CastControllerScreen() {
             fastForward = false,
             onButton = ::onButton,
             onFastForward = { game?.toggleFastForward?.invoke() },
+            onAnalog = { x, y -> game?.setAnalog?.invoke(x, y) },
             portrait = portrait,
         )
     }

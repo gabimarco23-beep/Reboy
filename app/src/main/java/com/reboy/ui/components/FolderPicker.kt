@@ -15,6 +15,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -165,6 +168,7 @@ fun rememberGameFolderPicker(): (Platform) -> Unit {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LocalFolderBrowserDialog(
     platform: Platform,
@@ -337,24 +341,28 @@ private fun LocalFolderBrowserDialog(
             HorizontalDivider(color = ReBoyColors.Line)
             Spacer(Modifier.height(10.dp))
 
-            // Actions
-            Row(
+            // Actions (wrap proprement sur les écrans étroits pour éviter de couper le bouton principal)
+            FlowRow(
                 Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.cancel), color = ReBoyColors.Muted, maxLines = 1, softWrap = false)
-                    }
-                    TextButton(onClick = onUseAndroidPicker) {
-                        Text(stringResource(R.string.folder_access_saf_fallback), color = ReBoyColors.Muted, maxLines = 1, softWrap = false)
-                    }
+                TextButton(
+                    onClick = onDismiss,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Text(stringResource(R.string.cancel), color = ReBoyColors.Muted, maxLines = 1, softWrap = false)
                 }
-                Spacer(Modifier.width(6.dp))
+                TextButton(
+                    onClick = onUseAndroidPicker,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Text(stringResource(R.string.folder_access_saf_fallback), color = ReBoyColors.Muted, maxLines = 1, softWrap = false)
+                }
                 Button(
                     onClick = { onSelect(currentDir) },
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 ) {
                     Text(stringResource(R.string.folder_browser_use), maxLines = 1, softWrap = false)
                 }

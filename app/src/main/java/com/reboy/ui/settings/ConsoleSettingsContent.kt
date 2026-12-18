@@ -19,6 +19,13 @@ import com.reboy.core.Platform
 import com.reboy.data.BiosMode
 import com.reboy.data.ConsoleSettings
 import com.reboy.data.GameOverrides
+import com.reboy.data.N3dsAudioEmulation
+import com.reboy.data.N3dsGraphicsApi
+import com.reboy.data.N3dsRegion
+import com.reboy.data.N3dsRightAnalog
+import com.reboy.data.N3dsStereoMode
+import com.reboy.data.N3dsTextureFilter
+import com.reboy.data.N3dsTextureSampling
 import com.reboy.data.NdsLanguage
 import com.reboy.data.NdsLayout
 import com.reboy.data.ScaleMode
@@ -85,6 +92,67 @@ fun ConsoleSettingsContent(platform: Platform) {
         SectionHeader(stringResource(R.string.section_sound))
         StepperRow(stringResource(R.string.console_volume), s.volume, 0..100, step = 10, format = { "$it %" }) { v -> update { it.copy(volume = v) } }
 
+        if (platform == Platform.N3DS) {
+            SectionHeader(stringResource(R.string.n3ds_section_graphics))
+            ChoiceRow(
+                stringResource(R.string.n3ds_graphics_api),
+                N3dsGraphicsApi.entries,
+                s.n3dsGraphicsApi,
+                { stringResource(it.label()) },
+                subtitle = stringResource(R.string.n3ds_restart_hint),
+            ) { v -> update { it.copy(n3dsGraphicsApi = v) } }
+            InfoRow(
+                stringResource(R.string.n3ds_vulkan_status_title),
+                stringResource(R.string.n3ds_vulkan_status_text),
+            )
+            StepperRow(
+                stringResource(R.string.n3ds_resolution),
+                s.n3dsResolutionFactor,
+                1..4,
+                format = { "${it}× (${400 * it}×${240 * it})" },
+            ) { v -> update { it.copy(n3dsResolutionFactor = v) } }
+            ToggleRow(stringResource(R.string.n3ds_hw_shader), s.n3dsHwShader, subtitle = stringResource(R.string.n3ds_restart_hint)) { v -> update { it.copy(n3dsHwShader = v) } }
+            ToggleRow(stringResource(R.string.n3ds_shader_jit), s.n3dsShaderJit, subtitle = stringResource(R.string.n3ds_restart_hint)) { v -> update { it.copy(n3dsShaderJit = v) } }
+            ToggleRow(stringResource(R.string.n3ds_accurate_mul), s.n3dsAccurateMul, subtitle = stringResource(R.string.n3ds_accurate_mul_hint)) { v -> update { it.copy(n3dsAccurateMul = v) } }
+            ToggleRow(stringResource(R.string.n3ds_disk_shader_cache), s.n3dsDiskShaderCache, subtitle = stringResource(R.string.n3ds_disk_shader_cache_hint)) { v -> update { it.copy(n3dsDiskShaderCache = v) } }
+            ChoiceRow(stringResource(R.string.n3ds_texture_filter), N3dsTextureFilter.entries, s.n3dsTextureFilter, { stringResource(it.label()) }) { v -> update { it.copy(n3dsTextureFilter = v) } }
+            ChoiceRow(stringResource(R.string.n3ds_texture_sampling), N3dsTextureSampling.entries, s.n3dsTextureSampling, { stringResource(it.label()) }) { v -> update { it.copy(n3dsTextureSampling = v) } }
+            ToggleRow(stringResource(R.string.n3ds_custom_textures), s.n3dsCustomTextures) { v -> update { it.copy(n3dsCustomTextures = v) } }
+            ToggleRow(stringResource(R.string.n3ds_dump_textures), s.n3dsDumpTextures) { v -> update { it.copy(n3dsDumpTextures = v) } }
+
+            SectionHeader(stringResource(R.string.n3ds_section_stereo))
+            ChoiceRow(stringResource(R.string.n3ds_stereo_mode), N3dsStereoMode.entries, s.n3dsRender3d, { stringResource(it.label()) }) { v -> update { it.copy(n3dsRender3d = v) } }
+            StepperRow(stringResource(R.string.n3ds_stereo_depth), s.n3dsFactor3d, 0..100, step = 10, format = { "$it %" }) { v -> update { it.copy(n3dsFactor3d = v) } }
+
+            SectionHeader(stringResource(R.string.n3ds_section_system))
+            ToggleRow(stringResource(R.string.n3ds_cpu_jit), s.n3dsCpuJit, subtitle = stringResource(R.string.n3ds_restart_hint)) { v -> update { it.copy(n3dsCpuJit = v) } }
+            ToggleRow(stringResource(R.string.n3ds_fast_interp), s.n3dsFastInterp, subtitle = stringResource(R.string.n3ds_fast_interp_hint)) { v -> update { it.copy(n3dsFastInterp = v) } }
+            StepperRow(stringResource(R.string.n3ds_cpu_clock), s.n3dsCpuClock, 25..400, step = 25, format = { "$it %" }) { v -> update { it.copy(n3dsCpuClock = v) } }
+            ToggleRow(stringResource(R.string.n3ds_new_3ds), s.n3dsNew3ds, subtitle = stringResource(R.string.n3ds_new_3ds_hint)) { v -> update { it.copy(n3dsNew3ds = v) } }
+            ChoiceRow(stringResource(R.string.n3ds_region), N3dsRegion.entries, s.n3dsRegion, { stringResource(it.label()) }) { v -> update { it.copy(n3dsRegion = v) } }
+            ToggleRow(stringResource(R.string.n3ds_virtual_sd), s.n3dsVirtualSd, subtitle = stringResource(R.string.n3ds_restart_hint)) { v -> update { it.copy(n3dsVirtualSd = v) } }
+
+            SectionHeader(stringResource(R.string.n3ds_section_audio))
+            ChoiceRow(
+                stringResource(R.string.n3ds_audio_emulation),
+                N3dsAudioEmulation.entries,
+                s.n3dsAudioEmulation,
+                { stringResource(it.label()) },
+                subtitle = stringResource(R.string.n3ds_restart_hint),
+            ) { v -> update { it.copy(n3dsAudioEmulation = v) } }
+
+            SectionHeader(stringResource(R.string.n3ds_section_input))
+            ChoiceRow(stringResource(R.string.n3ds_right_analog), N3dsRightAnalog.entries, s.n3dsRightAnalog, { stringResource(it.label()) }) { v -> update { it.copy(n3dsRightAnalog = v) } }
+            StepperRow(stringResource(R.string.n3ds_analog_deadzone), s.n3dsAnalogDeadzone, 0..35, step = 5, format = { "$it %" }) { v -> update { it.copy(n3dsAnalogDeadzone = v) } }
+            ToggleRow(stringResource(R.string.n3ds_motion), s.n3dsMotion) { v -> update { it.copy(n3dsMotion = v) } }
+            ChoiceRow(
+                stringResource(R.string.n3ds_motion_sensitivity),
+                listOf(10, 25, 50, 75, 100, 125, 150, 200),
+                s.n3dsMotionSensitivity,
+                { "$it %" },
+            ) { v -> update { it.copy(n3dsMotionSensitivity = v) } }
+        }
+
         if (platform != Platform.RPGM && platform != Platform.N3DS) {
         SectionHeader(stringResource(R.string.bios))
         ChoiceRow(
@@ -122,6 +190,28 @@ fun GameSettingsContent(game: Game) {
         ChoiceRow(stringResource(R.string.filter), listOf<VideoFilter?>(null) + VideoFilter.entries, o.filter, { it?.let { v -> stringResource(v.label()) } ?: inherit }) { v -> update { it.copy(filter = v) } }
         if (game.platform.isDualScreen) {
             ChoiceRow(stringResource(R.string.nds_layout), listOf<NdsLayout?>(null) + NdsLayout.entries, o.ndsLayout, { it?.let { v -> stringResource(v.label()) } ?: inherit }) { v -> update { it.copy(ndsLayout = v) } }
+        }
+        if (game.platform == Platform.N3DS) {
+            ChoiceRow(
+                stringResource(R.string.n3ds_graphics_api),
+                listOf<N3dsGraphicsApi?>(null) + N3dsGraphicsApi.entries,
+                o.n3dsGraphicsApi,
+                { it?.let { v -> stringResource(v.label()) } ?: inherit },
+                subtitle = stringResource(R.string.n3ds_restart_hint),
+            ) { v -> update { it.copy(n3dsGraphicsApi = v) } }
+            ChoiceRow(
+                stringResource(R.string.n3ds_resolution),
+                listOf<Int?>(null, 1, 2, 3, 4),
+                o.n3dsResolutionFactor,
+                { it?.let { r -> "${r}× (${400 * r}×${240 * r})" } ?: inherit },
+                subtitle = stringResource(R.string.n3ds_restart_hint),
+            ) { v -> update { it.copy(n3dsResolutionFactor = v) } }
+            ChoiceRow(
+                stringResource(R.string.n3ds_cpu_clock),
+                listOf<Int?>(null, 50, 75, 100, 125, 150, 200, 300, 400),
+                o.n3dsCpuClock,
+                { it?.let { c -> "$c %" } ?: inherit },
+            ) { v -> update { it.copy(n3dsCpuClock = v) } }
         }
 
         SectionHeader(stringResource(R.string.section_sound))

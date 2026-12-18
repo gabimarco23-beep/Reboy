@@ -91,14 +91,20 @@ object N3dsTitleId {
         return "%08x".format(low)
     }
 
-    /** En-tête minimal `00000001.metadata` attendu par Azahar pour reconnaître une archive de sauvegarde. */
+    /** En-tête minimal `00000001.metadata` (16 octets) attendu par Azahar pour reconnaître une archive de sauvegarde. */
     fun ensureMetadata(titleDir: File) {
         val meta = File(titleDir.parentFile, "00000001.metadata")
         if (!meta.exists()) {
-            // 0x20 octets : format savegame standard 3DS reconnu par Azahar (reconstruit si nécessaire)
             runCatching {
                 meta.parentFile?.mkdirs()
-                meta.writeBytes(ByteArray(0x20))
+                meta.writeBytes(
+                    byteArrayOf(
+                        0x00, 0x00, 0x04, 0x00,
+                        0x01, 0x00, 0x00, 0x00,
+                        0x01, 0x00, 0x00, 0x00,
+                        0x01, 0x00, 0x00, 0x00,
+                    ),
+                )
             }
         }
     }

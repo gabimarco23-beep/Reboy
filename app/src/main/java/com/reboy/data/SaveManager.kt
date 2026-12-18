@@ -173,7 +173,10 @@ class SaveManager(context: Context) {
             if (!tmp.renameTo(target)) { legacy.copyTo(target, overwrite = true); tmp.delete() }
             N3dsTitleId.ensureMetadata(dataDir)
             legacy.renameTo(File(legacy.path + ".migrated"))
+            android.util.Log.i("ReBoySave", "Sauvegarde 3DS migrée : ${legacy.name} -> ${target.path}")
             true
+        }.onFailure {
+            android.util.Log.e("ReBoySave", "Échec migration 3DS ${legacy.name} : ${it.message}")
         }.getOrDefault(false)
     }
 

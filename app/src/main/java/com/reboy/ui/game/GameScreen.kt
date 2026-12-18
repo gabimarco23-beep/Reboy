@@ -75,6 +75,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.reboy.R
 import com.reboy.core.EmuButton
 import com.reboy.core.Game
+import com.reboy.core.Profile
 import com.reboy.data.ConsoleSettings
 import com.reboy.data.EffectiveSettings
 import com.reboy.data.GameOverrides
@@ -103,20 +104,30 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** Écran de jeu : attend que le jeu et les réglages soient lus, puis lance la partie. */
+private data class InitialSessionData(
+    val general: GeneralSettings,
+    val console: ConsoleSettings,
+    val overrides: GameOverrides,
+    val profile: Profile,
+)
+
+/** Écran de jeu : attend que le jeu, les réglages et le vrai profil soient lus, puis lance la partie. */
 @Composable
 fun GameScreen(gameId: String, onExit: () -> Unit) {
     val app = rememberApp()
     val games by app.library.games.collectAsStateWithLifecycle()
     val game = games.firstOrNull { it.id == gameId }
-    var initial by remember(gameId) { mutableStateOf<Triple<GeneralSettings, ConsoleSettings, GameOverrides>?>(null) }
+    var initial by remember(gameId) { mutableStateOf<InitialSessionData?>(null) }
     LaunchedEffect(game?.id) {
         val g = game ?: return@LaunchedEffect
-        initial = Triple(
-            app.settings.general.first(),
-            app.settings.console(g.platform).first(),
-            app.settings.game(g.id).first(),
-        )
+        val gen = app.settings.general.first()
+        val con = app.settings.console(g.platform).first()
+        val ov = app.settings.game(g.id).first()
+        val profiles = app.settings.profiles.first()
+        val prof = profiles.firstOrNull { it.id == gen.activeProfileId }
+            ?: profiles.firstOrNull()
+            ?: Profile(Profile.DEFAULT_ID, "Joueur 1")
+        initial = InitialSessionData(gen, con, ov, prof)
     }
     if (game == null || initial == null) {
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -124,8 +135,8 @@ fun GameScreen(gameId: String, onExit: () -> Unit) {
         }
         return
     }
-    val (g0, c0, o0) = initial!!
-    GameSession(game, g0, c0, o0, onExit)
+    val init = initial!!
+    GameSession(game, init.general, init.console, init.overrides, init.profile, onExit)
 }
 
 @Composable
@@ -134,13 +145,13 @@ private fun GameSession(
     initialGeneral: GeneralSettings,
     initialConsole: ConsoleSettings,
     initialOverrides: GameOverrides,
+    profile: Profile,
     onExit: () -> Unit,
 ) {
     val app = rememberApp()
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    val profile = rememberActiveProfile()
     val platform = game.platform
 
     val general by app.settings.general.collectAsStateWithLifecycle(initialGeneral)

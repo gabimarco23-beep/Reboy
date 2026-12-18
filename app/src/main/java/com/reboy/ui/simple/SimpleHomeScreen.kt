@@ -108,6 +108,11 @@ import com.reboy.ui.components.reboyFocus
 import com.reboy.ui.navigation.rememberApp
 import com.reboy.ui.theme.PixelTitle
 import com.reboy.ui.theme.ReBoyColors
+import com.reboy.update.UpdateManager
+import com.reboy.update.UpdateState
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.material.icons.filled.SystemUpdate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -130,6 +135,13 @@ fun SimpleHomeScreen(
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf<Platform?>(null) }
+    val updateState by UpdateManager.state.collectAsStateWithLifecycle()
+    val availInfo = when (val us = updateState) {
+        is UpdateState.Available -> us.info
+        is UpdateState.ReadyToInstall -> us.info
+        is UpdateState.Failed -> us.info
+        else -> null
+    }
     var selected by remember { mutableStateOf<Game?>(null) }
 
     val addFolder = rememberGameFolderPicker()
@@ -180,6 +192,42 @@ fun SimpleHomeScreen(
                 item(key = "scan", span = { GridItemSpan(maxLineSpan) }) {
                     AnimatedVisibility(scanning, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                         LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = Color.White, trackColor = ReBoyColors.Line)
+                    }
+                }
+                if (availInfo != null) {
+                    item(key = "update_banner", span = { GridItemSpan(maxLineSpan) }) {
+                        val ctx = LocalContext.current
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF1D2A3A), RoundedCornerShape(14.dp))
+                                .border(1.dp, Color(0xFF42A5F5).copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                                .clickable { UpdateManager.showPrompt() }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(Icons.Filled.SystemUpdate, null, tint = Color(0xFF80D8FF))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.update_available_title) + " (${availInfo.versionName})",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    stringResource(R.string.update_open_github),
+                                    color = Color(0xFF80D8FF),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.clickable {
+                                        runCatching {
+                                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdateManager.releasePageUrl())))
+                                        }
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
                 item(key = "hello", span = { GridItemSpan(maxLineSpan) }) {

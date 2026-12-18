@@ -1,0 +1,156 @@
+name: Compiler le moteur RPG Maker (mkxp-z)
+
+# Le serveur libretro ne fournit pas mkxp-z pour Android : on le compile ici une fois, depuis
+# la branche « libretro » de mkxp-z (même recette que le projet, voir son autobuild.yml),
+# et on range les .so dans la version GitHub « moteur-mkxp-z ».
+# scripts/fetch-cores.sh les récupère ensuite à chaque compilation de l'APK.
+# À relancer à la main (onglet Actions) pour mettre le moteur à jour.
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/mkxp-z.yml']
+
+permissions:
+  contents: write
+
+env:
+  MKXPZ_REPO: white-axe/mkxp-z
+  MKXPZ_REF: 4ab4c18d2db432a1e35ed2b3fc487d5d4537c5a7
+  RELEASE_TAG: moteur-mkxp-z
+
+jobs:
+  sandbox:
+    name: Partie commune (Ruby en WebAssembly)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.MKXPZ_REPO }}
+          ref: ${{ env.MKXPZ_REF }}
+
+      - name: Outils
+        run: |
+          sudo apt update
+          sudo apt install -y binaryen ccache cmake diffutils git make meson ruby universal-ctags gcc g++ curl
+
+      - name: WASI SDK
+        run: |
+          curl --retry 5 -Lo "$RUNNER_TEMP/wasi-sdk.tar.gz" https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/wasi-sdk-30.0-x86_64-linux.tar.gz
+          mkdir "$RUNNER_TEMP/wasi-sdk"
+          tar -xzf "$RUNNER_TEMP/wasi-sdk.tar.gz" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
+
+      - name: Compiler
+        run: |
+          meson setup --prefix "$(pwd)/build-sandbox" --buildtype release -Dlibretro=true -Dsandbox_only=true -Dwasi_sdk_path="$RUNNER_TEMP/wasi-sdk" build
+          ninja -C build
+          meson install -C build --no-rebuild --tags mkxp-z-sandbox
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sandbox
+          path: build-sandbox
+
+  android:
+    name: Android ${{ matrix.abi }}
+    needs: sandbox
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            arch_llvm: aarch64-linux-android21
+            arch_cmake: aarch64
+            cpu_family: aarch64
+            cpu: aarch64
+          - abi: armeabi-v7a
+            arch_llvm: armv7a-linux-androideabi24
+            arch_cmake: armv7-a
+            cpu_family: arm
+            cpu: armv7
+    steps:
+      - name: Outils
+        run: |
+          sudo apt update
+          sudo apt install -y cmake git meson gcc g++
+
+      - id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r29
+          add-to-path: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.MKXPZ_REPO }}
+          ref: ${{ env.MKXPZ_REF }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: sandbox
+          path: build-sandbox
+
+      - name: Compiler
+        run: |
+          TC="${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          cat > "$RUNNER_TEMP/cross.toml" << EOF
+          [binaries]
+          c = ['$TC/clang', '--target=${{ matrix.arch_llvm }}']
+          cpp = ['$TC/clang++', '--target=${{ matrix.arch_llvm }}']
+          ar = '$TC/llvm-ar'
+          strip = '$TC/llvm-strip'
+          cmake = 'cmake'
+          [host_machine]
+          system = 'android'
+          cpu_family = '${{ matrix.cpu_family }}'
+          cpu = '${{ matrix.cpu }}'
+          endian = 'little'
+          [cmake]
+          CMAKE_SYSTEM_PROCESSOR = '${{ matrix.arch_cmake }}'
+          EOF
+          sed -i 's/^          //' "$RUNNER_TEMP/cross.toml"
+          meson setup --prefix "$(pwd)/build/artifact" --cross-file "$RUNNER_TEMP/cross.toml" --buildtype release \
+            -Dstrip=true -Db_lto=true -Dlibretro=true -Dlibretro_save_states=true -Dsandbox_path=build-sandbox build
+          ninja -C build
+          meson install -C build --no-rebuild --tags mkxp-z
+
+      - name: Préparer le fichier
+        run: |
+          TC="${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir out
+          SO=$(find build/artifact -name '*.so' | head -1)
+          test -n "$SO"
+          cp "$SO" "out/mkxp-z_libretro_${{ matrix.abi }}.so"
+          "$TC/llvm-readelf" -d "out/mkxp-z_libretro_${{ matrix.abi }}.so" | grep NEEDED
+          # Si le moteur dépend de la bibliothèque C++ partagée, on la livre avec
+          if "$TC/llvm-readelf" -d "out/mkxp-z_libretro_${{ matrix.abi }}.so" | grep -q libc++_shared; then
+            case "${{ matrix.abi }}" in arm64-v8a) T=aarch64-linux-android ;; *) T=arm-linux-androideabi ;; esac
+            cp "${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$T/libc++_shared.so" "out/libc++_shared_${{ matrix.abi }}.so"
+          fi
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mkxp-z-${{ matrix.abi }}
+          path: out
+
+  publish:
+    name: Publier dans « moteur-mkxp-z »
+    needs: android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mkxp-z-*
+          path: out
+          merge-multiple: true
+      - name: Version GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la out
+          gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create "$RELEASE_TAG" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "Moteur RPG Maker mkxp-z pour Android" \
+            --notes "Cœur libretro mkxp-z (GPL-2.0) compilé depuis $MKXPZ_REPO@${MKXPZ_REF::7}. Récupéré automatiquement par scripts/fetch-cores.sh."

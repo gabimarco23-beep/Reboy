@@ -43,7 +43,7 @@ class RemoteSession(
 ) {
     /** En jeu : tout l'écran (GBA, GBC) ou l'écran du haut (NDS, l'écran tactile reste sur le téléphone). */
     constructor(platform: Platform, gameTitle: String, onPcButton: (EmuButton, Boolean) -> Unit) : this(
-        kind = when (platform) { Platform.GBA -> 0; Platform.GBC -> 1; Platform.NDS -> 2 },
+        kind = when (platform) { Platform.GBA -> 0; Platform.GBC -> 1; Platform.NDS, Platform.N3DS -> 2; Platform.RPGM -> 0 },
         width = platform.frameWidth,
         height = if (platform.isDualScreen) platform.frameHeight / 2 else platform.frameHeight,
         gameTitle = gameTitle,

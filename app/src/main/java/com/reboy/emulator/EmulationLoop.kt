@@ -13,11 +13,13 @@ class EmulationLoop(
     private val frame: FrameBuffer,
     private val audio: AudioOutput?,
     /** Appelé à chaque nouvelle image (sur le fil d'émulation). */
-    private val onFrame: (IntArray) -> Unit,
+    private val onFrame: (IntArray, Int, Int) -> Unit,
 ) {
     @Volatile var paused = true
     @Volatile var fastForward = false
     @Volatile var fastForwardSpeed = 3
+    @Volatile var desiredWidth = frame.width
+    @Volatile var desiredHeight = frame.height
 
     /** Copie du son de chaque image (mode ReBoy Remote : le son part aussi vers le PC). */
     @Volatile var onAudio: ((ShortArray) -> Unit)? = null
@@ -38,6 +40,12 @@ class EmulationLoop(
         }
     }
 
+    /** Signale immédiatement l'arrêt sans bloquer le fil de l'interface. */
+    fun requestStop() {
+        running = false
+        paused = true
+    }
+
     /** Arrête le fil et attend qu'il ait fini l'image en cours. */
     fun stop() {
         running = false
@@ -51,7 +59,6 @@ class EmulationLoop(
     }
 
     private fun loop() {
-        val frameNs = (1_000_000_000.0 / core.fps.coerceIn(30.0, 120.0)).toLong()
         var next = System.nanoTime()
         var secondStart = next
         var frames = 0
@@ -64,8 +71,13 @@ class EmulationLoop(
             val ff = fastForward
             if (ff) repeat(fastForwardSpeed.coerceIn(2, 10) - 1) { core.runFrameNoCopy(frame) }
             synchronized(frame) {
+                val dw = desiredWidth
+                val dh = desiredHeight
+                if (dw > 0 && dh > 0 && (dw != frame.width || dh != frame.height)) {
+                    frame.resize(dw, dh)
+                }
                 core.runFrame(frame)
-                onFrame(frame.pixels)
+                onFrame(frame.pixels, frame.width, frame.height)
             }
             val samples = core.drainAudio()
             if (!ff && samples != null) onAudio?.invoke(samples)
@@ -76,8 +88,9 @@ class EmulationLoop(
             if (now - secondStart >= 1_000_000_000L) {
                 fps = frames; frames = 0; secondStart = now
             }
-            // Horloge de secours : jamais plus vite que la console (et rattrapage limité si on est en retard)
-            next += frameNs
+            // Horloge de secours : jamais plus vite que la console (et rattrapage limité si on est en retard).
+            // La cadence est relue à chaque image : un jeu RPG Maker peut la changer en cours de partie.
+            next += (1_000_000_000.0 / core.fps.coerceIn(20.0, 120.0)).toLong()
             val wait = next - System.nanoTime()
             if (wait > 0) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt())
             else if (wait < -100_000_000L) next = System.nanoTime()

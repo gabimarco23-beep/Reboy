@@ -11,3 +11,4 @@
 *.apk
 *.keystore
 app/src/main/jniLibs/
+app/src/main/cpp/third_party/

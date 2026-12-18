@@ -298,4 +298,117 @@ D-pad: move · A: confirm · B: back</string>
     <string name="cast_hint_game">The game is showing on the PC.
 The menu button at the top opens the game menu.</string>
     <string name="cast_touch_screen">DS touch screen</string>
+    <string name="rpgm_copying">Preparing the game (first launch only): %1$d %% (%2$d / %3$d MB)\nKeep ReBoy open and the screen on.</string>
+
+    <!-- Built-in folder browser -->
+    <string name="folder_access_title">Access phone folders</string>
+    <string name="folder_access_text">ReBoy can browse your folders directly, bypassing the Android picker (which may fail on some Android 17 / One UI 9.0 builds).\n\nIf the toggle is blocked on Android 13+: Settings → Apps → ReBoy → ⋮ → Allow restricted settings.</string>
+    <string name="folder_access_grant">Allow</string>
+    <string name="folder_access_saf_fallback">Android picker</string>
+    <string name="folder_browser_title">%1$s games folder</string>
+    <string name="folder_browser_internal">Internal storage</string>
+    <string name="folder_browser_use">Use this folder</string>
+    <string name="folder_browser_rpgm_found">Game.ini found in this folder</string>
+    <plurals name="folder_browser_games_here">
+        <item quantity="one">%1$d game found directly here</item>
+        <item quantity="many">%1$d games found directly here</item>
+        <item quantity="other">%1$d games found directly here</item>
+    </plurals>
+    <string name="folder_browser_no_subfolders">No subfolders</string>
+    <string name="folder_browser_unreadable">Cannot read this folder</string>
+
+    <!-- Nintendo 3DS settings (Azahar) -->
+    <string name="n3ds_section_graphics">3DS Graphics (Azahar)</string>
+    <string name="n3ds_graphics_api">Graphics API</string>
+    <string name="n3ds_api_opengl">OpenGL ES 3.2</string>
+    <string name="n3ds_api_vulkan">Vulkan</string>
+    <string name="n3ds_api_software">Software (slow)</string>
+    <string name="n3ds_driver_title">Vulkan GPU driver</string>
+    <string name="n3ds_driver_system">System driver</string>
+    <string name="n3ds_driver_system_hint">Default Vulkan driver provided by Android / vendor</string>
+    <string name="n3ds_driver_vulkan_only">Active only when Graphics API is set to Vulkan</string>
+    <string name="n3ds_driver_import">Import Turnip driver (.zip)</string>
+    <string name="n3ds_driver_import_hint">Loads a custom Mesa Turnip driver via libadrenotools (enables Vulkan)</string>
+    <string name="n3ds_driver_import_ok">Driver imported: %1$s</string>
+    <string name="n3ds_driver_import_failed">Import failed: %1$s</string>
+    <string name="n3ds_driver_delete">Delete active driver</string>
+    <string name="n3ds_restart_hint">Takes effect on next launch</string>
+    <string name="n3ds_resolution">Internal resolution</string>
+    <string name="n3ds_hw_shader">Hardware shaders (GPU)</string>
+    <string name="n3ds_shader_jit">Shader JIT compilation</string>
+    <string name="n3ds_accurate_mul">Accurate shader multiplication</string>
+    <string name="n3ds_accurate_mul_hint">More accurate, may be slightly slower</string>
+    <string name="n3ds_disk_shader_cache">Disk shader cache</string>
+    <string name="n3ds_disk_shader_cache_hint">Reduces stuttering after first run</string>
+    <string name="n3ds_texture_filter">Texture filter</string>
+    <string name="n3ds_tex_filter_none">None</string>
+    <string name="n3ds_tex_filter_anime4k">Anime4K</string>
+    <string name="n3ds_tex_filter_bicubic">Bicubic</string>
+    <string name="n3ds_tex_filter_scaleforce">ScaleForce</string>
+    <string name="n3ds_tex_filter_xbrz">xBRZ</string>
+    <string name="n3ds_tex_filter_mmpx">MMPX</string>
+    <string name="n3ds_texture_sampling">Texture sampling</string>
+    <string name="n3ds_tex_sampling_game">Game controlled</string>
+    <string name="n3ds_tex_sampling_nearest">Nearest neighbor</string>
+    <string name="n3ds_tex_sampling_linear">Linear</string>
+    <string name="n3ds_custom_textures">Custom textures</string>
+    <string name="n3ds_dump_textures">Dump game textures</string>
+
+    <string name="n3ds_section_stereo">Stereoscopic 3D</string>
+    <string name="n3ds_stereo_mode">3D mode</string>
+    <string name="n3ds_stereo_off">Off (2D)</string>
+    <string name="n3ds_stereo_sbs">Side by Side</string>
+    <string name="n3ds_stereo_sbs_full">Side by Side (Full)</string>
+    <string name="n3ds_stereo_anaglyph">Anaglyph (Red/Cyan)</string>
+    <string name="n3ds_stereo_interlaced">Interlaced</string>
+    <string name="n3ds_stereo_rev_interlaced">Reverse Interlaced</string>
+    <string name="n3ds_stereo_cardboard">Cardboard VR</string>
+    <string name="n3ds_stereo_depth">3D depth</string>
+
+    <string name="n3ds_section_system">3DS CPU &amp; System</string>
+    <string name="n3ds_cpu_jit">CPU JIT (ARM)</string>
+    <string name="n3ds_fast_interp">Fast interpreter</string>
+    <string name="n3ds_fast_interp_hint">Used when CPU JIT is disabled (restart required)</string>
+    <string name="n3ds_cpu_clock">Emulated CPU clock</string>
+    <string name="n3ds_new_3ds">New 3DS mode</string>
+    <string name="n3ds_new_3ds_hint">Extra CPU power and RAM (restart required)</string>
+    <string name="n3ds_region">System region</string>
+    <string name="n3ds_region_europe">Europe</string>
+    <string name="n3ds_region_usa">USA</string>
+    <string name="n3ds_region_japan">Japan</string>
+    <string name="n3ds_region_australia">Australia</string>
+    <string name="n3ds_region_china">China</string>
+    <string name="n3ds_region_korea">Korea</string>
+    <string name="n3ds_region_taiwan">Taiwan</string>
+    <string name="n3ds_virtual_sd">Virtual SD card</string>
+
+    <string name="n3ds_section_audio">3DS Audio</string>
+    <string name="n3ds_audio_emulation">Audio emulation</string>
+    <string name="n3ds_audio_hle">HLE (Fast)</string>
+    <string name="n3ds_audio_lle">LLE (Accurate)</string>
+    <string name="n3ds_audio_lle_mt">LLE Multithreaded</string>
+
+    <string name="n3ds_section_input">Advanced 3DS Controls</string>
+    <string name="n3ds_right_analog">Right analog function</string>
+    <string name="n3ds_analog_both">C-Stick and touch</string>
+    <string name="n3ds_analog_cstick">C-Stick only</string>
+    <string name="n3ds_analog_touch">Touch pointer</string>
+    <string name="n3ds_analog_deadzone">Analog deadzone</string>
+    <string name="n3ds_motion">Gyroscope / accelerometer</string>
+    <string name="n3ds_motion_sensitivity">Motion sensitivity</string>
+    <string name="filter_anime4k">Anime4K</string>
+    <string name="pad_skin">Button skin</string>
+    <string name="pad_skin_azahar">Azahar 3D</string>
+    <string name="pad_skin_glass">Frosted glass</string>
+    <string name="pad_skin_retro">Classic retro</string>
+    <string name="pad_skin_neon">Neon</string>
+    <string name="pad_skin_minimal">Minimal</string>
+    <string name="n3ds_import_sdmc">Import Azahar sdmc folder</string>
+    <string name="n3ds_import_sdmc_hint">Brings over your title/…/main and extdata saves from Azahar</string>
+    <string name="n3ds_import_sdmc_ok">%1$d sdmc files imported</string>
+    <string name="n3ds_import_sdmc_failed">Invalid sdmc folder (Nintendo 3DS not found)</string>
+    <string name="rpgm_keyboard">Keyboard</string>
+    <string name="rpgm_keyboard_hint">Type text then tap Send</string>
+    <string name="rpgm_keyboard_send">Send</string>
+    <string name="rpgm_keyboard_placeholder">Character name…</string>
 </resources>

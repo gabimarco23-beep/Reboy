@@ -65,6 +65,9 @@ ReBoy embarque des cœurs **libretro** (le format commun des émulateurs de Retr
 | GBA | mGBA | MPL-2.0 | https://github.com/libretro/mgba |
 | GBC | SameBoy (sinon mGBA) | MIT | https://github.com/libretro/SameBoy |
 | NDS | melonDS DS (sinon melonDS) | GPL-3.0 | https://github.com/JesseTG/melonds-ds |
+| RPG Maker XP/VX/VX Ace | mkxp-z | GPL-2.0 | https://github.com/mkxp-z/mkxp-z |
+
+**Fan games RPG Maker** (Pokémon Essentials : Solar Eclipse, Insurgence…) : ajoute dans la catégorie « RPG Maker » le dossier qui contient tes jeux. Chaque dossier avec un `Game.ini` devient un jeu (le `.exe` ne sert pas). Au premier lancement, le jeu est recopié une fois dans `Android/data/com.reboy.emulator/files/rpgmaker/` car mkxp-z lit de vrais fichiers ; les sauvegardes vont dans `saves/rpgm/<jeu - profil>/`. mkxp-z dessine en OpenGL ES : le frontal crée un contexte EGL hors écran et relit l'image.
 
 Les réglages de ReBoy (BIOS, correction des couleurs, anti-scintillement, langue NDS…) sont traduits en options du cœur dans `LibretroCore.kt`. L'image est affichée par `GameRenderer.kt` (OpenGL ES 2) qui applique les filtres graphiques.
 

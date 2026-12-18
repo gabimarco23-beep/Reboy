@@ -92,6 +92,8 @@ class CoverFetcher(context: Context, private val library: LibraryRepository, pri
     private fun systemsFor(game: Game): List<String> = when (game.platform) {
         Platform.GBA -> listOf("Nintendo - Game Boy Advance")
         Platform.NDS -> listOf("Nintendo - Nintendo DS")
+        Platform.N3DS -> listOf("Nintendo - Nintendo 3DS")
+        Platform.RPGM -> emptyList() // fan games : pas de catalogue de jaquettes, le joueur en choisit une
         Platform.GBC -> if (game.fileName.endsWith(".gb", ignoreCase = true)) {
             listOf("Nintendo - Game Boy", "Nintendo - Game Boy Color")
         } else {
@@ -205,7 +207,12 @@ class CoverFetcher(context: Context, private val library: LibraryRepository, pri
     private class NdsBanner(val title: String?, val icon: Bitmap?)
 
     private fun readNdsBanner(game: Game): NdsBanner? = runCatching {
-        appContext.contentResolver.openInputStream(game.uri)?.use { input ->
+        val stream = if (game.uri.scheme == "file") {
+            game.uri.path?.let { java.io.File(it).inputStream() }
+        } else {
+            appContext.contentResolver.openInputStream(game.uri)
+        }
+        stream?.use { input ->
             val header = input.readExactly(0x200) ?: return@use null
             val offset = (header[0x68].toInt() and 0xFF) or ((header[0x69].toInt() and 0xFF) shl 8) or
                 ((header[0x6A].toInt() and 0xFF) shl 16) or ((header[0x6B].toInt() and 0xFF) shl 24)

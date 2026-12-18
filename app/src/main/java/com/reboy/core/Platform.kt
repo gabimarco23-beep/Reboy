@@ -28,7 +28,8 @@ enum class EmuButton {
 private val DPAD = listOf(EmuButton.UP, EmuButton.DOWN, EmuButton.LEFT, EmuButton.RIGHT)
 
 /**
- * Les trois consoles de ReBoy.
+ * Les consoles de ReBoy, plus les fan games RPG Maker XP/VX/VX Ace (Pokémon Essentials…).
+ * Pour [RPGM], un « jeu » est un dossier contenant Game.ini (le .exe Windows n'est pas utilisé).
  * [plannedEngine] = moteur prévu, branché plus tard via [com.reboy.emulator.CoreRegistry].
  */
 enum class Platform(
@@ -58,15 +59,39 @@ enum class Platform(
             EmuButton.L, EmuButton.R, EmuButton.START, EmuButton.SELECT,
         ),
         frameWidth = 256, frameHeight = 384, plannedEngine = "melonDS",
+    ),
+    N3DS(
+        id = "3ds", displayName = "3DS",
+        extensions = setOf("3ds", "cci", "cxi", "3dsx", "app", "z3ds", "zcci", "zcxi"),
+        buttons = DPAD + listOf(
+            EmuButton.A, EmuButton.B, EmuButton.X, EmuButton.Y,
+            EmuButton.L, EmuButton.R, EmuButton.START, EmuButton.SELECT,
+        ),
+        // Azahar en mode Top-Bottom : haut 400 × 240, bas 320 × 240 centré (400 × 480)
+        frameWidth = 400, frameHeight = 480, plannedEngine = "Azahar",
+    ),
+    RPGM(
+        id = "rpgm", displayName = "RPG Maker", extensions = setOf("ini"),
+        buttons = DPAD + listOf(
+            EmuButton.A, EmuButton.B, EmuButton.X, EmuButton.Y,
+            EmuButton.L, EmuButton.R, EmuButton.START, EmuButton.SELECT,
+        ),
+        // RPG Maker XP : 640 × 480 (VX / VX Ace : 544 × 416, centré dans la même image)
+        frameWidth = 640, frameHeight = 480, plannedEngine = "mkxp-z",
     );
 
-    val isDualScreen: Boolean get() = this == NDS
+    val isDualScreen: Boolean get() = this == NDS || this == N3DS
 
     companion object {
+        const val RPGM_MARKER = "Game.ini"
+
         fun fromId(id: String?): Platform? = entries.firstOrNull { it.id == id }
 
         fun forFileName(name: String): Platform? {
+            // Un jeu RPG Maker se reconnaît à son Game.ini (les autres .ini ne sont pas des jeux)
+            if (name.equals(RPGM_MARKER, ignoreCase = true)) return RPGM
             val ext = name.substringAfterLast('.', "").lowercase()
+            if (ext == "ini") return null
             return entries.firstOrNull { ext in it.extensions }
         }
     }

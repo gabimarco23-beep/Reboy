@@ -22,15 +22,19 @@ import javax.microedition.khronos.opengles.GL10
  *
  * L'image arrive du fil d'émulation via [submit] ; le dessin se fait sur le fil OpenGL.
  */
-class GameRenderer(private val texWidth: Int, private val texHeight: Int) : GLSurfaceView.Renderer {
+class GameRenderer(initialWidth: Int, initialHeight: Int) : GLSurfaceView.Renderer {
 
     @Volatile var parts: List<ScreenPart> = emptyList()
     @Volatile var filter: VideoFilter = VideoFilter.SHARP
     var view: GLSurfaceView? = null
 
     private val lock = Any()
-    private val pixels: IntBuffer = ByteBuffer.allocateDirect(texWidth * texHeight * 4).order(ByteOrder.nativeOrder()).asIntBuffer()
+    @Volatile private var texWidth = initialWidth
+    @Volatile private var texHeight = initialHeight
+    private var pixels: IntBuffer = ByteBuffer.allocateDirect(initialWidth * initialHeight * 4).order(ByteOrder.nativeOrder()).asIntBuffer()
     private var dirty = false
+    private var resizeNeeded = false
+    private val quadArray = FloatArray(16)
 
     private var texture = 0
     private var viewW = 1
@@ -38,11 +42,19 @@ class GameRenderer(private val texWidth: Int, private val texHeight: Int) : GLSu
     private val programs = mutableMapOf<VideoFilter, Program>()
     private val quad: FloatBuffer = ByteBuffer.allocateDirect(4 * 4 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
 
-    /** Nouvelle image (ARGB, texWidth × texHeight), appelé par le fil d'émulation. */
-    fun submit(argb: IntArray) {
+    /** Nouvelle image (ARGB, width × height), appelé par le fil d'émulation. */
+    fun submit(argb: IntArray, width: Int = texWidth, height: Int = texHeight) {
+        val count = width * height
+        if (count <= 0 || count > argb.size) return
         synchronized(lock) {
+            if (width != texWidth || height != texHeight) {
+                texWidth = width
+                texHeight = height
+                pixels = ByteBuffer.allocateDirect(count * 4).order(ByteOrder.nativeOrder()).asIntBuffer()
+                resizeNeeded = true
+            }
             pixels.position(0)
-            pixels.put(argb, 0, texWidth * texHeight)
+            pixels.put(argb, 0, count)
             pixels.position(0)
             dirty = true
         }
@@ -76,9 +88,18 @@ class GameRenderer(private val texWidth: Int, private val texHeight: Int) : GLSu
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        val tw: Int
+        val th: Int
         synchronized(lock) {
+            tw = texWidth
+            th = texHeight
             if (dirty) {
-                GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, texWidth, texHeight, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
+                if (resizeNeeded) {
+                    GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, tw, th, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
+                    resizeNeeded = false
+                } else {
+                    GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, tw, th, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
+                }
                 dirty = false
             }
         }
@@ -88,7 +109,7 @@ class GameRenderer(private val texWidth: Int, private val texHeight: Int) : GLSu
             ?: return
         GLES20.glUseProgram(program.id)
         GLES20.glUniform1i(program.uTex, 0)
-        GLES20.glUniform2f(program.uTexSize, texWidth.toFloat(), texHeight.toFloat())
+        GLES20.glUniform2f(program.uTexSize, tw.toFloat(), th.toFloat())
 
         for (p in parts) {
             // Zone à l'écran (pixels) → coordonnées OpenGL (-1..1, y vers le haut)
@@ -96,12 +117,16 @@ class GameRenderer(private val texWidth: Int, private val texHeight: Int) : GLSu
             val x1 = p.dst.right / viewW * 2f - 1f
             val y0 = 1f - p.dst.top / viewH * 2f
             val y1 = 1f - p.dst.bottom / viewH * 2f
-            val u0 = p.src.left / texWidth
-            val u1 = p.src.right / texWidth
-            val v0 = p.src.top / texHeight
-            val v1 = p.src.bottom / texHeight
+            val u0 = p.src.left / tw
+            val u1 = p.src.right / tw
+            val v0 = p.src.top / th
+            val v1 = p.src.bottom / th
+            quadArray[0] = x0; quadArray[1] = y0; quadArray[2] = u0; quadArray[3] = v0
+            quadArray[4] = x1; quadArray[5] = y0; quadArray[6] = u1; quadArray[7] = v0
+            quadArray[8] = x0; quadArray[9] = y1; quadArray[10] = u0; quadArray[11] = v1
+            quadArray[12] = x1; quadArray[13] = y1; quadArray[14] = u1; quadArray[15] = v1
             quad.position(0)
-            quad.put(floatArrayOf(x0, y0, u0, v0, x1, y0, u1, v0, x0, y1, u0, v1, x1, y1, u1, v1))
+            quad.put(quadArray)
             quad.position(0)
             GLES20.glVertexAttribPointer(program.aPos, 2, GLES20.GL_FLOAT, false, 16, quad)
             GLES20.glEnableVertexAttribArray(program.aPos)
@@ -177,6 +202,41 @@ void main() {
 }
 """
 
+        /** Anime4K-Lite : affine les contours (Sobel + push de luminance adaptatif) tout en gardant 60 FPS. */
+        private const val ANIME4K = """
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+void main() {
+    vec2 t = vUv * uTexSize;
+    vec3 c  = at(t);
+    vec3 n  = at(t + vec2(0.0, -0.75));
+    vec3 s  = at(t + vec2(0.0,  0.75));
+    vec3 e  = at(t + vec2( 0.75, 0.0));
+    vec3 w  = at(t + vec2(-0.75, 0.0));
+    vec3 nw = at(t + vec2(-0.75, -0.75));
+    vec3 ne = at(t + vec2( 0.75, -0.75));
+    vec3 sw = at(t + vec2(-0.75,  0.75));
+    vec3 se = at(t + vec2( 0.75,  0.75));
+
+    float lc = luma(c);
+    float ln = luma(n), ls = luma(s), le = luma(e), lw = luma(w);
+    float gx = abs((luma(ne) + 2.0 * le + luma(se)) - (luma(nw) + 2.0 * lw + luma(sw)));
+    float gy = abs((luma(sw) + 2.0 * ls + luma(se)) - (luma(nw) + 2.0 * ln + luma(ne)));
+    float edge = clamp(sqrt(gx * gx + gy * gy) * 2.0, 0.0, 1.0);
+
+    vec3 blur = (n + s + e + w + 0.5 * (nw + ne + sw + se)) / 6.0;
+    vec3 minC = min(c, min(min(n, s), min(e, w)));
+    vec3 maxC = max(c, max(max(n, s), max(e, w)));
+    vec3 sharpened = clamp(c + (c - blur) * mix(0.45, 1.35, edge), minC, maxC);
+
+    // Affinage des traits sombres (style Anime4K)
+    float lMin = min(lc, min(min(ln, ls), min(le, lw)));
+    float lMax = max(lc, max(max(ln, ls), max(le, lw)));
+    float thin = clamp((lMax - lMin) * 0.55 * edge, 0.0, 0.22);
+    vec3 col = mix(sharpened, sharpened * (1.0 - thin), step(lc, (lMin + lMax) * 0.5));
+    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"""
+
         /** Contours adoucis : chaque coin d'un pixel prend la couleur de ses voisins quand ils forment une diagonale. */
         private const val HQ = """
 bool same(vec3 a, vec3 b) { return dot(abs(a - b), vec3(1.0)) < 0.12; }
@@ -234,6 +294,7 @@ void main() {
         fun fragmentShader(filter: VideoFilter): String = HEADER + when (filter) {
             VideoFilter.SHARP -> SHARP
             VideoFilter.SMOOTH -> SMOOTH
+            VideoFilter.ANIME4K -> ANIME4K
             VideoFilter.HQ -> HQ
             VideoFilter.LCD -> LCD
             VideoFilter.CRT -> CRT

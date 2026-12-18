@@ -116,7 +116,100 @@ class SaveManager(context: Context) {
 
     private fun dir(name: String, game: Game) = File(root, "$name/${game.platform.id}").apply { mkdirs() }
 
-    fun saveFile(game: Game, profile: Profile): File = File(dir("saves", game), "${baseName(game, profile)}.sav")
+    /** Dossier racine des sauvegardes d'une console (ex. `saves/3ds` où Azahar place `Azahar/sdmc/`). */
+    fun platformSavesDir(platform: Platform): File = File(root, "saves/${platform.id}").apply { mkdirs() }
+
+    /** Racine `sdmc` d'Azahar dans le dossier de sauvegardes ReBoy. */
+    fun n3dsSdmcRoot(): File = File(platformSavesDir(Platform.N3DS), N3DS_SDMC_REL)
+
+    /** Dossier de données de sauvegarde Azahar (`sdmc/.../title/00040000/<titleId>/data/00000001`). */
+    fun n3dsTitleDataDir(game: Game): File? {
+        if (game.platform != Platform.N3DS) return null
+        val titleId = N3dsTitleId.read(appContext, game.uri) ?: return null
+        return File(n3dsSdmcRoot(), "Nintendo 3DS/$N3DS_ID0/$N3DS_ID0/title/00040000/$titleId/data/00000001")
+    }
+
+    /** Fichier `.sav` classique (ou hérité) à côté des sauvegardes de la console. */
+    fun legacySaveFile(game: Game, profile: Profile): File = File(dir("saves", game), "${baseName(game, profile)}.sav")
+
+    /**
+     * Pour les jeux 3DS, Azahar lit et écrit directement dans `sdmc/.../title/00040000/<titleId>/data/00000001/main`
+     * (ou les fichiers `.dat`/`.bin`/`.sav` du même dossier pour les jeux multi-fichiers comme Ocarina of Time 3D).
+     */
+    fun saveFile(game: Game, profile: Profile): File {
+        if (game.platform == Platform.N3DS) {
+            val dataDir = n3dsTitleDataDir(game)
+            if (dataDir != null) {
+                val mainFile = File(dataDir, "main")
+                if (mainFile.exists()) return mainFile
+                val existing = dataDir.listFiles()
+                    ?.filter { it.isFile && !it.name.endsWith(".bak") && !it.name.endsWith(".tmp") }
+                    ?.maxByOrNull { it.lastModified() }
+                if (existing != null) return existing
+                return mainFile
+            }
+        }
+        return legacySaveFile(game, profile)
+    }
+
+    /**
+     * Si un joueur avait déjà importé un fichier `.sav` hérité (`saves/3ds/Jeu - Profil.sav`)
+     * avant la gestion native `sdmc/title/.../main`, on le copie automatiquement au bon endroit
+     * pour qu'Azahar l'exploite immédiatement (l'ancien fichier est renommé en `.migrated`).
+     */
+    fun migrateLegacyN3dsSave(game: Game, profile: Profile): Boolean {
+        if (game.platform != Platform.N3DS) return false
+        val legacy = legacySaveFile(game, profile)
+        if (!legacy.isFile || legacy.length() == 0L) return false
+        val dataDir = n3dsTitleDataDir(game) ?: return false
+        val target = File(dataDir, "main")
+        return runCatching {
+            dataDir.mkdirs()
+            // Si `main` existe déjà et est plus récent, on ne l'écrase pas.
+            if (target.isFile && target.lastModified() >= legacy.lastModified()) return@runCatching false
+            if (target.isFile) target.copyTo(File(target.path + ".bak"), overwrite = true)
+            val tmp = File(target.path + ".tmp")
+            legacy.copyTo(tmp, overwrite = true)
+            if (!tmp.renameTo(target)) { legacy.copyTo(target, overwrite = true); tmp.delete() }
+            N3dsTitleId.ensureMetadata(dataDir)
+            legacy.renameTo(File(legacy.path + ".migrated"))
+            android.util.Log.i("ReBoySave", "Sauvegarde 3DS migrée : ${legacy.name} -> ${target.path}")
+            true
+        }.onFailure {
+            android.util.Log.e("ReBoySave", "Échec migration 3DS ${legacy.name} : ${it.message}")
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Importe un dossier `sdmc` Azahar complet (ou son dossier parent contenant `sdmc/`),
+     * en fusionnant `title/` et `extdata/` dans `saves/3ds/Azahar/sdmc/`.
+     * Les fichiers existants sont sauvegardés en `.bak`. Renvoie le nombre de fichiers copiés.
+     */
+    suspend fun importN3dsSdmcFolder(sourceDir: File): Int = withContext(Dispatchers.IO) {
+        val sdmcSrc = when {
+            File(sourceDir, "Nintendo 3DS").isDirectory -> sourceDir
+            File(sourceDir, "sdmc/Nintendo 3DS").isDirectory -> File(sourceDir, "sdmc")
+            else -> return@withContext -1
+        }
+        val dstRoot = n3dsSdmcRoot()
+        var count = 0
+        runCatching {
+            sdmcSrc.walkTopDown()
+                .filter { it.isFile && !it.name.endsWith(".tmp") && !it.name.endsWith(".bak") }
+                .forEach { src ->
+                    val rel = src.relativeTo(sdmcSrc).path
+                    val dst = File(dstRoot, rel)
+                    dst.parentFile?.mkdirs()
+                    if (dst.exists() && dst.length() != src.length()) {
+                        dst.copyTo(File(dst.path + ".bak"), overwrite = true)
+                    }
+                    src.copyTo(dst, overwrite = true)
+                    dst.setLastModified(src.lastModified())
+                    count++
+                }
+        }.getOrElse { return@withContext -1 }
+        count
+    }
 
     fun stateFile(game: Game, profile: Profile, slot: Int): File =
         File(dir("states", game), "${baseName(game, profile)}.state$slot")
@@ -127,7 +220,14 @@ class SaveManager(context: Context) {
     fun screenshotDir(): File = File(root, "screenshots").apply { mkdirs() }
 
     /** Nom proposé au joueur quand il exporte. */
-    fun exportName(game: Game, profile: Profile) = "${baseName(game, profile)}.sav"
+    fun exportName(game: Game, profile: Profile): String {
+        if (game.platform == Platform.N3DS) {
+            val f = saveFile(game, profile)
+            if (f.name == "main") return "main"
+            return f.name
+        }
+        return "${baseName(game, profile)}.sav"
+    }
 
     suspend fun writeThumbnail(file: File, bitmap: Bitmap) = withContext(Dispatchers.IO) {
         runCatching { file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }
@@ -179,10 +279,14 @@ class SaveManager(context: Context) {
         val (data, converted) = SaveFormats.toRaw(bytes)
         val target = saveFile(game, profile)
         runCatching {
+            target.parentFile?.mkdirs()
             if (target.exists()) target.copyTo(File(target.path + ".bak"), overwrite = true)
             val tmp = File(target.path + ".tmp")
             tmp.writeBytes(data)
             if (!tmp.renameTo(target)) { target.writeBytes(data); tmp.delete() }
+            if (game.platform == Platform.N3DS) {
+                n3dsTitleDataDir(game)?.let { N3dsTitleId.ensureMetadata(it) }
+            }
             if (converted) ImportResult.CONVERTED else ImportResult.OK
         }.getOrDefault(ImportResult.FAILED)
     }
@@ -244,11 +348,13 @@ class SaveManager(context: Context) {
     companion object {
         const val INBOX = "À importer"
         const val PUBLIC_FOLDER = "ReBoy"
+        const val N3DS_SDMC_REL = "Azahar/sdmc"
+        const val N3DS_ID0 = "00000000000000000000000000000000"
 
         /** Une sauvegarde de cartouche DS fait au plus 8 Mo ; au-delà, ce n'est pas une sauvegarde. */
         const val MAX_SAVE_SIZE = 16L * 1024 * 1024
 
-        val SAVE_EXTENSIONS = setOf("sav", "srm", "dsv", "sa1", "sav1", "bin", "eep", "fla", "sra", "dss")
+        val SAVE_EXTENSIONS = setOf("sav", "srm", "dsv", "sa1", "sav1", "bin", "eep", "fla", "sra", "dss", "dat")
 
         /** Sauvegardes rapides d'autres émulateurs : propres à chaque émulateur, donc impossibles à reprendre. */
         val STATE_EXTENSIONS = setOf("ss0", "ss1", "ss2", "ss3", "ss4", "ss5", "ss6", "ss7", "ss8", "ss9", "sgm", "state", "st0", "mst", "ml1", "ml2", "ml3", "dst", "gqs")

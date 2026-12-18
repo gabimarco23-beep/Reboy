@@ -8,6 +8,8 @@ import com.reboy.core.EmuButton
 import com.reboy.core.Platform
 import com.reboy.data.BiosChoice
 import com.reboy.data.EffectiveSettings
+import com.reboy.data.GpuDriverManager
+import com.reboy.data.N3dsGraphicsApi
 import java.io.File
 
 /**
@@ -36,8 +38,11 @@ class LibretroCore(
     override var info = CoreInfo(spec.displayName, "", spec.license, isPlaceholder = false)
         private set
 
-    override var fps: Double = 60.0
-        private set
+    private var loadedFps = 60.0
+
+    /** Suit les changements de cadence en cours de partie (RPG Maker : Graphics.frame_rate). */
+    override val fps: Double
+        get() = if (loaded) LibretroBridge.nativeFps() else loadedFps
 
     private var saveFile: File? = null
     private var loaded = false
@@ -52,10 +57,30 @@ class LibretroCore(
         check(corePath.exists()) { "moteur ${spec.displayName} absent de l'APK" }
 
         val systemDir = prepareSystemDir(context, request.bios)
-        val saveDir = request.saveFile.parentFile!!.apply { mkdirs() }
-        val rom = copyRom(context, request.rom, request.saveFile)
+        val rom: File
+        val saveDir: File
+        if (platform == Platform.RPGM) {
+            // mkxp-z range ses sauvegardes dans <dossier>/mkxp-z/Saves/<titre> : un dossier par profil
+            saveDir = request.saveDirOverride ?: File(request.saveFile.parentFile, request.saveFile.nameWithoutExtension).apply { mkdirs() }
+            rom = RpgMakerFiles.prepare(context, request.rom)
+        } else if (platform == Platform.N3DS) {
+            // Azahar stocke ses sauvegardes dans <saveDir>/Azahar/sdmc/Nintendo 3DS/.../title/00040000/<id>/data/00000001/main
+            saveDir = (request.saveDirOverride ?: request.saveFile.parentFile!!).apply { mkdirs() }
+            rom = copyRom(context, request.rom, request.saveFile)
+        } else {
+            saveDir = (request.saveDirOverride ?: request.saveFile.parentFile!!).apply { mkdirs() }
+            rom = copyRom(context, request.rom, request.saveFile)
+        }
 
         synchronized(LibretroBridge.lock) {
+            val wantVulkan = platform == Platform.N3DS && request.settings?.n3dsGraphicsApi == N3dsGraphicsApi.VULKAN
+            val driver = if (wantVulkan) GpuDriverManager.find(context, request.settings?.console?.n3dsCustomDriverId) else null
+            LibretroBridge.nativeSetGpuDriver(
+                hookDir = context.applicationInfo.nativeLibraryDir,
+                driverDir = driver?.dir?.absolutePath.orEmpty(),
+                driverLib = driver?.libraryName.orEmpty(),
+                preferVulkan = wantVulkan,
+            )
             check(LibretroBridge.nativeInit(corePath.path, systemDir.path, saveDir.path)) { "impossible d'ouvrir ${spec.displayName}" }
             val sys = LibretroBridge.nativeSystemInfo()
             info = info.copy(name = sys[0].ifBlank { spec.displayName }, version = sys[1])
@@ -63,14 +88,18 @@ class LibretroCore(
                 val parts = line.split('\t')
                 if (parts.size < 3) null else DeclaredOption(parts[0], parts[1], parts[2].split('|').filter { it.isNotEmpty() })
             }
-            Log.i(TAG, "${info.name} ${info.version} : ${declared.size} options")
-            applyOptions(baseRules(request.bios))
+            Log.i(TAG, "${info.name} ${info.version} : ${declared.size} options (Vulkan=${wantVulkan}, pilote=${driver?.label ?: "système"})")
+            applyOptions(baseRules(request.bios, request.settings))
             val av = LibretroBridge.nativeLoadGame(rom.path) ?: error("le moteur n'a pas pu ouvrir ce jeu")
-            fps = av[0]
+            val activeGpu = LibretroBridge.nativeActiveGpu()
+            if (activeGpu.isNotBlank()) Log.i(TAG, "GPU Vulkan actif : $activeGpu")
+            loadedFps = av[0]
             loaded = true
             saveFile = request.saveFile
-            request.saveFile.takeIf { it.exists() }?.readBytes()?.let {
-                LibretroBridge.nativeSetMemory(LibretroBridge.MEMORY_SAVE_RAM, it)
+            if (platform != Platform.N3DS) {
+                request.saveFile.takeIf { it.exists() }?.readBytes()?.let {
+                    LibretroBridge.nativeSetMemory(LibretroBridge.MEMORY_SAVE_RAM, it)
+                }
             }
         }
     }
@@ -91,13 +120,70 @@ class LibretroCore(
             for (opt in declared) {
                 if (!rule.key.containsMatchIn(opt.key)) continue
                 val v = rule.preferences.firstNotNullOfOrNull { pref -> opt.values.firstOrNull { pref.matches(it) } } ?: continue
+                if (platform == Platform.N3DS) Log.i(TAG, "  ${opt.key} = $v")
                 LibretroBridge.nativeSetOption(opt.key, v)
             }
         }
     }
 
+    private fun flag(on: Boolean): String = if (on) "enabled" else "disabled"
+
+    private fun motionSensitivityValue(percent: Int): String = when (percent) {
+        10 -> "0.1"
+        25 -> "0.25"
+        50 -> "0.5"
+        75 -> "0.75"
+        125 -> "1.25"
+        150 -> "1.5"
+        200 -> "2.0"
+        else -> "1.0"
+    }
+
+    private fun n3dsRules(settings: EffectiveSettings?, liveOnly: Boolean): List<Rule> {
+        val c = settings?.console
+        return buildList {
+            if (!liveOnly) {
+                val api = settings?.n3dsGraphicsApi?.coreValue ?: "OpenGL"
+                add(Rule("^citra_graphics_api$", Regex.escape(api), "opengl", "gles", "open.*"))
+                add(Rule("^citra_layout_option$", "^default$", "default top-bottom", "top-bottom"))
+                add(Rule("^citra_swap_screen$", "^top$", "disabled", "off"))
+                add(Rule("^citra_use_libretro_save_path$", "^LibRetro Default$", "enabled", "on"))
+                add(Rule("^citra_enable_touch_touchscreen$", "enabled", "on"))
+                add(Rule("^citra_enable_mouse_touchscreen$", "enabled", "on"))
+                add(Rule("^citra_use_cpu_jit$", flag(c?.n3dsCpuJit ?: true)))
+                add(Rule("^citra_use_fastinterp$", flag(c?.n3dsFastInterp ?: true)))
+                add(Rule("^citra_is_new_3ds$", if (c?.n3dsNew3ds != false) "^New 3DS$" else "^Old 3DS$"))
+                add(Rule("^citra_use_hw_shader$", flag(c?.n3dsHwShader ?: true)))
+                add(Rule("^citra_use_shader_jit$", flag(c?.n3dsShaderJit ?: true)))
+                add(Rule("^citra_use_disk_shader_cache$", flag(c?.n3dsDiskShaderCache ?: true)))
+                add(Rule("^citra_use_virtual_sd$", flag(c?.n3dsVirtualSd ?: true)))
+                add(Rule("^citra_audio_emulation$", Regex.escape(c?.n3dsAudioEmulation?.coreValue ?: "hle"), "hle"))
+            }
+            val res = (settings?.n3dsResolutionFactor ?: 1).coerceIn(1, 4)
+            add(Rule("^citra_resolution_factor$", "^$res$", "^${res}x"))
+            add(Rule("^citra_shaders_accurate_mul$", flag(c?.n3dsAccurateMul ?: true)))
+            val texFilter = c?.n3dsTextureFilter?.coreValue ?: "none"
+            add(Rule("^citra_texture_filter$", Regex.escape(texFilter), if (texFilter == "xBRZ") "xBRZ.*" else Regex.escape(texFilter), "none"))
+            add(Rule("^citra_texture_sampling$", Regex.escape(c?.n3dsTextureSampling?.coreValue ?: "GameControlled"), "GameControlled"))
+            add(Rule("^citra_custom_textures$", flag(c?.n3dsCustomTextures ?: false)))
+            add(Rule("^citra_dump_textures$", flag(c?.n3dsDumpTextures ?: false)))
+            add(Rule("^citra_render_3d$", Regex.escape(c?.n3dsRender3d?.coreValue ?: "off"), "off"))
+            val depth = ((c?.n3dsFactor3d ?: 0).coerceIn(0, 100) / 10) * 10
+            add(Rule("^citra_factor_3d$", "^$depth$"))
+            val clock = ((settings?.n3dsCpuClock ?: 100).coerceIn(25, 400) / 25) * 25
+            add(Rule("^citra_cpu_clock_percentage$", "^$clock$"))
+            add(Rule("^citra_region_value$", Regex.escape(c?.n3dsRegion?.coreValue ?: "Auto"), "Auto"))
+            if (c != null) add(Rule("^citra_language_value$", *c.ndsLanguage.coreValues))
+            add(Rule("^citra_analog_function$", Regex.escape(c?.n3dsRightAnalog?.coreValue ?: "c_stick_and_touchscreen")))
+            val deadzone = ((c?.n3dsAnalogDeadzone ?: 15).coerceIn(0, 35) / 5) * 5
+            add(Rule("^citra_analog_deadzone$", "^$deadzone$"))
+            add(Rule("^citra_enable_motion$", flag(c?.n3dsMotion ?: true)))
+            add(Rule("^citra_motion_sensitivity$", Regex.escape(motionSensitivityValue(c?.n3dsMotionSensitivity ?: 100))))
+        }
+    }
+
     /** Options fixées au démarrage : BIOS, rendu logiciel, écrans NDS l'un au-dessus de l'autre… */
-    private fun baseRules(bios: BiosChoice): List<Rule> {
+    private fun baseRules(bios: BiosChoice, settings: EffectiveSettings?): List<Rule> {
         val custom = bios is BiosChoice.Custom
         return buildList {
             when (platform) {
@@ -120,6 +206,11 @@ class LibretroCore(
                     add(Rule("use_external_bios$", if (custom) "enabled" else "disabled", if (custom) "on" else "off"))
                     add(Rule("jit_enable$", "enabled", "on"))
                 }
+                Platform.N3DS -> addAll(n3dsRules(settings, liveOnly = false))
+                Platform.RPGM -> {
+                    add(Rule("frame_?skip$", "disabled", "off", "0"))
+                    add(Rule("rgss_version$", "inherit", "auto"))
+                }
             }
         }
     }
@@ -137,6 +228,8 @@ class LibretroCore(
                     add(Rule("interframe_blending$|mix_frames$", *if (c.frameBlending) arrayOf("mix_smart", "mix", "accurate", "enabled", "on") else off))
                 }
                 Platform.NDS -> add(Rule("language$", *c.ndsLanguage.coreValues))
+                Platform.N3DS -> addAll(n3dsRules(settings, liveOnly = true))
+                Platform.RPGM -> Unit
             }
         }
         synchronized(LibretroBridge.lock) { applyOptions(rules) }
@@ -165,9 +258,43 @@ class LibretroCore(
         LibretroBridge.nativeSetButtons(buttonMask)
     }
 
-    /** (x, y) en pixels de l'écran du bas : le cœur attend des coordonnées dans l'image complète (écran du bas en dessous). */
+    override fun setAnalog(x: Float, y: Float) {
+        if (platform != Platform.N3DS) return
+        val ix = (x.coerceIn(-1f, 1f) * 32767f).toInt()
+        val iy = (y.coerceIn(-1f, 1f) * 32767f).toInt()
+        LibretroBridge.nativeSetAnalog(ix, iy)
+    }
+
+    /** (x, y) en pixels dans l'image complète produite par le cœur (NDS : 256 × 384, 3DS : 400 × 480). */
     override fun touch(x: Int, y: Int, pressed: Boolean) {
-        LibretroBridge.nativeSetTouch(x, y + platform.frameHeight / 2, pressed)
+        if (!platform.isDualScreen) return
+        LibretroBridge.nativeSetTouch(x, y, pressed)
+    }
+
+    override fun sendKey(retroKey: Int, unicode: Int, down: Boolean) {
+        if (!loaded) return
+        val mods = if (unicode in 'A'.code..'Z'.code) 0x0001 /* RETROKMOD_SHIFT */ else 0
+        LibretroBridge.nativeSendKey(retroKey, unicode, mods, down)
+    }
+
+    override fun typeText(text: String) {
+        if (!loaded || text.isEmpty()) return
+        text.forEach { ch ->
+            val code = ch.code
+            val retroKey = when {
+                ch == '\n' || ch == '\r' -> 13 // RETROK_RETURN
+                ch == '\b' -> 8                // RETROK_BACKSPACE
+                ch == ' ' -> 32                // RETROK_SPACE
+                ch in 'A'..'Z' -> ch.lowercaseChar().code
+                code in 32..126 -> code
+                else -> 0
+            }
+            val unicode = if (ch == '\n' || ch == '\r') 13 else code
+            sendKey(retroKey, unicode, true)
+            Thread.sleep(32)
+            sendKey(retroKey, unicode, false)
+            Thread.sleep(24)
+        }
     }
 
     // ---- Sauvegardes ----
@@ -227,6 +354,7 @@ class LibretroCore(
                         else -> "firmware.bin"
                     },
                 )
+                Platform.N3DS, Platform.RPGM -> emptyList()
             }
             names.forEach { bios.file.copyTo(File(dir, it), overwrite = true) }
         }
@@ -239,12 +367,24 @@ class LibretroCore(
      * (melonDS) produisent « Jeu - Profil.sav » à côté des autres. La copie est gardée d'une partie à l'autre.
      */
     private fun copyRom(context: Context, uri: Uri, saveFile: File): File {
+        val dir = File(context.cacheDir, "roms").apply { mkdirs() }
+        if (uri.scheme == "file") {
+            val src = uri.path?.let(::File)?.takeIf { it.isFile } ?: error("jeu illisible")
+            // 3DS (500 Mo – 4 Go) : Azahar lit le fichier sur place sans copie dans le cache
+            if (platform == Platform.N3DS) return src
+            val ext = src.extension.lowercase().ifBlank { platform.extensions.first() }
+            val target = File(dir, "${saveFile.nameWithoutExtension}.$ext")
+            val size = src.length()
+            if (target.exists() && size > 0 && target.length() == size) return target
+            dir.listFiles()?.forEach { it.delete() } // un seul jeu en cache à la fois
+            src.inputStream().use { input -> target.outputStream().use { input.copyTo(it, 1 shl 16) } }
+            return target
+        }
         val resolver = context.contentResolver
         val (name, size) = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
             if (it.moveToFirst()) (it.getString(0) ?: "rom") to it.getLong(1) else null
         } ?: ("rom" to -1L)
         val ext = name.substringAfterLast('.', platform.extensions.first()).lowercase()
-        val dir = File(context.cacheDir, "roms").apply { mkdirs() }
         val target = File(dir, "${saveFile.nameWithoutExtension}.$ext")
         if (target.exists() && size > 0 && target.length() == size) return target
         dir.listFiles()?.forEach { it.delete() } // un seul jeu en cache à la fois

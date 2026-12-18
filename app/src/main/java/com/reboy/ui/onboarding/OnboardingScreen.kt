@@ -47,6 +47,7 @@ import com.reboy.ui.components.ActionRow
 import com.reboy.ui.components.ChoiceRow
 import com.reboy.ui.components.ReBoyLogo
 import com.reboy.ui.components.label
+import com.reboy.ui.components.rememberGameFolderPicker
 import com.reboy.ui.navigation.rememberApp
 import com.reboy.ui.theme.ReBoyColors
 import com.reboy.util.AppLanguage
@@ -61,13 +62,8 @@ fun OnboardingScreen(onDone: (StartInterface) -> Unit) {
     var step by rememberSaveable { mutableIntStateOf(0) }
     var name by rememberSaveable { mutableStateOf("") }
     var start by rememberSaveable { mutableStateOf(StartInterface.SIMPLE) }
-    var pickFor by remember { mutableStateOf<Platform?>(null) }
     val games by app.library.games.collectAsStateWithLifecycle()
-
-    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        val platform = pickFor
-        if (uri != null && platform != null) scope.launch { app.library.addFolder(platform, uri) }
-    }
+    val addFolder = rememberGameFolderPicker()
 
     fun finish() = scope.launch {
         val profiles = app.settings.profiles.first()
@@ -128,7 +124,7 @@ fun OnboardingScreen(onDone: (StartInterface) -> Unit) {
                             title = stringResource(R.string.add_folder_for, platform.displayName),
                             subtitle = pluralStringResource(R.plurals.games_count, count, count),
                             icon = Icons.Filled.CreateNewFolder,
-                            onClick = { pickFor = platform; folderPicker.launch(null) },
+                            onClick = { addFolder(platform) },
                         )
                     }
                 }

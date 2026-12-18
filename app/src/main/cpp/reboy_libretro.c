@@ -10,6 +10,7 @@
  */
 #include <jni.h>
 #include <dlfcn.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -17,6 +18,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "libretro.h"
+#include "reboy_vulkan.h"
+#include <EGL/egl.h>
+#include <GLES3/gl3.h>
 
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -157,6 +161,185 @@ static void declare_v2(const struct retro_core_options_v2 *opts) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Rendu OpenGL ES (mkxp-z / RPG Maker) : le cœur dessine dans une     */
+/* image hors écran, qu'on relit ensuite comme une image logicielle.   */
+/* ------------------------------------------------------------------ */
+
+static struct retro_hw_render_callback hw;
+static bool hw_allowed = false; /* pour mkxp-z, Azahar et Citra : les autres consoles restent logicielles */
+static bool analog_dpad = false; /* 3DS : duplique la croix sur le Circle Pad (stick analogique gauche) */
+static bool vk_preferred = false; /* 3DS avec API = Vulkan */
+static bool vk_requested = false; /* le cœur a demandé RETRO_HW_CONTEXT_VULKAN */
+static bool hw_enabled = false;
+static EGLDisplay egl_dpy = EGL_NO_DISPLAY;
+static EGLContext egl_ctx = EGL_NO_CONTEXT;
+static EGLSurface egl_surf = EGL_NO_SURFACE;
+static GLuint hw_fbo = 0, hw_tex = 0, hw_depth = 0;
+static unsigned hw_w = 0, hw_h = 0;
+static uint8_t *hw_pixels = NULL;
+static size_t hw_pixels_cap = 0;
+
+/* Le contexte n'est actif que pendant un appel au cœur : les appels peuvent venir de fils différents. */
+static void gl_bind(void) {
+    if (egl_ctx != EGL_NO_CONTEXT && eglGetCurrentContext() != egl_ctx)
+        if (!eglMakeCurrent(egl_dpy, egl_surf, egl_surf, egl_ctx)) LOGE("eglMakeCurrent : 0x%x", eglGetError());
+}
+
+static void gl_unbind(void) {
+    if (egl_ctx != EGL_NO_CONTEXT) eglMakeCurrent(egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+}
+
+static uintptr_t hw_get_current_framebuffer(void) { return hw_fbo; }
+
+static retro_proc_address_t hw_get_proc_address(const char *sym) {
+    void *p = (void *)eglGetProcAddress(sym);
+    if (!p) {
+        static void *gles = NULL;
+        if (!gles) gles = dlopen("libGLESv3.so", RTLD_NOW | RTLD_LOCAL);
+        if (!gles) gles = dlopen("libGLESv2.so", RTLD_NOW | RTLD_LOCAL);
+        if (gles) p = dlsym(gles, sym);
+    }
+    return (retro_proc_address_t)p;
+}
+
+static bool egl_create(int version) {
+    if (egl_dpy == EGL_NO_DISPLAY) {
+        egl_dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+        if (egl_dpy == EGL_NO_DISPLAY || !eglInitialize(egl_dpy, NULL, NULL)) { LOGE("EGL indisponible"); return false; }
+    }
+    const EGLint cfg_attr[] = {
+        EGL_RENDERABLE_TYPE, version >= 3 ? 0x40 /* EGL_OPENGL_ES3_BIT_KHR */ : EGL_OPENGL_ES2_BIT,
+        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+        EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8,
+        EGL_NONE,
+    };
+    EGLConfig cfg;
+    EGLint n = 0;
+    if (!eglChooseConfig(egl_dpy, cfg_attr, &cfg, 1, &n) || n < 1) return false;
+    const EGLint ctx_attr[] = {EGL_CONTEXT_CLIENT_VERSION, version, EGL_NONE};
+    egl_ctx = eglCreateContext(egl_dpy, cfg, EGL_NO_CONTEXT, ctx_attr);
+    if (egl_ctx == EGL_NO_CONTEXT) return false;
+    const EGLint pb_attr[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+    egl_surf = eglCreatePbufferSurface(egl_dpy, cfg, pb_attr);
+    if (egl_surf == EGL_NO_SURFACE) {
+        eglDestroyContext(egl_dpy, egl_ctx);
+        egl_ctx = EGL_NO_CONTEXT;
+        return false;
+    }
+    gl_bind();
+    LOGI("Contexte OpenGL ES %d créé : %s", version, (const char *)glGetString(GL_VERSION));
+    return true;
+}
+
+static bool hw_set(struct retro_hw_render_callback *cb) {
+    if (!hw_allowed) return false;
+    if (cb->context_type == RETRO_HW_CONTEXT_VULKAN) {
+        LOGI("Rendu matériel Vulkan accepté (version demandée 0x%x)", cb->version_major);
+        hw = *cb;
+        vk_requested = true;
+        hw_enabled = true;
+        return true;
+    }
+    int version;
+    switch (cb->context_type) {
+    case RETRO_HW_CONTEXT_OPENGLES2: version = 2; break;
+    case RETRO_HW_CONTEXT_OPENGLES3: version = 3; break;
+    case RETRO_HW_CONTEXT_OPENGLES_VERSION: version = cb->version_major >= 3 ? 3 : 2; break;
+    default:
+        LOGI("Rendu matériel refusé (type %d)", (int)cb->context_type);
+        return false; /* OpenGL de bureau… : pas sur Android */
+    }
+    vk_requested = false;
+    if (egl_ctx == EGL_NO_CONTEXT && !egl_create(3) && !(version == 2 && egl_create(2))) {
+        LOGE("Impossible de créer le contexte OpenGL ES");
+        return false;
+    }
+    /* Le cœur demande d'abord ES 3.2, puis 3.1, puis 3.0 : on ne dit oui qu'à ce que le téléphone sait faire. */
+    if (cb->context_type == RETRO_HW_CONTEXT_OPENGLES_VERSION) {
+        int maj = 0, min = 0;
+        const char *v = (const char *)glGetString(GL_VERSION); /* « OpenGL ES 3.2 … » */
+        if (!v || sscanf(v, "OpenGL ES %d.%d", &maj, &min) != 2) return false;
+        if (maj < (int)cb->version_major || (maj == (int)cb->version_major && min < (int)cb->version_minor)) return false;
+    }
+    cb->get_current_framebuffer = hw_get_current_framebuffer;
+    cb->get_proc_address = hw_get_proc_address;
+    hw = *cb;
+    hw_enabled = true;
+    return true;
+}
+
+/* Image hors écran à la taille maximale annoncée par le cœur, puis context_reset. */
+static void hw_setup_framebuffer(unsigned w, unsigned h) {
+    if (!hw_enabled) return;
+    if (vk_requested) {
+        if (!reboy_vk_init()) {
+            LOGE("Échec d'initialisation Vulkan");
+            hw_enabled = false;
+            return;
+        }
+        if (hw.context_reset) hw.context_reset();
+        return;
+    }
+    gl_bind();
+    hw_w = w ? w : 640;
+    hw_h = h ? h : 480;
+    glGenTextures(1, &hw_tex);
+    glBindTexture(GL_TEXTURE_2D, hw_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)hw_w, (GLsizei)hw_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glGenFramebuffers(1, &hw_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, hw_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hw_tex, 0);
+    if (hw.depth || hw.stencil) {
+        glGenRenderbuffers(1, &hw_depth);
+        glBindRenderbuffer(GL_RENDERBUFFER, hw_depth);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, (GLsizei)hw_w, (GLsizei)hw_h);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, hw_depth);
+    }
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE) LOGE("Image hors écran incomplète : 0x%x", status);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (hw.context_reset) hw.context_reset();
+}
+
+/* Le jeu a changé la taille de son écran (Graphics.resize_screen) : on agrandit l'image hors écran. */
+static void hw_grow(unsigned w, unsigned h) {
+    if (vk_requested || !hw_fbo || (w <= hw_w && h <= hw_h)) return;
+    if (w > hw_w) hw_w = w;
+    if (h > hw_h) hw_h = h;
+    glBindTexture(GL_TEXTURE_2D, hw_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)hw_w, (GLsizei)hw_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    if (hw_depth) {
+        glBindRenderbuffer(GL_RENDERBUFFER, hw_depth);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, (GLsizei)hw_w, (GLsizei)hw_h);
+    }
+    LOGI("Image hors écran agrandie : %ux%u", hw_w, hw_h);
+}
+
+static void hw_teardown(void) {
+    if (egl_ctx != EGL_NO_CONTEXT) {
+        gl_bind();
+        if (hw_fbo) glDeleteFramebuffers(1, &hw_fbo);
+        if (hw_tex) glDeleteTextures(1, &hw_tex);
+        if (hw_depth) glDeleteRenderbuffers(1, &hw_depth);
+        gl_unbind();
+        eglDestroySurface(egl_dpy, egl_surf);
+        eglDestroyContext(egl_dpy, egl_ctx);
+    }
+    egl_ctx = EGL_NO_CONTEXT;
+    egl_surf = EGL_NO_SURFACE;
+    hw_fbo = hw_tex = hw_depth = 0;
+    hw_enabled = false;
+    vk_requested = false;
+    reboy_vk_teardown();
+    reboy_vk_set_negotiation(NULL);
+    memset(&hw, 0, sizeof(hw));
+}
+
+/* ------------------------------------------------------------------ */
 /* Image                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -164,17 +347,65 @@ static uint32_t *frame = NULL; /* ARGB 8888 */
 static unsigned frame_w = 0, frame_h = 0;
 static size_t frame_cap = 0;
 
-static void video_refresh(const void *data, unsigned width, unsigned height, size_t pitch) {
-    if (!data || data == RETRO_HW_FRAME_BUFFER_VALID) return; /* image identique à la précédente */
+static bool ensure_frame(unsigned width, unsigned height) {
     size_t need = (size_t)width * height;
     if (need > frame_cap) {
         uint32_t *bigger = realloc(frame, need * sizeof(uint32_t));
-        if (!bigger) return;
+        if (!bigger) return false;
         frame = bigger;
         frame_cap = need;
     }
     frame_w = width;
     frame_h = height;
+    return true;
+}
+
+/* Relit l'image dessinée par le cœur en OpenGL (RGBA, souvent la tête en bas) et la convertit en ARGB. */
+static void video_refresh_hw(unsigned width, unsigned height) {
+    if (!hw_fbo || width == 0 || height == 0) return;
+    if (width > hw_w) width = hw_w;
+    if (height > hw_h) height = hw_h;
+    size_t need = (size_t)width * height * 4;
+    if (need > hw_pixels_cap) {
+        uint8_t *bigger = realloc(hw_pixels, need);
+        if (!bigger) return;
+        hw_pixels = bigger;
+        hw_pixels_cap = need;
+    }
+    if (!ensure_frame(width, height)) return;
+    glBindFramebuffer(GL_FRAMEBUFFER, hw_fbo);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glReadPixels(0, 0, (GLsizei)width, (GLsizei)height, GL_RGBA, GL_UNSIGNED_BYTE, hw_pixels);
+    const uint32_t *src_base = (const uint32_t *)hw_pixels;
+    if (!hw.bottom_left_origin) {
+        size_t total = (size_t)width * height;
+        for (size_t i = 0; i < total; i++) {
+            uint32_t px = src_base[i];
+            frame[i] = 0xFF000000u | ((px & 0x000000FFu) << 16) | (px & 0x0000FF00u) | ((px >> 16) & 0x000000FFu);
+        }
+    } else {
+        for (unsigned y = 0; y < height; y++) {
+            const uint32_t *src = src_base + (size_t)(height - 1 - y) * width;
+            uint32_t *dst = frame + (size_t)y * width;
+            for (unsigned x = 0; x < width; x++) {
+                uint32_t px = src[x];
+                dst[x] = 0xFF000000u | ((px & 0x000000FFu) << 16) | (px & 0x0000FF00u) | ((px >> 16) & 0x000000FFu);
+            }
+        }
+    }
+}
+
+static void video_refresh(const void *data, unsigned width, unsigned height, size_t pitch) {
+    if (!data) return; /* image identique à la précédente */
+    if (data == RETRO_HW_FRAME_BUFFER_VALID) {
+        if (reboy_vk_is_active()) {
+            reboy_vk_readback(width, height, hw.bottom_left_origin, &frame, &frame_w, &frame_h, &frame_cap);
+        } else if (hw_enabled) {
+            video_refresh_hw(width, height);
+        }
+        return;
+    }
+    if (!ensure_frame(width, height)) return;
     const uint8_t *src = data;
     for (unsigned y = 0; y < height; y++) {
         uint32_t *dst = frame + (size_t)y * width;
@@ -218,6 +449,7 @@ static int16_t *audio_in = NULL; /* stéréo entrelacé */
 static size_t audio_in_frames = 0, audio_in_cap = 0;
 static double audio_rate = 32768.0;
 static double resample_pos = 0.0;
+static volatile double current_fps = 60.0;
 
 static void audio_push(const int16_t *data, size_t frames) {
     if (audio_in_frames + frames > audio_in_cap) {
@@ -247,7 +479,43 @@ static size_t audio_sample_batch(const int16_t *data, size_t frames) {
 /* ------------------------------------------------------------------ */
 
 static volatile uint32_t buttons = 0; /* bits RETRO_DEVICE_ID_JOYPAD_* */
+static volatile int16_t analog_lx = 0, analog_ly = 0; /* stick analogique gauche (Circle Pad 3DS) */
 static volatile int touch_x = 0, touch_y = 0, touch_down = 0;
+
+/* Clavier (utilisé par mkxp-z / RPG Maker pour les champs de saisie de nom/texte). */
+#define KB_QUEUE_CAP 64
+typedef struct {
+    unsigned keycode;
+    uint32_t unicode;
+    uint16_t mods;
+    bool down;
+} KbEvent;
+static retro_keyboard_event_t kb_cb = NULL;
+static uint8_t key_states[RETROK_LAST];
+static KbEvent kb_queue[KB_QUEUE_CAP];
+static int kb_head = 0, kb_tail = 0;
+static pthread_mutex_t kb_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static void kb_flush(void) {
+    pthread_mutex_lock(&kb_mutex);
+    while (kb_head != kb_tail) {
+        KbEvent ev = kb_queue[kb_tail];
+        kb_tail = (kb_tail + 1) % KB_QUEUE_CAP;
+        pthread_mutex_unlock(&kb_mutex);
+        if (ev.keycode < RETROK_LAST) key_states[ev.keycode] = ev.down ? 1 : 0;
+        if (kb_cb) kb_cb(ev.down, ev.keycode, ev.unicode, ev.mods);
+        pthread_mutex_lock(&kb_mutex);
+    }
+    pthread_mutex_unlock(&kb_mutex);
+}
+
+static void kb_clear(void) {
+    pthread_mutex_lock(&kb_mutex);
+    kb_head = kb_tail = 0;
+    memset(key_states, 0, sizeof(key_states));
+    kb_cb = NULL;
+    pthread_mutex_unlock(&kb_mutex);
+}
 
 static void input_poll(void) {}
 
@@ -257,6 +525,27 @@ static int16_t input_state(unsigned port, unsigned device, unsigned index, unsig
     case RETRO_DEVICE_JOYPAD:
         if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return (int16_t)buttons;
         return (buttons >> id) & 1;
+    case RETRO_DEVICE_ANALOG:
+        if (index == RETRO_DEVICE_INDEX_ANALOG_LEFT) {
+            int16_t ax = analog_lx, ay = analog_ly;
+            if (ax != 0 || ay != 0) {
+                if (id == RETRO_DEVICE_ID_ANALOG_X) return ax;
+                if (id == RETRO_DEVICE_ID_ANALOG_Y) return ay;
+            }
+            if (analog_dpad) {
+                if (id == RETRO_DEVICE_ID_ANALOG_X) {
+                    int left = (buttons >> RETRO_DEVICE_ID_JOYPAD_LEFT) & 1;
+                    int right = (buttons >> RETRO_DEVICE_ID_JOYPAD_RIGHT) & 1;
+                    return (int16_t)((right - left) * 0x7FFF);
+                }
+                if (id == RETRO_DEVICE_ID_ANALOG_Y) {
+                    int up = (buttons >> RETRO_DEVICE_ID_JOYPAD_UP) & 1;
+                    int down = (buttons >> RETRO_DEVICE_ID_JOYPAD_DOWN) & 1;
+                    return (int16_t)((down - up) * 0x7FFF);
+                }
+            }
+        }
+        return 0;
     case RETRO_DEVICE_POINTER:
         if (index != 0) return 0;
         switch (id) {
@@ -271,6 +560,8 @@ static int16_t input_state(unsigned port, unsigned device, unsigned index, unsig
     case RETRO_DEVICE_MOUSE:
         if (id == RETRO_DEVICE_ID_MOUSE_LEFT) return touch_down;
         return 0;
+    case RETRO_DEVICE_KEYBOARD:
+        return (id < RETROK_LAST) ? key_states[id] : 0;
     }
     return 0;
 }
@@ -280,6 +571,8 @@ static int16_t input_state(unsigned port, unsigned device, unsigned index, unsig
 /* ------------------------------------------------------------------ */
 
 static void core_log(enum retro_log_level level, const char *fmt, ...) {
+    /* Coupe le bruit DEBUG (traces WASI fichier par fichier dans mkxp-z). */
+    if (level < RETRO_LOG_INFO) return;
     va_list ap;
     va_start(ap, fmt);
 #ifdef __ANDROID__
@@ -343,9 +636,23 @@ static bool environment(unsigned cmd, void *data) {
         *(bool *)data = options_dirty;
         options_dirty = false;
         return true;
+    case RETRO_ENVIRONMENT_SET_GEOMETRY: {
+        const struct retro_game_geometry *g = data;
+        hw_grow(g->max_width, g->max_height);
+        return true;
+    }
+    case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
+        const struct retro_system_av_info *av = data;
+        hw_grow(av->geometry.max_width, av->geometry.max_height);
+        if (av->timing.fps > 0) current_fps = av->timing.fps;
+        if (av->timing.sample_rate > 0 && av->timing.sample_rate != audio_rate) {
+            audio_rate = av->timing.sample_rate;
+            audio_in_frames = 0;
+            resample_pos = 0;
+        }
+        return true;
+    }
     case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
-    case RETRO_ENVIRONMENT_SET_GEOMETRY:
-    case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO:
     case RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL:
     case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
     case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
@@ -357,9 +664,42 @@ static bool environment(unsigned cmd, void *data) {
     case RETRO_ENVIRONMENT_GET_LANGUAGE:
         *(unsigned *)data = RETRO_LANGUAGE_ENGLISH;
         return true;
+    case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK: {
+        const struct retro_keyboard_callback *k = data;
+        pthread_mutex_lock(&kb_mutex);
+        kb_cb = k ? k->callback : NULL;
+        pthread_mutex_unlock(&kb_mutex);
+        return true;
+    }
     case RETRO_ENVIRONMENT_SET_HW_RENDER:
+        return hw_set(data);
     case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER:
-        return false; /* rendu logiciel uniquement : ReBoy affiche l'image avec ses propres shaders */
+        if (!hw_allowed) return false;
+        *(unsigned *)data = vk_preferred ? RETRO_HW_CONTEXT_VULKAN : RETRO_HW_CONTEXT_OPENGLES3;
+        return true;
+    case RETRO_ENVIRONMENT_GET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_SUPPORT: {
+        struct retro_hw_render_context_negotiation_interface *iface = data;
+        if (!iface) return false;
+        if (iface->interface_type == RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN)
+            iface->interface_version = 1;
+        else
+            iface->interface_version = 0;
+        return true;
+    }
+    case RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE: {
+        const struct retro_hw_render_context_negotiation_interface *iface = data;
+        if (iface && iface->interface_type == RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN) {
+            reboy_vk_set_negotiation(data);
+            return true;
+        }
+        return false;
+    }
+    case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE: {
+        const void *vk_if = reboy_vk_get_hw_interface();
+        if (!vk_if) return false;
+        *(const void **)data = vk_if;
+        return true;
+    }
     default:
         return false;
     }
@@ -408,13 +748,18 @@ static bool open_core(const char *path) {
 }
 
 static void shutdown_core(void) {
+    if (!vk_requested) gl_bind();
     if (game_loaded) { core.unload_game(); game_loaded = false; }
+    if (hw_enabled && hw.context_destroy) hw.context_destroy();
     if (core_initialized) { core.deinit(); core_initialized = false; }
+    hw_teardown();
     clear_options();
     audio_in_frames = 0;
     resample_pos = 0;
     buttons = 0;
+    analog_lx = analog_ly = 0;
     touch_down = 0;
+    kb_clear();
     frame_w = frame_h = 0;
 }
 
@@ -431,6 +776,23 @@ static void copy_jstring(JNIEnv *env, jstring s, char *out, size_t cap) {
     (*env)->ReleaseStringUTFChars(env, s, c);
 }
 
+/** Configure le pilote Vulkan (libadrenotools) avant nativeInit. */
+JNIEXPORT void JNICALL JNI(nativeSetGpuDriver)(JNIEnv *env, jclass cls, jstring jhook, jstring jdir, jstring jlib, jboolean prefer_vk) {
+    (void)cls;
+    char hook[1024], dir[1024], lib[256];
+    copy_jstring(env, jhook, hook, sizeof(hook));
+    copy_jstring(env, jdir, dir, sizeof(dir));
+    copy_jstring(env, jlib, lib, sizeof(lib));
+    reboy_vk_set_driver(hook, dir, lib);
+    vk_preferred = prefer_vk == JNI_TRUE;
+}
+
+/** Nom du GPU Vulkan actif (vide si OpenGL ES / logiciel). */
+JNIEXPORT jstring JNICALL JNI(nativeActiveGpu)(JNIEnv *env, jclass cls) {
+    (void)cls;
+    return (*env)->NewStringUTF(env, reboy_vk_is_active() ? reboy_vk_active_gpu_name() : "");
+}
+
 JNIEXPORT jboolean JNICALL JNI(nativeInit)(JNIEnv *env, jclass cls, jstring jpath, jstring jsystem, jstring jsave) {
     (void)cls;
     char path[1024];
@@ -438,6 +800,8 @@ JNIEXPORT jboolean JNICALL JNI(nativeInit)(JNIEnv *env, jclass cls, jstring jpat
     copy_jstring(env, jsystem, system_dir, sizeof(system_dir));
     copy_jstring(env, jsave, save_dir, sizeof(save_dir));
     shutdown_core();
+    hw_allowed = strstr(path, "mkxp") != NULL || strstr(path, "azahar") != NULL || strstr(path, "citra") != NULL;
+    analog_dpad = strstr(path, "azahar") != NULL || strstr(path, "citra") != NULL;
     if (!open_core(path)) return JNI_FALSE;
     if (core.api_version() != RETRO_API_VERSION) { LOGE("Version d'API libretro inattendue"); return JNI_FALSE; }
     pixel_format = RETRO_PIXEL_FORMAT_0RGB1555;
@@ -532,14 +896,19 @@ JNIEXPORT jdoubleArray JNICALL JNI(nativeLoadGame)(JNIEnv *env, jclass cls, jstr
         game.data = rom_data;
         game.size = size;
     }
-    if (!core.load_game(&game)) { LOGE("Le cœur refuse le jeu"); return NULL; }
+    if (!vk_requested) gl_bind();
+    if (!core.load_game(&game)) { LOGE("Le cœur refuse le jeu"); if (!vk_requested) gl_unbind(); return NULL; }
     game_loaded = true;
     core.set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
 
     struct retro_system_av_info av;
     memset(&av, 0, sizeof(av));
     core.get_system_av_info(&av);
+    hw_setup_framebuffer(av.geometry.max_width, av.geometry.max_height);
+    if (!vk_requested) gl_unbind();
+    if (vk_requested && !reboy_vk_is_active()) return NULL;
     audio_rate = av.timing.sample_rate > 0 ? av.timing.sample_rate : 32768.0;
+    current_fps = av.timing.fps > 0 ? av.timing.fps : 60.0;
     resample_pos = 0;
     audio_in_frames = 0;
 
@@ -553,13 +922,28 @@ JNIEXPORT jdoubleArray JNICALL JNI(nativeLoadGame)(JNIEnv *env, jclass cls, jstr
 JNIEXPORT void JNICALL JNI(nativeRunFrame)(JNIEnv *env, jclass cls, jintArray jpixels, jint w, jint h, jboolean copy) {
     (void)cls;
     if (!game_loaded) return;
+    kb_flush();
+    if (!vk_requested) gl_bind();
     core.run();
+    if (!vk_requested) gl_unbind();
     if (!copy || !frame || frame_w == 0) return;
     jint *dst = (*env)->GetPrimitiveArrayCritical(env, jpixels, NULL);
     if (!dst) return;
-    unsigned cw = frame_w < (unsigned)w ? frame_w : (unsigned)w;
-    unsigned ch = frame_h < (unsigned)h ? frame_h : (unsigned)h;
-    for (unsigned y = 0; y < ch; y++) memcpy(dst + (size_t)y * w, frame + (size_t)y * frame_w, cw * sizeof(uint32_t));
+    unsigned uw = (unsigned)w, uh = (unsigned)h;
+    if (frame_w == uw && frame_h == uh) {
+        memcpy(dst, frame, (size_t)uw * uh * sizeof(uint32_t));
+    } else if (frame_w > uw || frame_h > uh) {
+        /* Image plus grande que le tampon (ex. 3DS en résolution 2×/3× changée en cours de partie) : réduction propre. */
+        for (unsigned y = 0; y < uh; y++) {
+            const uint32_t *src = frame + (size_t)((y * frame_h) / uh) * frame_w;
+            uint32_t *row = (uint32_t *)dst + (size_t)y * uw;
+            for (unsigned x = 0; x < uw; x++) row[x] = src[(x * frame_w) / uw];
+        }
+    } else {
+        /* Image plus petite ou égale : centrée (RPG Maker VX : 544 × 416 dans 640 × 480) */
+        size_t off = (size_t)((uh - frame_h) / 2) * uw + (uw - frame_w) / 2;
+        for (unsigned y = 0; y < frame_h; y++) memcpy(dst + off + (size_t)y * uw, frame + (size_t)y * frame_w, frame_w * sizeof(uint32_t));
+    }
     (*env)->ReleasePrimitiveArrayCritical(env, jpixels, dst, 0);
 }
 
@@ -593,9 +977,24 @@ JNIEXPORT jshortArray JNICALL JNI(nativeDrainAudio)(JNIEnv *env, jclass cls) {
     return arr;
 }
 
+/** Images par seconde actuelles (un jeu RPG Maker peut changer Graphics.frame_rate en cours de partie). */
+JNIEXPORT jdouble JNICALL JNI(nativeFps)(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return current_fps;
+}
+
 JNIEXPORT void JNICALL JNI(nativeSetButtons)(JNIEnv *env, jclass cls, jint mask) {
     (void)env; (void)cls;
     buttons = (uint32_t)mask;
+}
+
+/** Stick analogique gauche / Circle Pad 3DS, entre -32767 et 32767. */
+JNIEXPORT void JNICALL JNI(nativeSetAnalog)(JNIEnv *env, jclass cls, jint x, jint y) {
+    (void)env; (void)cls;
+    if (x < -32767) x = -32767; else if (x > 32767) x = 32767;
+    if (y < -32767) y = -32767; else if (y > 32767) y = 32767;
+    analog_lx = (int16_t)x;
+    analog_ly = (int16_t)y;
 }
 
 /** Position du stylet, en pixels de l'image complète du cœur (NDS : 256 × 384, écran du bas en dessous). */
@@ -604,6 +1003,21 @@ JNIEXPORT void JNICALL JNI(nativeSetTouch)(JNIEnv *env, jclass cls, jint x, jint
     touch_x = x;
     touch_y = y;
     touch_down = pressed ? 1 : 0;
+}
+
+/** Enfile une touche clavier libretro (exécutée sur le fil d'émulation avant core.run()). */
+JNIEXPORT void JNICALL JNI(nativeSendKey)(JNIEnv *env, jclass cls, jint keycode, jint unicode, jint mods, jboolean down) {
+    (void)env; (void)cls;
+    pthread_mutex_lock(&kb_mutex);
+    int next = (kb_head + 1) % KB_QUEUE_CAP;
+    if (next != kb_tail) {
+        kb_queue[kb_head].keycode = (unsigned)(keycode >= 0 ? keycode : 0);
+        kb_queue[kb_head].unicode = (uint32_t)(unicode >= 0 ? unicode : 0);
+        kb_queue[kb_head].mods = (uint16_t)(mods & 0xFFFF);
+        kb_queue[kb_head].down = down == JNI_TRUE;
+        kb_head = next;
+    }
+    pthread_mutex_unlock(&kb_mutex);
 }
 
 JNIEXPORT jbyteArray JNICALL JNI(nativeGetMemory)(JNIEnv *env, jclass cls, jint type) {
@@ -631,12 +1045,17 @@ JNIEXPORT jboolean JNICALL JNI(nativeSetMemory)(JNIEnv *env, jclass cls, jint ty
 JNIEXPORT jbyteArray JNICALL JNI(nativeSerialize)(JNIEnv *env, jclass cls) {
     (void)cls;
     if (!game_loaded) return NULL;
+    if (!vk_requested) gl_bind();
     size_t size = core.serialize_size();
+    if (!vk_requested) gl_unbind();
     if (!size) return NULL;
     void *buf = malloc(size);
     if (!buf) return NULL;
     jbyteArray arr = NULL;
-    if (core.serialize(buf, size)) {
+    if (!vk_requested) gl_bind();
+    bool ok = core.serialize(buf, size);
+    if (!vk_requested) gl_unbind();
+    if (ok) {
         arr = (*env)->NewByteArray(env, (jsize)size);
         (*env)->SetByteArrayRegion(env, arr, 0, (jsize)size, buf);
     }
@@ -651,14 +1070,20 @@ JNIEXPORT jboolean JNICALL JNI(nativeUnserialize)(JNIEnv *env, jclass cls, jbyte
     void *buf = malloc((size_t)len);
     if (!buf) return JNI_FALSE;
     (*env)->GetByteArrayRegion(env, jdata, 0, len, buf);
+    if (!vk_requested) gl_bind();
     bool ok = core.unserialize(buf, (size_t)len);
+    if (!vk_requested) gl_unbind();
     free(buf);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL JNI(nativeReset)(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
-    if (game_loaded) core.reset();
+    if (game_loaded) {
+        if (!vk_requested) gl_bind();
+        core.reset();
+        if (!vk_requested) gl_unbind();
+    }
 }
 
 JNIEXPORT void JNICALL JNI(nativeShutdown)(JNIEnv *env, jclass cls) {

@@ -58,6 +58,8 @@ class CastGame(
     val touch: (Int, Int, Boolean) -> Unit,
     val openMenu: () -> Unit,
     val toggleFastForward: () -> Unit,
+    /** Stick analogique / Circle Pad 3DS (-1 à 1). */
+    val setAnalog: (Float, Float) -> Unit = { _, _ -> },
     /** NDS : image de l'écran du bas (256 × 192, ARGB) pour l'afficher sur le téléphone, et son compteur d'images. */
     val bottomScreen: IntArray? = null,
     val bottomVersion: java.util.concurrent.atomic.AtomicLong = java.util.concurrent.atomic.AtomicLong(),

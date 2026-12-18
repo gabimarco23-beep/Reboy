@@ -197,6 +197,7 @@ fun CastControllerScreen() {
             fastForward = false,
             onButton = ::onButton,
             onFastForward = { game?.toggleFastForward?.invoke() },
+            onAnalog = { x, y -> game?.setAnalog?.invoke(x, y) },
             portrait = portrait,
         )
     }
@@ -211,21 +212,25 @@ private fun dpadCode(b: EmuButton) = when (b) {
     else -> KeyEvent.KEYCODE_DPAD_RIGHT
 }
 
-/** Écran tactile de la NDS sur le téléphone (256 × 192) : l'image reste sur le PC. */
+/** Écran tactile de la NDS (256 × 192) ou de la 3DS (320 × 240) sur le téléphone : le grand écran reste sur le PC. */
 @Composable
 private fun TouchScreenPad(game: CastGame) {
+    val srcW = game.platform.frameWidth
+    val srcH = game.platform.frameHeight / 2
+    val bottomW = if (game.platform == Platform.N3DS) 320 else srcW
+    val bottomX = (srcW - bottomW) / 2
     Box(
         Modifier
             .fillMaxWidth()
-            .aspectRatio(256f / 192f)
+            .aspectRatio(bottomW.toFloat() / srcH.toFloat())
             .background(Color(0xFF111111), RoundedCornerShape(8.dp))
             .border(1.dp, ReBoyColors.Line, RoundedCornerShape(8.dp))
             .pointerInput(game) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     fun send(x: Float, y: Float, pressed: Boolean) {
-                        val px = (x / size.width * 256).toInt().coerceIn(0, 255)
-                        val py = (y / size.height * 192).toInt().coerceIn(0, 191)
+                        val px = bottomX + (x / size.width * bottomW).toInt().coerceIn(0, bottomW - 1)
+                        val py = srcH + (y / size.height * srcH).toInt().coerceIn(0, srcH - 1)
                         game.touch(px, py, pressed)
                     }
                     send(down.position.x, down.position.y, true)
@@ -243,9 +248,9 @@ private fun TouchScreenPad(game: CastGame) {
         if (pixels == null) {
             Text(stringResource(R.string.cast_touch_screen), color = ReBoyColors.Muted, textAlign = TextAlign.Center, modifier = Modifier.padding(12.dp))
         } else {
-            // Écran du bas de la DS, mis à jour à chaque image du téléphone
-            val bitmap = remember { android.graphics.Bitmap.createBitmap(256, 192, android.graphics.Bitmap.Config.ARGB_8888) }
-            val image = remember { bitmap.asImageBitmap() }
+            // Écran du bas (NDS / 3DS), mis à jour à chaque image du téléphone
+            val bitmap = remember(game.platform) { android.graphics.Bitmap.createBitmap(bottomW, srcH, android.graphics.Bitmap.Config.ARGB_8888) }
+            val image = remember(bitmap) { bitmap.asImageBitmap() }
             var tick by remember { mutableLongStateOf(0L) }
             LaunchedEffect(game) {
                 var last = -1L
@@ -254,7 +259,7 @@ private fun TouchScreenPad(game: CastGame) {
                     val v = game.bottomVersion.get()
                     if (v != last) {
                         last = v
-                        synchronized(pixels) { bitmap.setPixels(pixels, 0, 256, 0, 0, 256, 192) }
+                        synchronized(pixels) { bitmap.setPixels(pixels, bottomX, srcW, 0, 0, bottomW, srcH) }
                         tick = v
                     }
                 }

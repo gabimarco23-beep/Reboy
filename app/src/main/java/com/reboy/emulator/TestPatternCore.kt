@@ -64,9 +64,9 @@ class TestPatternCore(override val platform: Platform) : EmulatorCore {
             val color = if (b in pressed) 0xFFFFFFFF.toInt() else 0xFF3A3A3A.toInt()
             fill(frame, 6 + i * 10, 6, 7, 7, color)
         }
-        // NDS : point du stylet sur l'écran du bas
+        // NDS / 3DS : point du stylet sur l'écran du bas
         if (platform.isDualScreen && touchX >= 0) {
-            fill(frame, touchX - 3, h / 2 + touchY - 3, 7, 7, 0xFFFFFFFF.toInt())
+            fill(frame, touchX - 3, touchY - 3, 7, 7, 0xFFFFFFFF.toInt())
         }
     }
 

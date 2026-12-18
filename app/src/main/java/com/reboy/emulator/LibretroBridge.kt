@@ -9,6 +9,12 @@ internal object LibretroBridge {
 
     val available: Boolean = runCatching { System.loadLibrary("reboy_frontend") }.isSuccess
 
+    /** Configure le pilote Vulkan (libadrenotools) avant [nativeInit]. */
+    @JvmStatic external fun nativeSetGpuDriver(hookDir: String, driverDir: String, driverLib: String, preferVulkan: Boolean)
+
+    /** Nom du GPU Vulkan actif (vide si OpenGL ES / logiciel). */
+    @JvmStatic external fun nativeActiveGpu(): String
+
     /** Ouvre le cœur (.so) et l'initialise. Les dossiers « système » (BIOS) et « sauvegardes » sont donnés ici. */
     @JvmStatic external fun nativeInit(corePath: String, systemDir: String, saveDir: String): Boolean
 
@@ -23,8 +29,11 @@ internal object LibretroBridge {
     @JvmStatic external fun nativeLoadGame(romPath: String): DoubleArray?
     @JvmStatic external fun nativeRunFrame(pixels: IntArray, width: Int, height: Int, copy: Boolean)
     @JvmStatic external fun nativeDrainAudio(): ShortArray?
+    @JvmStatic external fun nativeFps(): Double
     @JvmStatic external fun nativeSetButtons(mask: Int)
+    @JvmStatic external fun nativeSetAnalog(x: Int, y: Int)
     @JvmStatic external fun nativeSetTouch(x: Int, y: Int, pressed: Boolean)
+    @JvmStatic external fun nativeSendKey(keycode: Int, unicode: Int, mods: Int, down: Boolean)
     @JvmStatic external fun nativeGetMemory(type: Int): ByteArray?
     @JvmStatic external fun nativeSetMemory(type: Int, data: ByteArray): Boolean
     @JvmStatic external fun nativeSerialize(): ByteArray?

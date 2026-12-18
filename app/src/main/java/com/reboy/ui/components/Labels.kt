@@ -8,8 +8,16 @@ import com.reboy.R
 import com.reboy.core.EmuButton
 import com.reboy.data.BackgroundStyle
 import com.reboy.data.BiosMode
+import com.reboy.data.N3dsAudioEmulation
+import com.reboy.data.N3dsGraphicsApi
+import com.reboy.data.N3dsRegion
+import com.reboy.data.N3dsRightAnalog
+import com.reboy.data.N3dsStereoMode
+import com.reboy.data.N3dsTextureFilter
+import com.reboy.data.N3dsTextureSampling
 import com.reboy.data.NdsLanguage
 import com.reboy.data.NdsLayout
+import com.reboy.data.PadSkin
 import com.reboy.data.ScaleMode
 import com.reboy.data.StartInterface
 import com.reboy.data.VideoFilter
@@ -23,9 +31,18 @@ import com.reboy.data.VideoFilter
 @StringRes fun VideoFilter.label() = when (this) {
     VideoFilter.SHARP -> R.string.filter_sharp
     VideoFilter.SMOOTH -> R.string.filter_smooth
+    VideoFilter.ANIME4K -> R.string.filter_anime4k
     VideoFilter.HQ -> R.string.filter_hq
     VideoFilter.LCD -> R.string.filter_lcd
     VideoFilter.CRT -> R.string.filter_crt
+}
+
+@StringRes fun PadSkin.label() = when (this) {
+    PadSkin.AZAHAR -> R.string.pad_skin_azahar
+    PadSkin.GLASS -> R.string.pad_skin_glass
+    PadSkin.CLASSIC_RETRO -> R.string.pad_skin_retro
+    PadSkin.NEON -> R.string.pad_skin_neon
+    PadSkin.MINIMAL -> R.string.pad_skin_minimal
 }
 
 @StringRes fun NdsLanguage.label() = when (this) {
@@ -44,6 +61,60 @@ import com.reboy.data.VideoFilter
     NdsLayout.LARGE_SMALL -> R.string.layout_large_small
     NdsLayout.TOP_FOCUS -> R.string.layout_top
     NdsLayout.BOTTOM_FOCUS -> R.string.layout_bottom
+}
+
+@StringRes fun N3dsGraphicsApi.label() = when (this) {
+    N3dsGraphicsApi.OPENGL -> R.string.n3ds_api_opengl
+    N3dsGraphicsApi.VULKAN -> R.string.n3ds_api_vulkan
+    N3dsGraphicsApi.SOFTWARE -> R.string.n3ds_api_software
+}
+
+@StringRes fun N3dsTextureFilter.label() = when (this) {
+    N3dsTextureFilter.NONE -> R.string.n3ds_tex_filter_none
+    N3dsTextureFilter.ANIME4K -> R.string.n3ds_tex_filter_anime4k
+    N3dsTextureFilter.BICUBIC -> R.string.n3ds_tex_filter_bicubic
+    N3dsTextureFilter.SCALE_FORCE -> R.string.n3ds_tex_filter_scaleforce
+    N3dsTextureFilter.XBRZ -> R.string.n3ds_tex_filter_xbrz
+    N3dsTextureFilter.MMPX -> R.string.n3ds_tex_filter_mmpx
+}
+
+@StringRes fun N3dsTextureSampling.label() = when (this) {
+    N3dsTextureSampling.GAME_CONTROLLED -> R.string.n3ds_tex_sampling_game
+    N3dsTextureSampling.NEAREST -> R.string.n3ds_tex_sampling_nearest
+    N3dsTextureSampling.LINEAR -> R.string.n3ds_tex_sampling_linear
+}
+
+@StringRes fun N3dsAudioEmulation.label() = when (this) {
+    N3dsAudioEmulation.HLE -> R.string.n3ds_audio_hle
+    N3dsAudioEmulation.LLE -> R.string.n3ds_audio_lle
+    N3dsAudioEmulation.LLE_MULTITHREAD -> R.string.n3ds_audio_lle_mt
+}
+
+@StringRes fun N3dsRegion.label() = when (this) {
+    N3dsRegion.AUTO -> R.string.language_auto
+    N3dsRegion.EUROPE -> R.string.n3ds_region_europe
+    N3dsRegion.USA -> R.string.n3ds_region_usa
+    N3dsRegion.JAPAN -> R.string.n3ds_region_japan
+    N3dsRegion.AUSTRALIA -> R.string.n3ds_region_australia
+    N3dsRegion.CHINA -> R.string.n3ds_region_china
+    N3dsRegion.KOREA -> R.string.n3ds_region_korea
+    N3dsRegion.TAIWAN -> R.string.n3ds_region_taiwan
+}
+
+@StringRes fun N3dsStereoMode.label() = when (this) {
+    N3dsStereoMode.OFF -> R.string.n3ds_stereo_off
+    N3dsStereoMode.SIDE_BY_SIDE -> R.string.n3ds_stereo_sbs
+    N3dsStereoMode.SIDE_BY_SIDE_FULL -> R.string.n3ds_stereo_sbs_full
+    N3dsStereoMode.ANAGLYPH -> R.string.n3ds_stereo_anaglyph
+    N3dsStereoMode.INTERLACED -> R.string.n3ds_stereo_interlaced
+    N3dsStereoMode.REVERSE_INTERLACED -> R.string.n3ds_stereo_rev_interlaced
+    N3dsStereoMode.CARDBOARD -> R.string.n3ds_stereo_cardboard
+}
+
+@StringRes fun N3dsRightAnalog.label() = when (this) {
+    N3dsRightAnalog.C_STICK_AND_TOUCH -> R.string.n3ds_analog_both
+    N3dsRightAnalog.C_STICK -> R.string.n3ds_analog_cstick
+    N3dsRightAnalog.TOUCH -> R.string.n3ds_analog_touch
 }
 
 @StringRes fun StartInterface.label() = when (this) {

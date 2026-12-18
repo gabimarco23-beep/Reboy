@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -378,7 +379,7 @@ private fun ConsoleTabs(filter: Platform?, onSelect: (Platform?) -> Unit, onAdd:
     val w by animateDpAsState(target?.second ?: 0.dp, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow), label = "w")
 
     Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
             if (target != null) {
                 Box(
                     Modifier

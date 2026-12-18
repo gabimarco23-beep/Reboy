@@ -164,7 +164,8 @@ static void declare_v2(const struct retro_core_options_v2 *opts) {
 /* ------------------------------------------------------------------ */
 
 static struct retro_hw_render_callback hw;
-static bool hw_allowed = false; /* seulement pour mkxp-z : les consoles gardent leur rendu logiciel */
+static bool hw_allowed = false; /* pour mkxp-z, Azahar et Citra : les autres consoles restent logicielles */
+static bool analog_dpad = false; /* 3DS : duplique la croix sur le Circle Pad (stick analogique gauche) */
 static bool hw_enabled = false;
 static EGLDisplay egl_dpy = EGL_NO_DISPLAY;
 static EGLContext egl_ctx = EGL_NO_CONTEXT;
@@ -450,6 +451,20 @@ static int16_t input_state(unsigned port, unsigned device, unsigned index, unsig
     case RETRO_DEVICE_JOYPAD:
         if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return (int16_t)buttons;
         return (buttons >> id) & 1;
+    case RETRO_DEVICE_ANALOG:
+        if (analog_dpad && index == RETRO_DEVICE_INDEX_ANALOG_LEFT) {
+            if (id == RETRO_DEVICE_ID_ANALOG_X) {
+                int left = (buttons >> RETRO_DEVICE_ID_JOYPAD_LEFT) & 1;
+                int right = (buttons >> RETRO_DEVICE_ID_JOYPAD_RIGHT) & 1;
+                return (int16_t)((right - left) * 0x7FFF);
+            }
+            if (id == RETRO_DEVICE_ID_ANALOG_Y) {
+                int up = (buttons >> RETRO_DEVICE_ID_JOYPAD_UP) & 1;
+                int down = (buttons >> RETRO_DEVICE_ID_JOYPAD_DOWN) & 1;
+                return (int16_t)((down - up) * 0x7FFF);
+            }
+        }
+        return 0;
     case RETRO_DEVICE_POINTER:
         if (index != 0) return 0;
         switch (id) {
@@ -654,7 +669,8 @@ JNIEXPORT jboolean JNICALL JNI(nativeInit)(JNIEnv *env, jclass cls, jstring jpat
     copy_jstring(env, jsystem, system_dir, sizeof(system_dir));
     copy_jstring(env, jsave, save_dir, sizeof(save_dir));
     shutdown_core();
-    hw_allowed = strstr(path, "mkxp") != NULL;
+    hw_allowed = strstr(path, "mkxp") != NULL || strstr(path, "azahar") != NULL || strstr(path, "citra") != NULL;
+    analog_dpad = strstr(path, "azahar") != NULL || strstr(path, "citra") != NULL;
     if (!open_core(path)) return JNI_FALSE;
     if (core.api_version() != RETRO_API_VERSION) { LOGE("Version d'API libretro inattendue"); return JNI_FALSE; }
     pixel_format = RETRO_PIXEL_FORMAT_0RGB1555;

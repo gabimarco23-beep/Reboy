@@ -359,8 +359,10 @@ private fun GameSession(game: Game, onExit: () -> Unit) {
                         val part = layoutParts.firstOrNull { it.isTouchScreen && it.dst.contains(down.position) }
                             ?: return@awaitEachGesture
                         fun send(pos: Offset, pressed: Boolean) {
-                            val x = ((pos.x - part.dst.left) / part.dst.width * part.src.width).toInt().coerceIn(0, part.src.width.toInt() - 1)
-                            val y = ((pos.y - part.dst.top) / part.dst.height * part.src.height).toInt().coerceIn(0, part.src.height.toInt() - 1)
+                            val x = (part.src.left + (pos.x - part.dst.left) / part.dst.width * part.src.width).toInt()
+                                .coerceIn(part.src.left.toInt(), part.src.right.toInt() - 1)
+                            val y = (part.src.top + (pos.y - part.dst.top) / part.dst.height * part.src.height).toInt()
+                                .coerceIn(part.src.top.toInt(), part.src.bottom.toInt() - 1)
                             core.touch(x, y, pressed)
                         }
                         send(down.position, true)

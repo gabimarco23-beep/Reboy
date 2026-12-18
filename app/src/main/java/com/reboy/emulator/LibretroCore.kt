@@ -131,6 +131,20 @@ class LibretroCore(
                     add(Rule("use_external_bios$", if (custom) "enabled" else "disabled", if (custom) "on" else "off"))
                     add(Rule("jit_enable$", "enabled", "on"))
                 }
+                Platform.N3DS -> {
+                    // Azahar (3DS) : rendu OpenGL ES 3.x natif 1×, écrans empilés (400 × 480)
+                    add(Rule("^citra_graphics_api$", "opengl", "gles", "open.*"))
+                    add(Rule("^citra_layout_option$", "default top-bottom", "top-bottom"))
+                    add(Rule("^citra_resolution_factor$", "^1x"))
+                    add(Rule("^citra_use_cpu_jit$", "enabled", "on"))
+                    add(Rule("^citra_use_hw_shader$", "enabled", "on"))
+                    add(Rule("^citra_use_shader_jit$", "enabled", "on"))
+                    add(Rule("^citra_use_disk_shader_cache$", "enabled", "on"))
+                    add(Rule("^citra_use_libretro_save_path$", "enabled", "on"))
+                    add(Rule("^citra_enable_touch_touchscreen$", "enabled", "on"))
+                    add(Rule("^citra_enable_mouse_touchscreen$", "enabled", "on"))
+                    add(Rule("^citra_swap_screen$", "disabled", "off"))
+                }
                 Platform.RPGM -> {
                     add(Rule("frame_?skip$", "disabled", "off", "0"))
                     add(Rule("rgss_version$", "inherit", "auto"))
@@ -152,6 +166,9 @@ class LibretroCore(
                     add(Rule("interframe_blending$|mix_frames$", *if (c.frameBlending) arrayOf("mix_smart", "mix", "accurate", "enabled", "on") else off))
                 }
                 Platform.NDS -> add(Rule("language$", *c.ndsLanguage.coreValues))
+                Platform.N3DS -> {
+                    add(Rule("^citra_language_value$", *c.ndsLanguage.coreValues))
+                }
                 Platform.RPGM -> Unit
             }
         }
@@ -181,10 +198,10 @@ class LibretroCore(
         LibretroBridge.nativeSetButtons(buttonMask)
     }
 
-    /** (x, y) en pixels de l'écran du bas : le cœur attend des coordonnées dans l'image complète (écran du bas en dessous). */
+    /** (x, y) en pixels dans l'image complète produite par le cœur (NDS : 256 × 384, 3DS : 400 × 480). */
     override fun touch(x: Int, y: Int, pressed: Boolean) {
         if (!platform.isDualScreen) return
-        LibretroBridge.nativeSetTouch(x, y + platform.frameHeight / 2, pressed)
+        LibretroBridge.nativeSetTouch(x, y, pressed)
     }
 
     // ---- Sauvegardes ----
@@ -244,7 +261,7 @@ class LibretroCore(
                         else -> "firmware.bin"
                     },
                 )
-                Platform.RPGM -> emptyList()
+                Platform.N3DS, Platform.RPGM -> emptyList()
             }
             names.forEach { bios.file.copyTo(File(dir, it), overwrite = true) }
         }
@@ -260,6 +277,8 @@ class LibretroCore(
         val dir = File(context.cacheDir, "roms").apply { mkdirs() }
         if (uri.scheme == "file") {
             val src = uri.path?.let(::File)?.takeIf { it.isFile } ?: error("jeu illisible")
+            // 3DS (500 Mo – 4 Go) : Azahar lit le fichier sur place sans copie dans le cache
+            if (platform == Platform.N3DS) return src
             val ext = src.extension.lowercase().ifBlank { platform.extensions.first() }
             val target = File(dir, "${saveFile.nameWithoutExtension}.$ext")
             val size = src.length()

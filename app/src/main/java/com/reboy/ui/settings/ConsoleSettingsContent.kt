@@ -73,7 +73,7 @@ fun ConsoleSettingsContent(platform: Platform) {
             ToggleRow(stringResource(R.string.color_correction), s.colorCorrection) { v -> update { it.copy(colorCorrection = v) } }
             ToggleRow(stringResource(R.string.frame_blending), s.frameBlending, subtitle = stringResource(R.string.frame_blending_hint)) { v -> update { it.copy(frameBlending = v) } }
         }
-        if (platform == Platform.NDS) {
+        if (platform.isDualScreen) {
             ChoiceRow(stringResource(R.string.nds_layout_portrait), NdsLayout.entries, s.ndsLayout, { stringResource(it.label()) }) { v -> update { it.copy(ndsLayout = v) } }
             ChoiceRow(stringResource(R.string.nds_layout_landscape), NdsLayout.entries, s.ndsLayoutLandscape, { stringResource(it.label()) }) { v -> update { it.copy(ndsLayoutLandscape = v) } }
             ToggleRow(stringResource(R.string.nds_swap_screens), s.ndsSwapScreens) { v -> update { it.copy(ndsSwapScreens = v) } }
@@ -85,7 +85,7 @@ fun ConsoleSettingsContent(platform: Platform) {
         SectionHeader(stringResource(R.string.section_sound))
         StepperRow(stringResource(R.string.console_volume), s.volume, 0..100, step = 10, format = { "$it %" }) { v -> update { it.copy(volume = v) } }
 
-        if (platform != Platform.RPGM) {
+        if (platform != Platform.RPGM && platform != Platform.N3DS) {
         SectionHeader(stringResource(R.string.bios))
         ChoiceRow(
             stringResource(R.string.bios),
@@ -120,7 +120,7 @@ fun GameSettingsContent(game: Game) {
         SectionHeader(stringResource(R.string.section_video))
         ChoiceRow(stringResource(R.string.scale), listOf<ScaleMode?>(null) + ScaleMode.entries, o.scale, { it?.let { v -> stringResource(v.label()) } ?: inherit }) { v -> update { it.copy(scale = v) } }
         ChoiceRow(stringResource(R.string.filter), listOf<VideoFilter?>(null) + VideoFilter.entries, o.filter, { it?.let { v -> stringResource(v.label()) } ?: inherit }) { v -> update { it.copy(filter = v) } }
-        if (game.platform == Platform.NDS) {
+        if (game.platform.isDualScreen) {
             ChoiceRow(stringResource(R.string.nds_layout), listOf<NdsLayout?>(null) + NdsLayout.entries, o.ndsLayout, { it?.let { v -> stringResource(v.label()) } ?: inherit }) { v -> update { it.copy(ndsLayout = v) } }
         }
 

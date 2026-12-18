@@ -219,7 +219,7 @@ private data class PadStyle(val dpadScale: Float, val actionScale: Float)
 private fun padStyle(platform: Platform) = when (platform) {
     Platform.GBC -> PadStyle(dpadScale = 1.1f, actionScale = 1.3f)
     Platform.GBA -> PadStyle(dpadScale = 1.0f, actionScale = 1.15f)
-    Platform.NDS, Platform.RPGM -> PadStyle(dpadScale = 0.9f, actionScale = 0.9f)
+    Platform.NDS, Platform.N3DS, Platform.RPGM -> PadStyle(dpadScale = 0.9f, actionScale = 0.9f)
 }
 
 /** Hauteur de la manette tactile (sans les gâchettes), pour réserver sa place sous l'image en portrait. */

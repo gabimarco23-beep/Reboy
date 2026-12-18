@@ -60,6 +60,16 @@ enum class Platform(
         ),
         frameWidth = 256, frameHeight = 384, plannedEngine = "melonDS",
     ),
+    N3DS(
+        id = "3ds", displayName = "3DS",
+        extensions = setOf("3ds", "cci", "cxi", "3dsx", "app", "z3ds", "zcci", "zcxi"),
+        buttons = DPAD + listOf(
+            EmuButton.A, EmuButton.B, EmuButton.X, EmuButton.Y,
+            EmuButton.L, EmuButton.R, EmuButton.START, EmuButton.SELECT,
+        ),
+        // Azahar en mode Top-Bottom : haut 400 × 240, bas 320 × 240 centré (400 × 480)
+        frameWidth = 400, frameHeight = 480, plannedEngine = "Azahar",
+    ),
     RPGM(
         id = "rpgm", displayName = "RPG Maker", extensions = setOf("ini"),
         buttons = DPAD + listOf(
@@ -70,7 +80,7 @@ enum class Platform(
         frameWidth = 640, frameHeight = 480, plannedEngine = "mkxp-z",
     );
 
-    val isDualScreen: Boolean get() = this == NDS
+    val isDualScreen: Boolean get() = this == NDS || this == N3DS
 
     companion object {
         const val RPGM_MARKER = "Game.ini"

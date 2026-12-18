@@ -102,6 +102,7 @@ import com.reboy.ui.components.ProfileAvatar
 import com.reboy.ui.components.ReBoyLogo
 import com.reboy.ui.components.formatPlayTime
 import com.reboy.ui.components.rememberActiveProfile
+import com.reboy.ui.components.rememberGameFolderPicker
 import com.reboy.ui.components.reboyFocus
 import com.reboy.ui.navigation.rememberApp
 import com.reboy.ui.theme.PixelTitle
@@ -129,13 +130,8 @@ fun SimpleHomeScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf<Platform?>(null) }
     var selected by remember { mutableStateOf<Game?>(null) }
-    var pickFor by remember { mutableStateOf<Platform?>(null) }
 
-    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        val platform = pickFor
-        if (uri != null && platform != null) scope.launch { app.library.addFolder(platform, uri) }
-    }
-    val addFolder: (Platform) -> Unit = { pickFor = it; folderPicker.launch(null) }
+    val addFolder = rememberGameFolderPicker()
 
     val lastPlayed = games.filter { it.lastPlayed > 0 }.maxByOrNull { it.lastPlayed }
     val list = games

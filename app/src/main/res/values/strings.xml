@@ -300,4 +300,21 @@ Croix : se déplacer · A : valider · B : retour</string>
 Le bouton menu en haut ouvre le menu du jeu.</string>
     <string name="cast_touch_screen">Écran tactile de la DS</string>
     <string name="rpgm_copying">Préparation du jeu, à faire une seule fois : %1$d %% (%2$d / %3$d Mo)\nGarde ReBoy ouvert et l\'écran allumé.</string>
+
+    <!-- Explorateur de dossiers intégré -->
+    <string name="folder_access_title">Accès aux dossiers du téléphone</string>
+    <string name="folder_access_text">ReBoy peut parcourir tes dossiers directement, sans passer par le sélecteur Android (qui peut bloquer sur certaines versions d\'Android 17 / One UI 9.0).\n\nSi l\'interrupteur est bloqué sur Android 13+ : Paramètres → Applications → ReBoy → ⋮ → Autoriser les paramètres restreints.</string>
+    <string name="folder_access_grant">Autoriser</string>
+    <string name="folder_access_saf_fallback">Sélecteur Android</string>
+    <string name="folder_browser_title">Dossier de jeux %1$s</string>
+    <string name="folder_browser_internal">Stockage interne</string>
+    <string name="folder_browser_use">Choisir ce dossier</string>
+    <string name="folder_browser_rpgm_found">Game.ini détecté dans ce dossier</string>
+    <plurals name="folder_browser_games_here">
+        <item quantity="one">%1$d jeu trouvé directement ici</item>
+        <item quantity="many">%1$d jeux trouvés directement ici</item>
+        <item quantity="other">%1$d jeux trouvés directement ici</item>
+    </plurals>
+    <string name="folder_browser_no_subfolders">Aucun sous-dossier</string>
+    <string name="folder_browser_unreadable">Impossible de lire ce dossier</string>
 </resources>

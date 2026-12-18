@@ -37,6 +37,11 @@ internal object RpgMakerFiles {
         dir.listFiles()?.firstOrNull { it.isFile && it.name.equals(Platform.RPGM_MARKER, ignoreCase = true) }
 
     private fun prepareLocked(context: Context, folder: Uri): File {
+        // Dossier local lu directement (file://) : pas besoin de recopier le jeu
+        if (folder.scheme == "file") {
+            val dir = folder.path?.let(::File)?.takeIf { it.isDirectory } ?: error("dossier du jeu illisible")
+            return findGameIni(dir) ?: error("Game.ini introuvable dans ce dossier")
+        }
         val base = context.getExternalFilesDir("rpgmaker") ?: File(context.filesDir, "rpgmaker")
         val target = File(base, folder.toString().shortHash()).apply { mkdirs() }
         val marker = File(target, DONE_MARKER)

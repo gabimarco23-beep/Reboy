@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 
 private val Context.libraryStore: DataStore<Preferences> by preferencesDataStore(name = "reboy_library")
 
@@ -84,21 +85,31 @@ class LibraryRepository(context: Context, scope: CoroutineScope) {
     fun game(id: String): Game? = games.value.firstOrNull { it.id == id }
 
     suspend fun addFolder(platform: Platform, treeUri: Uri) {
-        runCatching {
-            appContext.contentResolver.takePersistableUriPermission(
-                treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-            )
+        if (treeUri.scheme == "content") {
+            runCatching {
+                appContext.contentResolver.takePersistableUriPermission(
+                    treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
         }
         store.edit { it[foldersKey(platform)] = (it[foldersKey(platform)] ?: emptySet()) + treeUri.toString() }
         refresh()
     }
 
+    /** Ajoute un dossier local lu directement (file://), sans passer par le sélecteur Android. */
+    suspend fun addFolderPath(platform: Platform, dir: File) {
+        addFolder(platform, Uri.fromFile(dir))
+    }
+
     suspend fun removeFolder(platform: Platform, treeUri: String) {
         store.edit { it[foldersKey(platform)] = (it[foldersKey(platform)] ?: emptySet()) - treeUri }
-        runCatching {
-            appContext.contentResolver.releasePersistableUriPermission(
-                Uri.parse(treeUri), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-            )
+        val parsed = Uri.parse(treeUri)
+        if (parsed.scheme == "content") {
+            runCatching {
+                appContext.contentResolver.releasePersistableUriPermission(
+                    parsed, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
         }
         refresh()
     }
@@ -119,6 +130,10 @@ class LibraryRepository(context: Context, scope: CoroutineScope) {
     }
 
     private fun scanFolder(treeUri: Uri, platform: Platform): List<ScannedFile> {
+        if (treeUri.scheme == "file") {
+            val root = treeUri.path?.let(::File)?.takeIf { it.isDirectory } ?: return emptyList()
+            return scanFileFolder(root, platform)
+        }
         val root = DocumentFile.fromTreeUri(appContext, treeUri) ?: return emptyList()
         val found = mutableListOf<ScannedFile>()
         fun walk(dir: DocumentFile, depth: Int) {
@@ -137,6 +152,29 @@ class LibraryRepository(context: Context, scope: CoroutineScope) {
                 if (file.isDirectory && depth < 3) walk(file, depth + 1)
                 else if (file.isFile && Platform.forFileName(name) == platform) {
                     found += ScannedFile(file.uri, name, platform)
+                }
+            }
+        }
+        runCatching { walk(root, 0) }
+        return found
+    }
+
+    private fun scanFileFolder(root: File, platform: Platform): List<ScannedFile> {
+        val found = mutableListOf<ScannedFile>()
+        fun walk(dir: File, depth: Int) {
+            val files = dir.listFiles() ?: return
+            if (platform == Platform.RPGM) {
+                if (files.any { it.isFile && it.name.equals(Platform.RPGM_MARKER, ignoreCase = true) }) {
+                    found += ScannedFile(Uri.fromFile(dir), dir.name.ifBlank { "RPG Maker" }, platform)
+                    return
+                }
+                files.forEach { if (it.isDirectory && depth < 3) walk(it, depth + 1) }
+                return
+            }
+            files.forEach { file ->
+                if (file.isDirectory && depth < 3) walk(file, depth + 1)
+                else if (file.isFile && Platform.forFileName(file.name) == platform) {
+                    found += ScannedFile(Uri.fromFile(file), file.name, platform)
                 }
             }
         }
@@ -191,6 +229,17 @@ class LibraryRepository(context: Context, scope: CoroutineScope) {
     }.toString()
 
     companion object {
+        /** Nom lisible d'un dossier enregistré (chemin local file:// ou URI SAF content://). */
+        fun folderLabel(entry: String): String {
+            val uri = Uri.parse(entry)
+            if (uri.scheme == "file") {
+                val path = uri.path ?: return entry
+                val root = android.os.Environment.getExternalStorageDirectory().absolutePath
+                return path.removePrefix(root).trimStart('/').ifBlank { path }
+            }
+            return Uri.decode(entry).substringAfterLast(':').ifBlank { entry }
+        }
+
         /** Dossier « Pokemon_Solar_Eclipse (v1.2) » → « Pokemon Solar Eclipse » (pas d'extension à retirer). */
         fun prettyFolderTitle(folder: String): String = prettyTitle("$folder.dir")
 

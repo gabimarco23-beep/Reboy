@@ -299,4 +299,21 @@ D-pad: move · A: confirm · B: back</string>
 The menu button at the top opens the game menu.</string>
     <string name="cast_touch_screen">DS touch screen</string>
     <string name="rpgm_copying">Preparing the game (first launch only): %1$d %% (%2$d / %3$d MB)\nKeep ReBoy open and the screen on.</string>
+
+    <!-- Built-in folder browser -->
+    <string name="folder_access_title">Access phone folders</string>
+    <string name="folder_access_text">ReBoy can browse your folders directly, bypassing the Android picker (which may fail on some Android 17 / One UI 9.0 builds).\n\nIf the toggle is blocked on Android 13+: Settings → Apps → ReBoy → ⋮ → Allow restricted settings.</string>
+    <string name="folder_access_grant">Allow</string>
+    <string name="folder_access_saf_fallback">Android picker</string>
+    <string name="folder_browser_title">%1$s games folder</string>
+    <string name="folder_browser_internal">Internal storage</string>
+    <string name="folder_browser_use">Use this folder</string>
+    <string name="folder_browser_rpgm_found">Game.ini found in this folder</string>
+    <plurals name="folder_browser_games_here">
+        <item quantity="one">%1$d game found directly here</item>
+        <item quantity="many">%1$d games found directly here</item>
+        <item quantity="other">%1$d games found directly here</item>
+    </plurals>
+    <string name="folder_browser_no_subfolders">No subfolders</string>
+    <string name="folder_browser_unreadable">Cannot read this folder</string>
 </resources>

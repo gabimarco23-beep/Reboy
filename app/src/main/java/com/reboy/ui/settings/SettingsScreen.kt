@@ -81,6 +81,7 @@ import com.reboy.ui.components.SectionHeader
 import com.reboy.ui.components.StepperRow
 import com.reboy.ui.components.ToggleRow
 import com.reboy.ui.components.label
+import com.reboy.ui.components.rememberGameFolderPicker
 import com.reboy.ui.components.reboyFocus
 import com.reboy.ui.navigation.rememberApp
 import com.reboy.ui.theme.ReBoyColors
@@ -349,11 +350,7 @@ private fun ProfileDialog(
 private fun LibrarySection() {
     val app = rememberApp()
     val scope = rememberCoroutineScope()
-    var pickFor by remember { mutableStateOf<Platform?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        val p = pickFor
-        if (uri != null && p != null) scope.launch { app.library.addFolder(p, uri) }
-    }
+    val addFolder = rememberGameFolderPicker()
     val games by app.library.games.collectAsStateWithLifecycle()
 
     Platform.entries.forEach { platform ->
@@ -361,13 +358,13 @@ private fun LibrarySection() {
         val count = games.count { it.platform == platform }
         SectionHeader("${platform.displayName} · ${pluralStringResource(R.plurals.games_count, count, count)}")
         folders.forEach { folder ->
-            val label = android.net.Uri.decode(folder).substringAfterLast(':').ifBlank { folder }
+            val label = com.reboy.data.LibraryRepository.folderLabel(folder)
             ActionRow(label, stringResource(R.string.folder_remove_hint), Icons.Filled.Delete) {
                 scope.launch { app.library.removeFolder(platform, folder) }
             }
         }
         ActionRow(stringResource(R.string.add_folder_for, platform.displayName), icon = Icons.Filled.Add) {
-            pickFor = platform; picker.launch(null)
+            addFolder(platform)
         }
     }
     SectionHeader("")

@@ -299,4 +299,21 @@ Cruceta: moverse · A: aceptar · B: volver</string>
 El botón de menú de arriba abre el menú del juego.</string>
     <string name="cast_touch_screen">Pantalla táctil de la DS</string>
     <string name="rpgm_copying">Preparando el juego (solo la primera vez): %1$d %% (%2$d / %3$d MB)\nMantén ReBoy abierto y la pantalla encendida.</string>
+
+    <!-- Explorador de carpetas integrado -->
+    <string name="folder_access_title">Acceso a las carpetas del teléfono</string>
+    <string name="folder_access_text">ReBoy puede explorar tus carpetas directamente sin pasar por el selector de Android (que puede fallar en algunas versiones de Android 17 / One UI 9.0).\n\nSi el interruptor está bloqueado en Android 13+: Ajustes → Aplicaciones → ReBoy → ⋮ → Permitir ajustes restringidos.</string>
+    <string name="folder_access_grant">Permitir</string>
+    <string name="folder_access_saf_fallback">Selector Android</string>
+    <string name="folder_browser_title">Carpeta de juegos %1$s</string>
+    <string name="folder_browser_internal">Almacenamiento interno</string>
+    <string name="folder_browser_use">Usar esta carpeta</string>
+    <string name="folder_browser_rpgm_found">Game.ini encontrado en esta carpeta</string>
+    <plurals name="folder_browser_games_here">
+        <item quantity="one">%1$d juego encontrado aquí</item>
+        <item quantity="many">%1$d juegos encontrados aquí</item>
+        <item quantity="other">%1$d juegos encontrados aquí</item>
+    </plurals>
+    <string name="folder_browser_no_subfolders">Sin subcarpetas</string>
+    <string name="folder_browser_unreadable">No se puede leer esta carpeta</string>
 </resources>

@@ -206,7 +206,12 @@ class CoverFetcher(context: Context, private val library: LibraryRepository, pri
     private class NdsBanner(val title: String?, val icon: Bitmap?)
 
     private fun readNdsBanner(game: Game): NdsBanner? = runCatching {
-        appContext.contentResolver.openInputStream(game.uri)?.use { input ->
+        val stream = if (game.uri.scheme == "file") {
+            game.uri.path?.let { java.io.File(it).inputStream() }
+        } else {
+            appContext.contentResolver.openInputStream(game.uri)
+        }
+        stream?.use { input ->
             val header = input.readExactly(0x200) ?: return@use null
             val offset = (header[0x68].toInt() and 0xFF) or ((header[0x69].toInt() and 0xFF) shl 8) or
                 ((header[0x6A].toInt() and 0xFF) shl 16) or ((header[0x6B].toInt() and 0xFF) shl 24)

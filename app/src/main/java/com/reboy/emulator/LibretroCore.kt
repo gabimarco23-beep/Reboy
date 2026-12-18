@@ -257,12 +257,22 @@ class LibretroCore(
      * (melonDS) produisent « Jeu - Profil.sav » à côté des autres. La copie est gardée d'une partie à l'autre.
      */
     private fun copyRom(context: Context, uri: Uri, saveFile: File): File {
+        val dir = File(context.cacheDir, "roms").apply { mkdirs() }
+        if (uri.scheme == "file") {
+            val src = uri.path?.let(::File)?.takeIf { it.isFile } ?: error("jeu illisible")
+            val ext = src.extension.lowercase().ifBlank { platform.extensions.first() }
+            val target = File(dir, "${saveFile.nameWithoutExtension}.$ext")
+            val size = src.length()
+            if (target.exists() && size > 0 && target.length() == size) return target
+            dir.listFiles()?.forEach { it.delete() } // un seul jeu en cache à la fois
+            src.inputStream().use { input -> target.outputStream().use { input.copyTo(it, 1 shl 16) } }
+            return target
+        }
         val resolver = context.contentResolver
         val (name, size) = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
             if (it.moveToFirst()) (it.getString(0) ?: "rom") to it.getLong(1) else null
         } ?: ("rom" to -1L)
         val ext = name.substringAfterLast('.', platform.extensions.first()).lowercase()
-        val dir = File(context.cacheDir, "roms").apply { mkdirs() }
         val target = File(dir, "${saveFile.nameWithoutExtension}.$ext")
         if (target.exists() && size > 0 && target.length() == size) return target
         dir.listFiles()?.forEach { it.delete() } // un seul jeu en cache à la fois

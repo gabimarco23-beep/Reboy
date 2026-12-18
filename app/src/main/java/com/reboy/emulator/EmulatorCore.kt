@@ -17,17 +17,31 @@ data class CoreInfo(
     val isPlaceholder: Boolean,
 )
 
-/** Image produite par la console, en pixels ARGB. Pour la NDS : écran du haut puis écran du bas. */
-class FrameBuffer(val width: Int, val height: Int) {
-    val pixels = IntArray(width * height)
+/** Image produite par la console, en pixels ARGB. Pour la NDS / 3DS : écran du haut puis écran du bas. */
+class FrameBuffer(width: Int, height: Int) {
+    @Volatile var width: Int = width
+        private set
+    @Volatile var height: Int = height
+        private set
+    @Volatile var pixels: IntArray = IntArray(width * height)
+        private set
+
+    fun resize(newWidth: Int, newHeight: Int) {
+        if (newWidth == width && newHeight == height) return
+        width = newWidth
+        height = newHeight
+        pixels = IntArray(newWidth * newHeight)
+    }
 }
 
 /** Ce qu'il faut pour démarrer un jeu. */
 data class LaunchRequest(
     val rom: Uri,
     val bios: BiosChoice,
-    /** Fichier de sauvegarde du jeu pour le profil actif (« Nom du jeu - Profil.sav »). */
+    /** Fichier de sauvegarde du jeu pour le profil actif (« Nom du jeu - Profil.sav » ou `sdmc/.../main` en 3DS). */
     val saveFile: File,
+    /** Dossier de sauvegarde passé au cœur libretro (ex. `saves/3ds` pour qu'Azahar place `Azahar/sdmc/`). */
+    val saveDirOverride: File? = null,
     /** Réglages lus avant le chargement (utile pour les options exigeant un redémarrage du cœur, ex. 3DS). */
     val settings: EffectiveSettings? = null,
 )
@@ -66,6 +80,12 @@ interface EmulatorCore {
 
     /** Écran tactile de la NDS, en pixels de l'écran du bas (256 × 192). */
     fun touch(x: Int, y: Int, pressed: Boolean) {}
+
+    /** Touche clavier libretro (utilisée par RPG Maker / mkxp-z pour la saisie de texte). */
+    fun sendKey(retroKey: Int, unicode: Int, down: Boolean) {}
+
+    /** Saisit une chaîne de texte dans le cœur (ex. nom de personnage RPG Maker). */
+    fun typeText(text: String) {}
 
     fun saveState(file: File): Boolean
     fun loadState(file: File): Boolean

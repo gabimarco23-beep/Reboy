@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.runtime.Composable
@@ -33,6 +34,7 @@ import com.reboy.data.N3dsTextureFilter
 import com.reboy.data.N3dsTextureSampling
 import com.reboy.data.NdsLanguage
 import com.reboy.data.NdsLayout
+import com.reboy.data.PadSkin
 import com.reboy.data.ScaleMode
 import com.reboy.data.VideoFilter
 import com.reboy.emulator.CoreRegistry
@@ -43,6 +45,7 @@ import com.reboy.ui.components.SectionHeader
 import com.reboy.ui.components.StepperRow
 import com.reboy.ui.components.ToggleRow
 import com.reboy.ui.components.label
+import com.reboy.ui.components.rememberAnyFolderPicker
 import com.reboy.ui.components.rememberZipFilePicker
 import com.reboy.ui.navigation.rememberApp
 import kotlinx.coroutines.Dispatchers
@@ -76,6 +79,16 @@ fun ConsoleSettingsContent(platform: Platform) {
             }
         }
     }
+    val importSdmcTitle = stringResource(R.string.n3ds_import_sdmc)
+    val importSdmcOk = stringResource(R.string.n3ds_import_sdmc_ok)
+    val importSdmcFailed = stringResource(R.string.n3ds_import_sdmc_failed)
+    val pickSdmcFolder = rememberAnyFolderPicker(importSdmcTitle) { dir ->
+        scope.launch {
+            val count = app.saves.importN3dsSdmcFolder(dir)
+            if (count >= 0) Toast.makeText(context, importSdmcOk.format(count), Toast.LENGTH_SHORT).show()
+            else Toast.makeText(context, importSdmcFailed, Toast.LENGTH_LONG).show()
+        }
+    }
 
     val biosPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
@@ -99,6 +112,7 @@ fun ConsoleSettingsContent(platform: Platform) {
         StepperRow(stringResource(R.string.pad_opacity), s.padOpacity, 10..100, step = 10, format = { "$it %" }) { v -> update { it.copy(padOpacity = v) } }
         ToggleRow(stringResource(R.string.pad_overlay), s.padOverlay, subtitle = stringResource(R.string.pad_overlay_hint)) { v -> update { it.copy(padOverlay = v) } }
         StepperRow(stringResource(R.string.pad_size), s.padSize, 60..160, step = 10, format = { "$it %" }) { v -> update { it.copy(padSize = v) } }
+        ChoiceRow(stringResource(R.string.pad_skin), PadSkin.entries, s.padSkin, { stringResource(it.label()) }) { v -> update { it.copy(padSkin = v) } }
 
         SectionHeader(stringResource(R.string.section_video))
         ChoiceRow(stringResource(R.string.scale), ScaleMode.entries, s.scale, { stringResource(it.label()) }) { v -> update { it.copy(scale = v) } }
@@ -184,6 +198,11 @@ fun ConsoleSettingsContent(platform: Platform) {
             ToggleRow(stringResource(R.string.n3ds_new_3ds), s.n3dsNew3ds, subtitle = stringResource(R.string.n3ds_new_3ds_hint)) { v -> update { it.copy(n3dsNew3ds = v) } }
             ChoiceRow(stringResource(R.string.n3ds_region), N3dsRegion.entries, s.n3dsRegion, { stringResource(it.label()) }) { v -> update { it.copy(n3dsRegion = v) } }
             ToggleRow(stringResource(R.string.n3ds_virtual_sd), s.n3dsVirtualSd, subtitle = stringResource(R.string.n3ds_restart_hint)) { v -> update { it.copy(n3dsVirtualSd = v) } }
+            ActionRow(
+                stringResource(R.string.n3ds_import_sdmc),
+                subtitle = stringResource(R.string.n3ds_import_sdmc_hint),
+                icon = Icons.Filled.FolderOpen,
+            ) { pickSdmcFolder() }
 
             SectionHeader(stringResource(R.string.n3ds_section_audio))
             ChoiceRow(

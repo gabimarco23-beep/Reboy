@@ -33,6 +33,7 @@ internal object LibretroBridge {
     @JvmStatic external fun nativeSetButtons(mask: Int)
     @JvmStatic external fun nativeSetAnalog(x: Int, y: Int)
     @JvmStatic external fun nativeSetTouch(x: Int, y: Int, pressed: Boolean)
+    @JvmStatic external fun nativeSendKey(keycode: Int, unicode: Int, mods: Int, down: Boolean)
     @JvmStatic external fun nativeGetMemory(type: Int): ByteArray?
     @JvmStatic external fun nativeSetMemory(type: Int, data: ByteArray): Boolean
     @JvmStatic external fun nativeSerialize(): ByteArray?

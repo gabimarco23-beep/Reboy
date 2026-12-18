@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -404,6 +406,81 @@ fun rememberZipFilePicker(title: String, onPicked: (Uri) -> Unit): () -> Unit {
     return {
         if (app.saves.hasPublicAccess) showBrowser = true
         else safPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
+    }
+}
+
+/** Sélecteur de dossier local (ex. import du dossier `sdmc` d'Azahar) sans passer par DocumentsUI. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun rememberAnyFolderPicker(title: String, onPicked: (File) -> Unit): () -> Unit {
+    val app = rememberApp()
+    val context = LocalContext.current
+    var showBrowser by remember { mutableStateOf(false) }
+
+    if (showBrowser) {
+        val root = remember { Environment.getExternalStorageDirectory() }
+        val defaultDir = remember { File(root, "Download").takeIf { it.isDirectory } ?: root }
+        var currentDir by remember { mutableStateOf(defaultDir) }
+        val subdirs = remember(currentDir) {
+            runCatching {
+                currentDir.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }?.sortedBy { it.name.lowercase() }
+            }.getOrNull().orEmpty()
+        }
+        val relPath = remember(currentDir, root) {
+            if (currentDir == root) context.getString(R.string.folder_browser_internal)
+            else context.getString(R.string.folder_browser_internal) + " / " + currentDir.relativeTo(root).path
+        }
+        AlertDialog(
+            onDismissRequest = { showBrowser = false },
+            containerColor = ReBoyColors.Surface,
+            title = {
+                Column {
+                    Text(title, color = Color.White, style = MaterialTheme.typography.titleMedium)
+                    Text(relPath, color = ReBoyColors.Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    if (currentDir != root && currentDir.parentFile != null) {
+                        item {
+                            Row(
+                                Modifier.fillMaxWidth().clickable { currentDir = currentDir.parentFile!! }.padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = ReBoyColors.Muted)
+                                Spacer(Modifier.width(12.dp))
+                                Text("..", color = Color.White)
+                            }
+                        }
+                    }
+                    items(subdirs) { dir ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { currentDir = dir }.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Folder, null, tint = Color.White)
+                            Spacer(Modifier.width(12.dp))
+                            Text(dir.name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { showBrowser = false }) { Text(stringResource(R.string.cancel), color = ReBoyColors.Muted) }
+                    TextButton(onClick = {
+                        val picked = currentDir
+                        showBrowser = false
+                        onPicked(picked)
+                    }) { Text(stringResource(R.string.folder_browser_use), color = Color.White) }
+                }
+            },
+        )
+    }
+
+    return {
+        if (app.saves.hasPublicAccess) showBrowser = true
+        else Toast.makeText(context, R.string.saves_keep_refused, Toast.LENGTH_SHORT).show()
     }
 }
 

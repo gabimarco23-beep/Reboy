@@ -6,7 +6,10 @@ import org.json.JSONObject
 
 enum class ScaleMode { FIT, STRETCH, INTEGER }
 /** Rendu de l'image (shaders OpenGL de ReBoy). */
-enum class VideoFilter { SHARP, SMOOTH, HQ, LCD, CRT }
+enum class VideoFilter { SHARP, SMOOTH, ANIME4K, HQ, LCD, CRT }
+
+/** Habillage visuel des boutons tactiles (manette virtuelle). */
+enum class PadSkin { AZAHAR, GLASS, CLASSIC_RETRO, NEON, MINIMAL }
 
 /**
  * Langue (et donc région du système) de la NDS. [coreValues] = valeurs acceptées par les cœurs
@@ -164,6 +167,7 @@ data class ConsoleSettings(
     val keyMap: Map<EmuButton, Int> = defaultKeyMap(),
     val padOpacity: Int = 60,
     val padSize: Int = 100,
+    val padSkin: PadSkin = PadSkin.AZAHAR,
     val padLayout: Map<String, PadPlacement> = emptyMap(),
     // ---- Nintendo 3DS (Azahar) ----
     val n3dsGraphicsApi: N3dsGraphicsApi = N3dsGraphicsApi.OPENGL,
@@ -172,7 +176,7 @@ data class ConsoleSettings(
     val n3dsResolutionFactor: Int = 1,
     val n3dsHwShader: Boolean = true,
     val n3dsShaderJit: Boolean = true,
-    val n3dsAccurateMul: Boolean = true,
+    val n3dsAccurateMul: Boolean = false,
     val n3dsDiskShaderCache: Boolean = true,
     val n3dsTextureFilter: N3dsTextureFilter = N3dsTextureFilter.NONE,
     val n3dsTextureSampling: N3dsTextureSampling = N3dsTextureSampling.GAME_CONTROLLED,
@@ -199,7 +203,7 @@ data class ConsoleSettings(
         put("ndsSwapScreens", ndsSwapScreens); put("padOverlay", padOverlay); put("fastForwardSpeed", fastForwardSpeed); put("frameSkip", frameSkip)
         put("volume", volume); put("biosMode", biosMode.name)
         put("customBiosName", customBiosName ?: JSONObject.NULL)
-        put("keyMap", keyMapToJson(keyMap)); put("padOpacity", padOpacity); put("padSize", padSize)
+        put("keyMap", keyMapToJson(keyMap)); put("padOpacity", padOpacity); put("padSize", padSize); put("padSkin", padSkin.name)
         put("padLayout", JSONObject().apply {
             padLayout.forEach { (k, v) -> put(k, org.json.JSONArray(listOf(v.dx.toDouble(), v.dy.toDouble(), v.scale.toDouble()))) }
         })
@@ -255,6 +259,7 @@ data class ConsoleSettings(
                     keyMap = o.optJSONObject("keyMap")?.let(::keyMapFromJson) ?: d.keyMap,
                     padOpacity = o.optInt("padOpacity", d.padOpacity),
                     padSize = o.optInt("padSize", d.padSize),
+                    padSkin = enumOr(o.optString("padSkin"), d.padSkin),
                     padLayout = o.optJSONObject("padLayout")?.let { l ->
                         l.keys().asSequence().mapNotNull { k ->
                             val a = l.optJSONArray(k) ?: return@mapNotNull null

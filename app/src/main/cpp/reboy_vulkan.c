@@ -28,6 +28,7 @@
 #endif
 
 #define MAX_WAIT_SEMS 8
+#define STAGING_SLOTS 2
 
 /* Configuration pilote demandée par Kotlin */
 static char cfg_hook_dir[1024] = "";
@@ -52,16 +53,25 @@ static VkQueue vk_queue = VK_NULL_HANDLE;
 static uint32_t vk_queue_family = 0;
 static VkPhysicalDeviceMemoryProperties vk_mem_props;
 static VkCommandPool vk_cmd_pool = VK_NULL_HANDLE;
-static VkCommandBuffer vk_cmd = VK_NULL_HANDLE;
-static VkFence vk_fence = VK_NULL_HANDLE;
-static bool vk_fence_pending = false;
 static pthread_mutex_t vk_queue_mutex = PTHREAD_MUTEX_INITIALIZER;
 
-/* Tampon de relecture CPU (staging) */
-static VkBuffer vk_staging_buf = VK_NULL_HANDLE;
-static VkDeviceMemory vk_staging_mem = VK_NULL_HANDLE;
-static size_t vk_staging_size = 0;
-static void *vk_staging_ptr = NULL;
+/* Double tampon ping-pong (staging + command buffer + fence) pour éviter le stall CPU↔GPU */
+typedef struct {
+    VkCommandBuffer cmd;
+    VkFence fence;
+    bool pending;
+    VkBuffer buf;
+    VkDeviceMemory mem;
+    size_t size;
+    void *ptr;
+    unsigned w;
+    unsigned h;
+    bool is_bgra;
+    bool flip_y;
+} StagingSlot;
+
+static StagingSlot vk_slots[STAGING_SLOTS];
+static int vk_slot_idx = 0;
 
 /* Dernière image transmise par set_image() */
 static VkImage vk_cur_image = VK_NULL_HANDLE;
@@ -147,9 +157,10 @@ static void iface_set_command_buffers(void *handle, uint32_t num_cmd, const VkCo
 
 static void iface_wait_sync_index(void *handle) {
     (void)handle;
-    if (vk_fence_pending && vk_device && vk_fence && p_vkWaitForFences) {
-        p_vkWaitForFences(vk_device, 1, &vk_fence, VK_TRUE, UINT64_MAX);
-        vk_fence_pending = false;
+    StagingSlot *s = &vk_slots[vk_slot_idx];
+    if (s->pending && vk_device && s->fence && p_vkWaitForFences) {
+        p_vkWaitForFences(vk_device, 1, &s->fence, VK_TRUE, UINT64_MAX);
+        s->pending = false;
     }
 }
 
@@ -447,25 +458,27 @@ bool reboy_vk_init(void) {
         return false;
     }
 
-    VkCommandBufferAllocateInfo cbai = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-        .commandPool = vk_cmd_pool,
-        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-        .commandBufferCount = 1,
-    };
-    if (p_vkAllocateCommandBuffers(vk_device, &cbai, &vk_cmd) != VK_SUCCESS) {
-        VLOGE("vkAllocateCommandBuffers échoué");
-        reboy_vk_teardown();
-        return false;
+    memset(vk_slots, 0, sizeof(vk_slots));
+    vk_slot_idx = 0;
+    for (int i = 0; i < STAGING_SLOTS; i++) {
+        VkCommandBufferAllocateInfo cbai = {
+            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+            .commandPool = vk_cmd_pool,
+            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+            .commandBufferCount = 1,
+        };
+        if (p_vkAllocateCommandBuffers(vk_device, &cbai, &vk_slots[i].cmd) != VK_SUCCESS) {
+            VLOGE("vkAllocateCommandBuffers échoué");
+            reboy_vk_teardown();
+            return false;
+        }
+        VkFenceCreateInfo fci = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+        if (p_vkCreateFence(vk_device, &fci, NULL, &vk_slots[i].fence) != VK_SUCCESS) {
+            VLOGE("vkCreateFence échoué");
+            reboy_vk_teardown();
+            return false;
+        }
     }
-
-    VkFenceCreateInfo fci = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
-    if (p_vkCreateFence(vk_device, &fci, NULL, &vk_fence) != VK_SUCCESS) {
-        VLOGE("vkCreateFence échoué");
-        reboy_vk_teardown();
-        return false;
-    }
-    vk_fence_pending = false;
 
     memset(&vk_iface, 0, sizeof(vk_iface));
     vk_iface.interface_type = RETRO_HW_RENDER_INTERFACE_VULKAN;
@@ -504,40 +517,72 @@ static uint32_t find_mem_type(uint32_t type_bits, VkMemoryPropertyFlags required
     return fallback;
 }
 
-static void destroy_staging(void) {
+static void destroy_slot_staging(StagingSlot *s) {
     if (!vk_device) return;
-    if (vk_staging_ptr && p_vkUnmapMemory) { p_vkUnmapMemory(vk_device, vk_staging_mem); vk_staging_ptr = NULL; }
-    if (vk_staging_buf && p_vkDestroyBuffer) { p_vkDestroyBuffer(vk_device, vk_staging_buf, NULL); vk_staging_buf = VK_NULL_HANDLE; }
-    if (vk_staging_mem && p_vkFreeMemory) { p_vkFreeMemory(vk_device, vk_staging_mem, NULL); vk_staging_mem = VK_NULL_HANDLE; }
-    vk_staging_size = 0;
+    if (s->ptr && p_vkUnmapMemory) { p_vkUnmapMemory(vk_device, s->mem); s->ptr = NULL; }
+    if (s->buf && p_vkDestroyBuffer) { p_vkDestroyBuffer(vk_device, s->buf, NULL); s->buf = VK_NULL_HANDLE; }
+    if (s->mem && p_vkFreeMemory) { p_vkFreeMemory(vk_device, s->mem, NULL); s->mem = VK_NULL_HANDLE; }
+    s->size = 0;
+    s->w = 0;
+    s->h = 0;
 }
 
-static bool ensure_staging(size_t need) {
-    if (vk_staging_buf && vk_staging_size >= need) return true;
-    destroy_staging();
+static bool ensure_slot_staging(StagingSlot *s, size_t need) {
+    if (s->buf && s->size >= need) return true;
+    destroy_slot_staging(s);
     VkBufferCreateInfo bci = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size = need,
         .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
-    if (p_vkCreateBuffer(vk_device, &bci, NULL, &vk_staging_buf) != VK_SUCCESS) return false;
+    if (p_vkCreateBuffer(vk_device, &bci, NULL, &s->buf) != VK_SUCCESS) return false;
     VkMemoryRequirements req;
-    p_vkGetBufferMemoryRequirements(vk_device, vk_staging_buf, &req);
+    p_vkGetBufferMemoryRequirements(vk_device, s->buf, &req);
     uint32_t mt = find_mem_type(req.memoryTypeBits,
                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                                 VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
-    if (mt == UINT32_MAX) { destroy_staging(); return false; }
+    if (mt == UINT32_MAX) { destroy_slot_staging(s); return false; }
     VkMemoryAllocateInfo mai = {
         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
         .allocationSize = req.size,
         .memoryTypeIndex = mt,
     };
-    if (p_vkAllocateMemory(vk_device, &mai, NULL, &vk_staging_mem) != VK_SUCCESS) { destroy_staging(); return false; }
-    if (p_vkBindBufferMemory(vk_device, vk_staging_buf, vk_staging_mem, 0) != VK_SUCCESS) { destroy_staging(); return false; }
-    if (p_vkMapMemory(vk_device, vk_staging_mem, 0, need, 0, &vk_staging_ptr) != VK_SUCCESS) { destroy_staging(); return false; }
-    vk_staging_size = need;
+    if (p_vkAllocateMemory(vk_device, &mai, NULL, &s->mem) != VK_SUCCESS) { destroy_slot_staging(s); return false; }
+    if (p_vkBindBufferMemory(vk_device, s->buf, s->mem, 0) != VK_SUCCESS) { destroy_slot_staging(s); return false; }
+    if (p_vkMapMemory(vk_device, s->mem, 0, need, 0, &s->ptr) != VK_SUCCESS) { destroy_slot_staging(s); return false; }
+    s->size = need;
     return true;
+}
+
+/* Conversion rapide mot 32 bits (auto-vectorisable NEON avec -O2). */
+static void convert_pixels_fast(const uint32_t *src_base, unsigned w, unsigned h,
+                                bool is_bgra, bool flip_y, uint32_t *dst_base) {
+    if (!flip_y && is_bgra) {
+        size_t total = (size_t)w * h;
+        for (size_t i = 0; i < total; i++) dst_base[i] = 0xFF000000u | src_base[i];
+        return;
+    }
+    if (!flip_y) {
+        size_t total = (size_t)w * h;
+        for (size_t i = 0; i < total; i++) {
+            uint32_t px = src_base[i];
+            dst_base[i] = 0xFF000000u | ((px & 0x000000FFu) << 16) | (px & 0x0000FF00u) | ((px >> 16) & 0x000000FFu);
+        }
+        return;
+    }
+    for (unsigned y = 0; y < h; y++) {
+        const uint32_t *src = src_base + (size_t)(h - 1 - y) * w;
+        uint32_t *dst = dst_base + (size_t)y * w;
+        if (is_bgra) {
+            for (unsigned x = 0; x < w; x++) dst[x] = 0xFF000000u | src[x];
+        } else {
+            for (unsigned x = 0; x < w; x++) {
+                uint32_t px = src[x];
+                dst[x] = 0xFF000000u | ((px & 0x000000FFu) << 16) | (px & 0x0000FF00u) | ((px >> 16) & 0x000000FFu);
+            }
+        }
+    }
 }
 
 bool reboy_vk_readback(unsigned width, unsigned height, bool flip_y,
@@ -545,29 +590,22 @@ bool reboy_vk_readback(unsigned width, unsigned height, bool flip_y,
     if (!vk_active || !vk_cur_image || width == 0 || height == 0) return false;
     size_t px_count = (size_t)width * height;
     size_t bytes = px_count * 4;
-    if (!ensure_staging(bytes)) return false;
+    StagingSlot *cur = &vk_slots[vk_slot_idx];
+    if (!ensure_slot_staging(cur, bytes)) return false;
 
-    if (px_count > *out_cap) {
-        uint32_t *bigger = realloc(*out_argb, px_count * sizeof(uint32_t));
-        if (!bigger) return false;
-        *out_argb = bigger;
-        *out_cap = px_count;
+    /* On réutilise ce slot : on attend sa copie précédente si elle n'est pas encore finie. */
+    if (cur->pending) {
+        p_vkWaitForFences(vk_device, 1, &cur->fence, VK_TRUE, UINT64_MAX);
+        cur->pending = false;
     }
-    *out_w = width;
-    *out_h = height;
-
-    if (vk_fence_pending) {
-        p_vkWaitForFences(vk_device, 1, &vk_fence, VK_TRUE, UINT64_MAX);
-        vk_fence_pending = false;
-    }
-    p_vkResetFences(vk_device, 1, &vk_fence);
-    p_vkResetCommandBuffer(vk_cmd, 0);
+    p_vkResetFences(vk_device, 1, &cur->fence);
+    p_vkResetCommandBuffer(cur->cmd, 0);
 
     VkCommandBufferBeginInfo bi = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
     };
-    if (p_vkBeginCommandBuffer(vk_cmd, &bi) != VK_SUCCESS) return false;
+    if (p_vkBeginCommandBuffer(cur->cmd, &bi) != VK_SUCCESS) return false;
 
     VkImageLayout orig_layout = vk_cur_layout;
     VkImageMemoryBarrier to_src = {
@@ -581,7 +619,7 @@ bool reboy_vk_readback(unsigned width, unsigned height, bool flip_y,
         .image = vk_cur_image,
         .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
     };
-    p_vkCmdPipelineBarrier(vk_cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+    p_vkCmdPipelineBarrier(cur->cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                            0, 0, NULL, 0, NULL, 1, &to_src);
 
     VkBufferImageCopy region = {
@@ -592,8 +630,8 @@ bool reboy_vk_readback(unsigned width, unsigned height, bool flip_y,
         .imageOffset = { 0, 0, 0 },
         .imageExtent = { width, height, 1 },
     };
-    p_vkCmdCopyImageToBuffer(vk_cmd, vk_cur_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                             vk_staging_buf, 1, &region);
+    p_vkCmdCopyImageToBuffer(cur->cmd, vk_cur_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                             cur->buf, 1, &region);
 
     VkImageMemoryBarrier back = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
@@ -606,10 +644,10 @@ bool reboy_vk_readback(unsigned width, unsigned height, bool flip_y,
         .image = vk_cur_image,
         .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
     };
-    p_vkCmdPipelineBarrier(vk_cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+    p_vkCmdPipelineBarrier(cur->cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                            0, 0, NULL, 0, NULL, 1, &back);
 
-    if (p_vkEndCommandBuffer(vk_cmd) != VK_SUCCESS) return false;
+    if (p_vkEndCommandBuffer(cur->cmd) != VK_SUCCESS) return false;
 
     VkPipelineStageFlags wait_stages[MAX_WAIT_SEMS];
     for (uint32_t i = 0; i < vk_num_wait_sems; i++) wait_stages[i] = VK_PIPELINE_STAGE_TRANSFER_BIT;
@@ -619,36 +657,47 @@ bool reboy_vk_readback(unsigned width, unsigned height, bool flip_y,
         .pWaitSemaphores = vk_num_wait_sems ? vk_wait_sems : NULL,
         .pWaitDstStageMask = vk_num_wait_sems ? wait_stages : NULL,
         .commandBufferCount = 1,
-        .pCommandBuffers = &vk_cmd,
+        .pCommandBuffers = &cur->cmd,
     };
     vk_num_wait_sems = 0;
 
     pthread_mutex_lock(&vk_queue_mutex);
-    VkResult sres = p_vkQueueSubmit(vk_queue, 1, &si, vk_fence);
+    VkResult sres = p_vkQueueSubmit(vk_queue, 1, &si, cur->fence);
     pthread_mutex_unlock(&vk_queue_mutex);
     if (sres != VK_SUCCESS) {
         VLOGE("vkQueueSubmit échoué : %d", (int)sres);
         return false;
     }
-    vk_fence_pending = true;
-    p_vkWaitForFences(vk_device, 1, &vk_fence, VK_TRUE, UINT64_MAX);
-    vk_fence_pending = false;
+    cur->pending = true;
+    cur->w = width;
+    cur->h = height;
+    cur->is_bgra = (vk_cur_format == VK_FORMAT_B8G8R8A8_UNORM || vk_cur_format == VK_FORMAT_B8G8R8A8_SRGB);
+    cur->flip_y = flip_y;
 
-    const uint8_t *src_base = (const uint8_t *)vk_staging_ptr;
-    bool is_bgra = (vk_cur_format == VK_FORMAT_B8G8R8A8_UNORM || vk_cur_format == VK_FORMAT_B8G8R8A8_SRGB);
-    uint32_t *dst_base = *out_argb;
-    for (unsigned y = 0; y < height; y++) {
-        unsigned sy = flip_y ? (height - 1 - y) : y;
-        const uint8_t *p = src_base + (size_t)sy * width * 4;
-        uint32_t *dst = dst_base + (size_t)y * width;
-        if (is_bgra) {
-            for (unsigned x = 0; x < width; x++, p += 4)
-                dst[x] = 0xFF000000u | ((uint32_t)p[2] << 16) | ((uint32_t)p[1] << 8) | p[0];
-        } else {
-            for (unsigned x = 0; x < width; x++, p += 4)
-                dst[x] = 0xFF000000u | ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
-        }
+    /* Ping-pong : on lit immédiatement l'image N-1 déjà terminée par le GPU (ou N sur la toute 1re frame). */
+    int prev_idx = (vk_slot_idx + 1) % STAGING_SLOTS;
+    StagingSlot *read_slot = (vk_slots[prev_idx].pending && vk_slots[prev_idx].ptr && vk_slots[prev_idx].w > 0)
+        ? &vk_slots[prev_idx]
+        : cur;
+
+    if (read_slot->pending) {
+        p_vkWaitForFences(vk_device, 1, &read_slot->fence, VK_TRUE, UINT64_MAX);
+        read_slot->pending = false;
     }
+
+    size_t read_px = (size_t)read_slot->w * read_slot->h;
+    if (read_px > *out_cap) {
+        uint32_t *bigger = realloc(*out_argb, read_px * sizeof(uint32_t));
+        if (!bigger) return false;
+        *out_argb = bigger;
+        *out_cap = read_px;
+    }
+    *out_w = read_slot->w;
+    *out_h = read_slot->h;
+    convert_pixels_fast((const uint32_t *)read_slot->ptr, read_slot->w, read_slot->h,
+                        read_slot->is_bgra, read_slot->flip_y, *out_argb);
+
+    vk_slot_idx = prev_idx;
     return true;
 }
 
@@ -657,17 +706,18 @@ void reboy_vk_teardown(void) {
         pthread_mutex_lock(&vk_queue_mutex);
         if (p_vkDeviceWaitIdle) p_vkDeviceWaitIdle(vk_device);
         pthread_mutex_unlock(&vk_queue_mutex);
-        destroy_staging();
-        if (vk_fence && p_vkDestroyFence) p_vkDestroyFence(vk_device, vk_fence, NULL);
+        for (int i = 0; i < STAGING_SLOTS; i++) {
+            destroy_slot_staging(&vk_slots[i]);
+            if (vk_slots[i].fence && p_vkDestroyFence) p_vkDestroyFence(vk_device, vk_slots[i].fence, NULL);
+        }
         if (vk_cmd_pool && p_vkDestroyCommandPool) p_vkDestroyCommandPool(vk_device, vk_cmd_pool, NULL);
         if (vk_neg && vk_neg->destroy_device) vk_neg->destroy_device();
         if (p_vkDestroyDevice) p_vkDestroyDevice(vk_device, NULL);
     }
     if (vk_instance && p_vkDestroyInstance) p_vkDestroyInstance(vk_instance, NULL);
-    vk_fence = VK_NULL_HANDLE;
-    vk_fence_pending = false;
+    memset(vk_slots, 0, sizeof(vk_slots));
+    vk_slot_idx = 0;
     vk_cmd_pool = VK_NULL_HANDLE;
-    vk_cmd = VK_NULL_HANDLE;
     vk_device = VK_NULL_HANDLE;
     vk_queue = VK_NULL_HANDLE;
     vk_gpu = VK_NULL_HANDLE;

@@ -396,4 +396,19 @@ El botón de menú de arriba abre el menú del juego.</string>
     <string name="n3ds_analog_deadzone">Zona muerta analógica</string>
     <string name="n3ds_motion">Giroscopio / acelerómetro</string>
     <string name="n3ds_motion_sensitivity">Sensibilidad de movimiento</string>
+    <string name="filter_anime4k">Anime4K</string>
+    <string name="pad_skin">Estilo de botones</string>
+    <string name="pad_skin_azahar">Azahar 3D</string>
+    <string name="pad_skin_glass">Cristal esmerilado</string>
+    <string name="pad_skin_retro">Retro clásico</string>
+    <string name="pad_skin_neon">Neón</string>
+    <string name="pad_skin_minimal">Minimalista</string>
+    <string name="n3ds_import_sdmc">Importar carpeta sdmc de Azahar</string>
+    <string name="n3ds_import_sdmc_hint">Recupera tus partidas title/…/main y extdata desde Azahar</string>
+    <string name="n3ds_import_sdmc_ok">%1$d archivos sdmc importados</string>
+    <string name="n3ds_import_sdmc_failed">Carpeta sdmc inválida (no se encontró Nintendo 3DS)</string>
+    <string name="rpgm_keyboard">Teclado</string>
+    <string name="rpgm_keyboard_hint">Escribe el texto y pulsa Enviar</string>
+    <string name="rpgm_keyboard_send">Enviar</string>
+    <string name="rpgm_keyboard_placeholder">Nombre del personaje…</string>
 </resources>

@@ -61,10 +61,14 @@ class LibretroCore(
         val saveDir: File
         if (platform == Platform.RPGM) {
             // mkxp-z range ses sauvegardes dans <dossier>/mkxp-z/Saves/<titre> : un dossier par profil
-            saveDir = File(request.saveFile.parentFile, request.saveFile.nameWithoutExtension).apply { mkdirs() }
+            saveDir = request.saveDirOverride ?: File(request.saveFile.parentFile, request.saveFile.nameWithoutExtension).apply { mkdirs() }
             rom = RpgMakerFiles.prepare(context, request.rom)
+        } else if (platform == Platform.N3DS) {
+            // Azahar stocke ses sauvegardes dans <saveDir>/Azahar/sdmc/Nintendo 3DS/.../title/00040000/<id>/data/00000001/main
+            saveDir = (request.saveDirOverride ?: request.saveFile.parentFile!!).apply { mkdirs() }
+            rom = copyRom(context, request.rom, request.saveFile)
         } else {
-            saveDir = request.saveFile.parentFile!!.apply { mkdirs() }
+            saveDir = (request.saveDirOverride ?: request.saveFile.parentFile!!).apply { mkdirs() }
             rom = copyRom(context, request.rom, request.saveFile)
         }
 
@@ -92,8 +96,10 @@ class LibretroCore(
             loadedFps = av[0]
             loaded = true
             saveFile = request.saveFile
-            request.saveFile.takeIf { it.exists() }?.readBytes()?.let {
-                LibretroBridge.nativeSetMemory(LibretroBridge.MEMORY_SAVE_RAM, it)
+            if (platform != Platform.N3DS) {
+                request.saveFile.takeIf { it.exists() }?.readBytes()?.let {
+                    LibretroBridge.nativeSetMemory(LibretroBridge.MEMORY_SAVE_RAM, it)
+                }
             }
         }
     }
@@ -156,7 +162,8 @@ class LibretroCore(
             val res = (settings?.n3dsResolutionFactor ?: 1).coerceIn(1, 4)
             add(Rule("^citra_resolution_factor$", "^$res$", "^${res}x"))
             add(Rule("^citra_shaders_accurate_mul$", flag(c?.n3dsAccurateMul ?: true)))
-            add(Rule("^citra_texture_filter$", Regex.escape(c?.n3dsTextureFilter?.coreValue ?: "none"), "none"))
+            val texFilter = c?.n3dsTextureFilter?.coreValue ?: "none"
+            add(Rule("^citra_texture_filter$", Regex.escape(texFilter), if (texFilter == "xBRZ") "xBRZ.*" else Regex.escape(texFilter), "none"))
             add(Rule("^citra_texture_sampling$", Regex.escape(c?.n3dsTextureSampling?.coreValue ?: "GameControlled"), "GameControlled"))
             add(Rule("^citra_custom_textures$", flag(c?.n3dsCustomTextures ?: false)))
             add(Rule("^citra_dump_textures$", flag(c?.n3dsDumpTextures ?: false)))
@@ -262,6 +269,32 @@ class LibretroCore(
     override fun touch(x: Int, y: Int, pressed: Boolean) {
         if (!platform.isDualScreen) return
         LibretroBridge.nativeSetTouch(x, y, pressed)
+    }
+
+    override fun sendKey(retroKey: Int, unicode: Int, down: Boolean) {
+        if (!loaded) return
+        val mods = if (unicode in 'A'.code..'Z'.code) 0x0001 /* RETROKMOD_SHIFT */ else 0
+        LibretroBridge.nativeSendKey(retroKey, unicode, mods, down)
+    }
+
+    override fun typeText(text: String) {
+        if (!loaded || text.isEmpty()) return
+        text.forEach { ch ->
+            val code = ch.code
+            val retroKey = when (ch) {
+                '\n', '\r' -> 13 // RETROK_RETURN
+                '\b' -> 8        // RETROK_BACKSPACE
+                ' ' -> 32        // RETROK_SPACE
+                in 'A'..'Z' -> ch.lowercaseChar().code
+                in 32..126 -> code
+                else -> 0
+            }
+            val unicode = if (ch == '\n' || ch == '\r') 13 else code
+            sendKey(retroKey, unicode, true)
+            Thread.sleep(32)
+            sendKey(retroKey, unicode, false)
+            Thread.sleep(24)
+        }
     }
 
     // ---- Sauvegardes ----

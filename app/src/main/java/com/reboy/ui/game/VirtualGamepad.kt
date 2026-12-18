@@ -1,30 +1,22 @@
 package com.reboy.ui.game
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.offset
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
-import com.reboy.R
-import com.reboy.data.PadPlacement
-import kotlin.math.hypot
-import kotlin.math.roundToInt
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -36,28 +28,42 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.reboy.R
 import com.reboy.core.EmuButton
 import com.reboy.core.Platform
+import com.reboy.data.PadPlacement
+import com.reboy.data.PadSkin
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * Manette tactile affichée par-dessus le jeu. Chaque bouton gère son propre doigt,
  * donc on peut appuyer sur plusieurs boutons en même temps.
  *
- * Chaque groupe (croix, boutons d'action, L, R, Select, Start, avance rapide) peut être déplacé et
- * agrandi par le joueur : en mode [editing], on fait glisser un groupe au doigt et on règle sa taille
- * avec − / +. La disposition est gardée par console, séparément en portrait et en paysage.
+ * Prend en charge 5 skins (Azahar 3D réaliste, Verre dépoli, Rétro classique, Néon, Minimal)
+ * et le déplacement / redimensionnement libre de chaque groupe en mode [editing].
  */
 @Composable
 fun VirtualGamepad(
@@ -69,6 +75,7 @@ fun VirtualGamepad(
     onButton: (EmuButton, Boolean) -> Unit,
     onFastForward: () -> Unit,
     modifier: Modifier = Modifier,
+    skin: PadSkin = PadSkin.AZAHAR,
     onAnalog: (Float, Float) -> Unit = { _, _ -> },
     layout: Map<String, PadPlacement> = emptyMap(),
     portrait: Boolean = true,
@@ -80,8 +87,6 @@ fun VirtualGamepad(
     val style = padStyle(platform)
     val dpad = unit * style.dpadScale
     val action = unit * style.actionScale
-    // Select / Start / avance rapide occupent la rangée du bas : la croix et les boutons d'action
-    // sont posés au-dessus, pour qu'aucun bouton n'en recouvre un autre.
     val clusterLift = unit * 0.55f + 12.dp
     val has = { b: EmuButton -> b in platform.buttons }
     val prefix = if (portrait) "p:" else "l:"
@@ -108,7 +113,6 @@ fun VirtualGamepad(
                             detectDragGestures(onDragStart = { selected = id }) { change, amount ->
                                 change.consume()
                                 val cur = currentLayout[key] ?: PadPlacement()
-                                // Le déplacement arrive dans le repère agrandi du groupe : on le ramène en dp écran
                                 val dx = with(density) { (amount.x * cur.scale).toDp().value }
                                 val dy = with(density) { (amount.y * cur.scale).toDp().value }
                                 onLayoutChange(currentLayout + (key to cur.copy(dx = cur.dx + dx, dy = cur.dy + dy)))
@@ -121,80 +125,62 @@ fun VirtualGamepad(
     }
 
     Box(modifier.fillMaxSize().safeDrawingPadding().padding(16.dp).alpha(if (editing) 1f else opacity)) {
-        // Gâchettes
+        // Gâchettes L / R
         if (has(EmuButton.L)) group("L", Modifier.align(Alignment.TopStart)) {
-            PadButton("L", EmuButton.L, unit * 1.6f, unit * 0.8f, RoundedCornerShape(12.dp), vibration, onButton)
+            PadButton("L", EmuButton.L, unit * 1.65f, unit * 0.78f, RoundedCornerShape(topStart = 20.dp, topEnd = 10.dp, bottomStart = 10.dp, bottomEnd = 16.dp), skin, vibration, onButton)
         }
         if (has(EmuButton.R)) group("R", Modifier.align(Alignment.TopEnd)) {
-            PadButton("R", EmuButton.R, unit * 1.6f, unit * 0.8f, RoundedCornerShape(12.dp), vibration, onButton)
+            PadButton("R", EmuButton.R, unit * 1.65f, unit * 0.78f, RoundedCornerShape(topStart = 10.dp, topEnd = 20.dp, bottomStart = 16.dp, bottomEnd = 10.dp), skin, vibration, onButton)
         }
 
         // Croix directionnelle (+ Circle Pad analogique sur 3DS)
         if (platform == Platform.N3DS) {
-            val cpadSize = unit * 2.0f
-            val miniDpad = unit * 0.6f
+            val cpadSize = unit * 2.05f
+            val miniDpad = unit * 0.62f
             group("cpad", Modifier.align(Alignment.BottomStart).padding(bottom = clusterLift)) {
-                CirclePad(cpadSize, vibration, onAnalog)
+                CirclePad(cpadSize, skin, vibration, onAnalog)
             }
-            group("dpad", Modifier.align(Alignment.BottomStart).padding(bottom = clusterLift + cpadSize + 8.dp)) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    PadButton("▲", EmuButton.UP, miniDpad, miniDpad, RoundedCornerShape(8.dp), vibration, onButton)
-                    Row {
-                        PadButton("◀", EmuButton.LEFT, miniDpad, miniDpad, RoundedCornerShape(8.dp), vibration, onButton)
-                        Spacer(Modifier.size(miniDpad))
-                        PadButton("▶", EmuButton.RIGHT, miniDpad, miniDpad, RoundedCornerShape(8.dp), vibration, onButton)
-                    }
-                    PadButton("▼", EmuButton.DOWN, miniDpad, miniDpad, RoundedCornerShape(8.dp), vibration, onButton)
-                }
+            group("dpad", Modifier.align(Alignment.BottomStart).padding(bottom = clusterLift + cpadSize + 10.dp)) {
+                DpadCluster(miniDpad, skin, vibration, onButton)
             }
         } else {
             group("dpad", Modifier.align(Alignment.BottomStart).padding(bottom = clusterLift)) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    PadButton("▲", EmuButton.UP, dpad, dpad, RoundedCornerShape(10.dp), vibration, onButton)
-                    Row {
-                        PadButton("◀", EmuButton.LEFT, dpad, dpad, RoundedCornerShape(10.dp), vibration, onButton)
-                        Spacer(Modifier.size(dpad))
-                        PadButton("▶", EmuButton.RIGHT, dpad, dpad, RoundedCornerShape(10.dp), vibration, onButton)
-                    }
-                    PadButton("▼", EmuButton.DOWN, dpad, dpad, RoundedCornerShape(10.dp), vibration, onButton)
-                }
+                DpadCluster(dpad, skin, vibration, onButton)
             }
         }
 
         // Boutons d'action
         group("actions", Modifier.align(Alignment.BottomEnd).padding(bottom = clusterLift)) {
             if (EmuButton.X in platform.buttons) {
-                // NDS et RPG Maker : losange X / Y / A / B comme sur la console
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    PadButton("X", EmuButton.X, action, action, CircleShape, vibration, onButton)
+                    PadButton("X", EmuButton.X, action, action, CircleShape, skin, vibration, onButton)
                     Row {
-                        PadButton("Y", EmuButton.Y, action, action, CircleShape, vibration, onButton)
+                        PadButton("Y", EmuButton.Y, action, action, CircleShape, skin, vibration, onButton)
                         Spacer(Modifier.size(action))
-                        PadButton("A", EmuButton.A, action, action, CircleShape, vibration, onButton)
+                        PadButton("A", EmuButton.A, action, action, CircleShape, skin, vibration, onButton)
                     }
-                    PadButton("B", EmuButton.B, action, action, CircleShape, vibration, onButton)
+                    PadButton("B", EmuButton.B, action, action, CircleShape, skin, vibration, onButton)
                 }
             } else {
-                // GBA / GBC : B en bas à gauche, A en haut à droite, en diagonale
                 Row(verticalAlignment = Alignment.Bottom) {
-                    PadButton("B", EmuButton.B, action, action, CircleShape, vibration, onButton)
+                    PadButton("B", EmuButton.B, action, action, CircleShape, skin, vibration, onButton)
                     Spacer(Modifier.width(action * 0.3f))
-                    PadButton("A", EmuButton.A, action, action, CircleShape, vibration, onButton, Modifier.padding(bottom = action * 0.55f))
+                    PadButton("A", EmuButton.A, action, action, CircleShape, skin, vibration, onButton, Modifier.padding(bottom = action * 0.55f))
                 }
             }
         }
 
         // Select / Start / avance rapide
         Row(Modifier.align(Alignment.BottomCenter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box { group("select", Modifier) { PadButton("SELECT", EmuButton.SELECT, unit * 1.4f, unit * 0.55f, RoundedCornerShape(50), vibration, onButton) } }
-            Box { group("ff", Modifier) { ToggleChip(if (fastForward) "▶▶ ON" else "▶▶", unit * 1.2f, unit * 0.55f, onFastForward) } }
-            Box { group("start", Modifier) { PadButton("START", EmuButton.START, unit * 1.4f, unit * 0.55f, RoundedCornerShape(50), vibration, onButton) } }
+            Box { group("select", Modifier) { PadButton("SELECT", EmuButton.SELECT, unit * 1.4f, unit * 0.52f, RoundedCornerShape(50), skin, vibration, onButton) } }
+            Box { group("ff", Modifier) { ToggleChip(if (fastForward) "▶▶ ON" else "▶▶", unit * 1.25f, unit * 0.52f, fastForward, skin, onFastForward) } }
+            Box { group("start", Modifier) { PadButton("START", EmuButton.START, unit * 1.4f, unit * 0.52f, RoundedCornerShape(50), skin, vibration, onButton) } }
         }
 
-        // Barre d'édition : taille du groupe choisi, remise à zéro, fin
+        // Barre d'édition
         if (editing) {
             Column(
-                Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
+                Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.88f), RoundedCornerShape(16.dp))
                     .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(16.dp)).padding(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -220,6 +206,183 @@ fun VirtualGamepad(
 }
 
 @Composable
+private fun DpadCluster(
+    cell: Dp,
+    skin: PadSkin,
+    vibration: Boolean,
+    onButton: (EmuButton, Boolean) -> Unit,
+) {
+    val palette = skinPalette(skin)
+    val radius = (cell * 0.22f).coerceAtLeast(6.dp)
+    Box(contentAlignment = Alignment.Center) {
+        if (skin == PadSkin.AZAHAR || skin == PadSkin.CLASSIC_RETRO) {
+            // Socle réaliste en creux sous la croix directionnelle
+            Box(
+                Modifier
+                    .size(cell * 3.05f)
+                    .background(
+                        Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Black.copy(alpha = 0.15f), Color.Transparent)),
+                        CircleShape,
+                    ),
+            )
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            PadButton("▲", EmuButton.UP, cell, cell, RoundedCornerShape(topStart = radius, topEnd = radius, bottomStart = 4.dp, bottomEnd = 4.dp), skin, vibration, onButton)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PadButton("◀", EmuButton.LEFT, cell, cell, RoundedCornerShape(topStart = radius, bottomStart = radius, topEnd = 4.dp, bottomEnd = 4.dp), skin, vibration, onButton)
+                // Centre de la croix directionnelle avec creux circulaire réaliste
+                Box(
+                    Modifier
+                        .size(cell)
+                        .background(palette.dpadCenter),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (skin != PadSkin.MINIMAL) {
+                        Box(
+                            Modifier
+                                .size(cell * 0.56f)
+                                .background(
+                                    Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent)),
+                                    CircleShape,
+                                )
+                                .border(1.dp, palette.border.copy(alpha = 0.25f), CircleShape),
+                        )
+                    }
+                }
+                PadButton("▶", EmuButton.RIGHT, cell, cell, RoundedCornerShape(topEnd = radius, bottomEnd = radius, topStart = 4.dp, bottomStart = 4.dp), skin, vibration, onButton)
+            }
+            PadButton("▼", EmuButton.DOWN, cell, cell, RoundedCornerShape(bottomStart = radius, bottomEnd = radius, topStart = 4.dp, topEnd = 4.dp), skin, vibration, onButton)
+        }
+    }
+}
+
+private data class SkinPalette(
+    val faceTop: Color,
+    val faceBottom: Color,
+    val pressedTop: Color,
+    val pressedBottom: Color,
+    val border: Color,
+    val borderPressed: Color,
+    val glyph: Color,
+    val glyphPressed: Color,
+    val dpadCenter: Color,
+    val baseRing: Color,
+    val knobTop: Color,
+    val knobBottom: Color,
+    val useShadow: Boolean,
+    val useGloss: Boolean,
+)
+
+private fun skinPalette(skin: PadSkin): SkinPalette = when (skin) {
+    PadSkin.AZAHAR -> SkinPalette(
+        faceTop = Color(0xFF424752),
+        faceBottom = Color(0xFF21242B),
+        pressedTop = Color(0xFF5F6878),
+        pressedBottom = Color(0xFF343A46),
+        border = Color(0xFF8B94A6),
+        borderPressed = Color(0xFFD5E1FF),
+        glyph = Color(0xFFF1F5FF),
+        glyphPressed = Color.White,
+        dpadCenter = Color(0xFF2B2F37),
+        baseRing = Color(0xFF1A1D23),
+        knobTop = Color(0xFF6B7382),
+        knobBottom = Color(0xFF3D434E),
+        useShadow = true,
+        useGloss = true,
+    )
+    PadSkin.GLASS -> SkinPalette(
+        faceTop = Color.White.copy(alpha = 0.28f),
+        faceBottom = Color.White.copy(alpha = 0.08f),
+        pressedTop = Color.White.copy(alpha = 0.65f),
+        pressedBottom = Color.White.copy(alpha = 0.35f),
+        border = Color.White.copy(alpha = 0.65f),
+        borderPressed = Color.White,
+        glyph = Color.White,
+        glyphPressed = Color(0xFF111318),
+        dpadCenter = Color.White.copy(alpha = 0.14f),
+        baseRing = Color.White.copy(alpha = 0.12f),
+        knobTop = Color.White.copy(alpha = 0.55f),
+        knobBottom = Color.White.copy(alpha = 0.22f),
+        useShadow = false,
+        useGloss = true,
+    )
+    PadSkin.CLASSIC_RETRO -> SkinPalette(
+        faceTop = Color(0xFF3E3F44),
+        faceBottom = Color(0xFF1E1F23),
+        pressedTop = Color(0xFF5A5C63),
+        pressedBottom = Color(0xFF2D2E33),
+        border = Color(0xFF70727A),
+        borderPressed = Color.White,
+        glyph = Color(0xFFEBECEE),
+        glyphPressed = Color.White,
+        dpadCenter = Color(0xFF26272B),
+        baseRing = Color(0xFF191A1D),
+        knobTop = Color(0xFF787B82),
+        knobBottom = Color(0xFF47494E),
+        useShadow = true,
+        useGloss = true,
+    )
+    PadSkin.NEON -> SkinPalette(
+        faceTop = Color(0xFF141824),
+        faceBottom = Color(0xFF0A0C12),
+        pressedTop = Color(0xFF00E5FF).copy(alpha = 0.45f),
+        pressedBottom = Color(0xFF7C4DFF).copy(alpha = 0.45f),
+        border = Color(0xFF00E5FF).copy(alpha = 0.85f),
+        borderPressed = Color(0xFF80F3FF),
+        glyph = Color(0xFF80F3FF),
+        glyphPressed = Color.White,
+        dpadCenter = Color(0xFF10131D),
+        baseRing = Color(0xFF0C0F18),
+        knobTop = Color(0xFF1E2A3D),
+        knobBottom = Color(0xFF0E131D),
+        useShadow = true,
+        useGloss = false,
+    )
+    PadSkin.MINIMAL -> SkinPalette(
+        faceTop = Color.White.copy(alpha = 0.10f),
+        faceBottom = Color.White.copy(alpha = 0.10f),
+        pressedTop = Color.White,
+        pressedBottom = Color.White,
+        border = Color.White.copy(alpha = 0.7f),
+        borderPressed = Color.White,
+        glyph = Color.White,
+        glyphPressed = Color.Black,
+        dpadCenter = Color.Transparent,
+        baseRing = Color.White.copy(alpha = 0.08f),
+        knobTop = Color.White.copy(alpha = 0.30f),
+        knobBottom = Color.White.copy(alpha = 0.22f),
+        useShadow = false,
+        useGloss = false,
+    )
+}
+
+/** Couleurs distinctives des boutons ABXY pour les skins Azahar / Rétro / Néon. */
+private fun actionAccent(button: EmuButton, skin: PadSkin): Color? = when (skin) {
+    PadSkin.AZAHAR -> when (button) {
+        EmuButton.A -> Color(0xFFEF5350) // rouge New 3DS
+        EmuButton.B -> Color(0xFFFFCA28) // jaune New 3DS
+        EmuButton.X -> Color(0xFF42A5F5) // bleu New 3DS
+        EmuButton.Y -> Color(0xFF66BB6A) // vert New 3DS
+        else -> null
+    }
+    PadSkin.CLASSIC_RETRO -> when (button) {
+        EmuButton.A -> Color(0xFFD32F2F)
+        EmuButton.B -> Color(0xFFFBC02D)
+        EmuButton.X -> Color(0xFF1976D2)
+        EmuButton.Y -> Color(0xFF388E3C)
+        else -> null
+    }
+    PadSkin.NEON -> when (button) {
+        EmuButton.A -> Color(0xFFFF4081)
+        EmuButton.B -> Color(0xFFFFD740)
+        EmuButton.X -> Color(0xFF00E5FF)
+        EmuButton.Y -> Color(0xFF69F0AE)
+        else -> null
+    }
+    else -> null
+}
+
+@Composable
 private fun EditChip(label: String, onClick: () -> Unit) {
     Box(
         Modifier
@@ -230,12 +393,6 @@ private fun EditChip(label: String, onClick: () -> Unit) {
     ) { Text(label, color = Color.White, fontSize = 14.sp) }
 }
 
-/**
- * Disposition propre à chaque console :
- * - GBC : grosse croix et gros boutons A / B, pas de gâchettes
- * - GBA : A / B en diagonale et gâchettes L / R
- * - NDS : quatre boutons en losange, plus compacts pour laisser de la place aux deux écrans
- */
 private data class PadStyle(val dpadScale: Float, val actionScale: Float)
 
 private fun padStyle(platform: Platform) = when (platform) {
@@ -244,19 +401,17 @@ private fun padStyle(platform: Platform) = when (platform) {
     Platform.NDS, Platform.N3DS, Platform.RPGM -> PadStyle(dpadScale = 0.9f, actionScale = 0.9f)
 }
 
-/** Hauteur de la manette tactile (sans les gâchettes), pour réserver sa place sous l'image en portrait. */
 fun virtualPadBottomHeight(platform: Platform, sizePercent: Int): Dp {
     val unit = 56.dp * (sizePercent / 100f)
     val style = padStyle(platform)
     val actions = if (EmuButton.X in platform.buttons) unit * style.actionScale * 3f else unit * style.actionScale * 1.55f
-    val left = if (platform == Platform.N3DS) unit * 2.0f + 8.dp + unit * 0.6f * 3f else unit * style.dpadScale * 3f
+    val left = if (platform == Platform.N3DS) unit * 2.05f + 10.dp + unit * 0.62f * 3f else unit * style.dpadScale * 3f
     val cluster = maxOf(left, actions)
     return cluster + unit * 0.55f + 12.dp + 16.dp * 2
 }
 
-/** Hauteur des gâchettes L/R en haut de l'écran (rien à réserver pour la GBC, qui n'en a pas). */
 fun virtualPadTopHeight(platform: Platform, sizePercent: Int): Dp =
-    if (EmuButton.L in platform.buttons) 56.dp * (sizePercent / 100f) * 0.8f + 16.dp * 2 else 0.dp
+    if (EmuButton.L in platform.buttons) 56.dp * (sizePercent / 100f) * 0.78f + 16.dp * 2 else 0.dp
 
 @Composable
 private fun PadButton(
@@ -265,17 +420,56 @@ private fun PadButton(
     width: Dp,
     height: Dp,
     shape: Shape,
+    skin: PadSkin,
     vibration: Boolean,
     onButton: (EmuButton, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var pressed by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
+    val palette = skinPalette(skin)
+    val accent = actionAccent(button, skin)
+
+    val topCol = when {
+        pressed && skin == PadSkin.CLASSIC_RETRO && accent != null -> accent.copy(alpha = 0.95f)
+        pressed -> palette.pressedTop
+        skin == PadSkin.CLASSIC_RETRO && accent != null -> accent.copy(alpha = 0.85f)
+        else -> palette.faceTop
+    }
+    val botCol = when {
+        pressed && skin == PadSkin.CLASSIC_RETRO && accent != null -> accent.copy(alpha = 0.65f)
+        pressed -> palette.pressedBottom
+        skin == PadSkin.CLASSIC_RETRO && accent != null -> Color.Black.copy(alpha = 0.35f).compositeOver(accent)
+        else -> palette.faceBottom
+    }
+    val borderCol = when {
+        pressed && accent != null -> accent
+        pressed -> palette.borderPressed
+        skin == PadSkin.NEON && accent != null -> accent.copy(alpha = 0.9f)
+        skin == PadSkin.AZAHAR && accent != null -> accent.copy(alpha = 0.65f)
+        else -> palette.border
+    }
+    val textCol = when {
+        pressed -> palette.glyphPressed
+        skin == PadSkin.CLASSIC_RETRO && button == EmuButton.B -> Color(0xFF1F1B0E)
+        skin == PadSkin.AZAHAR && accent != null -> accent
+        skin == PadSkin.NEON && accent != null -> accent
+        else -> palette.glyph
+    }
+
+    val isPill = button == EmuButton.SELECT || button == EmuButton.START
     Box(
         modifier
             .size(width, height)
-            .background(if (pressed) Color.White else Color.White.copy(alpha = 0.12f), shape)
-            .border(1.5.dp, Color.White.copy(alpha = 0.7f), shape)
+            .graphicsLayer {
+                scaleX = if (pressed) 0.93f else 1f
+                scaleY = if (pressed) 0.93f else 1f
+                translationY = if (pressed && palette.useShadow) 2.dp.toPx() else 0f
+            }
+            .then(if (palette.useShadow && !pressed) Modifier.shadow(6.dp, shape, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(topCol, botCol)), shape)
+            .border(if (skin == PadSkin.NEON) 2.dp else 1.5.dp, borderCol, shape)
             .pointerInput(button) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -289,13 +483,45 @@ private fun PadButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (pressed) Color.Black else Color.White, fontSize = 13.sp)
+        if (palette.useGloss) {
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxSize(0.9f)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = if (pressed) 0.14f else 0.24f),
+                            0.45f to Color.Transparent,
+                        ),
+                        shape,
+                    ),
+            )
+        }
+        Text(
+            label,
+            color = textCol,
+            fontSize = if (isPill) 10.sp else 14.sp,
+            fontWeight = if (skin == PadSkin.MINIMAL) FontWeight.Normal else FontWeight.Bold,
+            letterSpacing = if (isPill) 0.8.sp else 0.sp,
+        )
     }
+}
+
+private fun Color.compositeOver(background: Color): Color {
+    val a = alpha + background.alpha * (1f - alpha)
+    if (a == 0f) return Color.Transparent
+    return Color(
+        red = (red * alpha + background.red * background.alpha * (1f - alpha)) / a,
+        green = (green * alpha + background.green * background.alpha * (1f - alpha)) / a,
+        blue = (blue * alpha + background.blue * background.alpha * (1f - alpha)) / a,
+        alpha = a,
+    )
 }
 
 @Composable
 private fun CirclePad(
     size: Dp,
+    skin: PadSkin,
     vibration: Boolean,
     onAnalog: (Float, Float) -> Unit,
 ) {
@@ -304,14 +530,23 @@ private fun CirclePad(
     val currentCallback by rememberUpdatedState(onAnalog)
     var knob by remember { mutableStateOf(Offset.Zero) }
     var active by remember { mutableStateOf(false) }
-    val knobSize = size * 0.44f
+    val palette = skinPalette(skin)
+    val knobSize = size * 0.48f
     val maxTravelPx = with(density) { ((size - knobSize) / 2f).toPx() }.coerceAtLeast(1f)
 
     Box(
         Modifier
             .size(size)
-            .background(Color.White.copy(alpha = 0.08f), CircleShape)
-            .border(1.5.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+            .then(if (palette.useShadow) Modifier.shadow(6.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
+            .background(
+                Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.5f), palette.baseRing)),
+                CircleShape,
+            )
+            .border(
+                width = if (skin == PadSkin.NEON) 2.dp else 1.8.dp,
+                color = if (active) palette.borderPressed else palette.border.copy(alpha = 0.85f),
+                shape = CircleShape,
+            )
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -342,6 +577,17 @@ private fun CirclePad(
             },
         contentAlignment = Alignment.Center,
     ) {
+        // Anneau guide subtil façon vraie 3DS
+        if (skin != PadSkin.MINIMAL) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawCircle(
+                    color = palette.border.copy(alpha = 0.22f),
+                    radius = this.size.minDimension * 0.36f,
+                    style = Stroke(width = 1.2.dp.toPx()),
+                )
+            }
+        }
+        // Chapeau caoutchouc du Circle Pad (avec stries concentriques réalistes)
         Box(
             Modifier
                 .offset(
@@ -349,20 +595,52 @@ private fun CirclePad(
                     y = with(density) { knob.y.toDp() },
                 )
                 .size(knobSize)
-                .background(if (active) Color.White else Color.White.copy(alpha = 0.25f), CircleShape)
-                .border(1.5.dp, Color.White.copy(alpha = 0.9f), CircleShape),
-        )
+                .then(if (palette.useShadow) Modifier.shadow(8.dp, CircleShape) else Modifier)
+                .background(
+                    Brush.radialGradient(
+                        listOf(
+                            if (active) palette.pressedTop else palette.knobTop,
+                            if (active) palette.pressedBottom else palette.knobBottom,
+                        ),
+                    ),
+                    CircleShape,
+                )
+                .border(1.5.dp, if (active) palette.borderPressed else palette.border, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (skin != PadSkin.MINIMAL) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val r = this.size.minDimension / 2f
+                    drawCircle(
+                        color = Color.White.copy(alpha = if (active) 0.28f else 0.14f),
+                        radius = r * 0.72f,
+                        style = Stroke(width = 1.dp.toPx()),
+                    )
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.25f),
+                        radius = r * 0.44f,
+                        style = Stroke(width = 1.dp.toPx()),
+                    )
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun ToggleChip(label: String, width: Dp, height: Dp, onClick: () -> Unit) {
+private fun ToggleChip(label: String, width: Dp, height: Dp, active: Boolean, skin: PadSkin, onClick: () -> Unit) {
     val shape = RoundedCornerShape(50)
+    val palette = skinPalette(skin)
     Box(
         Modifier
             .size(width, height)
-            .background(Color.White.copy(alpha = 0.12f), shape)
-            .border(1.5.dp, Color.White.copy(alpha = 0.7f), shape)
+            .clip(shape)
+            .background(
+                if (active) Brush.verticalGradient(listOf(palette.pressedTop, palette.pressedBottom))
+                else Brush.verticalGradient(listOf(palette.faceTop, palette.faceBottom)),
+                shape,
+            )
+            .border(1.5.dp, if (active) palette.borderPressed else palette.border, shape)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -370,5 +648,12 @@ private fun ToggleChip(label: String, width: Dp, height: Dp, onClick: () -> Unit
                 }
             },
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = Color.White, fontSize = 12.sp) }
+    ) {
+        Text(
+            label,
+            color = if (active) palette.glyphPressed else palette.glyph,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
 }

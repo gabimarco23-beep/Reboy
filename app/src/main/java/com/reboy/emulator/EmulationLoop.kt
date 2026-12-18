@@ -13,11 +13,13 @@ class EmulationLoop(
     private val frame: FrameBuffer,
     private val audio: AudioOutput?,
     /** Appelé à chaque nouvelle image (sur le fil d'émulation). */
-    private val onFrame: (IntArray) -> Unit,
+    private val onFrame: (IntArray, Int, Int) -> Unit,
 ) {
     @Volatile var paused = true
     @Volatile var fastForward = false
     @Volatile var fastForwardSpeed = 3
+    @Volatile var desiredWidth = frame.width
+    @Volatile var desiredHeight = frame.height
 
     /** Copie du son de chaque image (mode ReBoy Remote : le son part aussi vers le PC). */
     @Volatile var onAudio: ((ShortArray) -> Unit)? = null
@@ -36,6 +38,12 @@ class EmulationLoop(
             priority = Thread.MAX_PRIORITY
             start()
         }
+    }
+
+    /** Signale immédiatement l'arrêt sans bloquer le fil de l'interface. */
+    fun requestStop() {
+        running = false
+        paused = true
     }
 
     /** Arrête le fil et attend qu'il ait fini l'image en cours. */
@@ -63,8 +71,13 @@ class EmulationLoop(
             val ff = fastForward
             if (ff) repeat(fastForwardSpeed.coerceIn(2, 10) - 1) { core.runFrameNoCopy(frame) }
             synchronized(frame) {
+                val dw = desiredWidth
+                val dh = desiredHeight
+                if (dw > 0 && dh > 0 && (dw != frame.width || dh != frame.height)) {
+                    frame.resize(dw, dh)
+                }
                 core.runFrame(frame)
-                onFrame(frame.pixels)
+                onFrame(frame.pixels, frame.width, frame.height)
             }
             val samples = core.drainAudio()
             if (!ff && samples != null) onAudio?.invoke(samples)

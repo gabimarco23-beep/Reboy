@@ -10,6 +10,7 @@
  */
 #include <jni.h>
 #include <dlfcn.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -375,12 +376,22 @@ static void video_refresh_hw(unsigned width, unsigned height) {
     glBindFramebuffer(GL_FRAMEBUFFER, hw_fbo);
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
     glReadPixels(0, 0, (GLsizei)width, (GLsizei)height, GL_RGBA, GL_UNSIGNED_BYTE, hw_pixels);
-    for (unsigned y = 0; y < height; y++) {
-        unsigned sy = hw.bottom_left_origin ? height - 1 - y : y;
-        const uint8_t *p = hw_pixels + (size_t)sy * width * 4;
-        uint32_t *dst = frame + (size_t)y * width;
-        for (unsigned x = 0; x < width; x++, p += 4)
-            dst[x] = 0xFF000000u | ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+    const uint32_t *src_base = (const uint32_t *)hw_pixels;
+    if (!hw.bottom_left_origin) {
+        size_t total = (size_t)width * height;
+        for (size_t i = 0; i < total; i++) {
+            uint32_t px = src_base[i];
+            frame[i] = 0xFF000000u | ((px & 0x000000FFu) << 16) | (px & 0x0000FF00u) | ((px >> 16) & 0x000000FFu);
+        }
+    } else {
+        for (unsigned y = 0; y < height; y++) {
+            const uint32_t *src = src_base + (size_t)(height - 1 - y) * width;
+            uint32_t *dst = frame + (size_t)y * width;
+            for (unsigned x = 0; x < width; x++) {
+                uint32_t px = src[x];
+                dst[x] = 0xFF000000u | ((px & 0x000000FFu) << 16) | (px & 0x0000FF00u) | ((px >> 16) & 0x000000FFu);
+            }
+        }
     }
 }
 
@@ -471,6 +482,41 @@ static volatile uint32_t buttons = 0; /* bits RETRO_DEVICE_ID_JOYPAD_* */
 static volatile int16_t analog_lx = 0, analog_ly = 0; /* stick analogique gauche (Circle Pad 3DS) */
 static volatile int touch_x = 0, touch_y = 0, touch_down = 0;
 
+/* Clavier (utilisé par mkxp-z / RPG Maker pour les champs de saisie de nom/texte). */
+#define KB_QUEUE_CAP 64
+typedef struct {
+    unsigned keycode;
+    uint32_t unicode;
+    uint16_t mods;
+    bool down;
+} KbEvent;
+static retro_keyboard_event_t kb_cb = NULL;
+static uint8_t key_states[RETROK_LAST];
+static KbEvent kb_queue[KB_QUEUE_CAP];
+static int kb_head = 0, kb_tail = 0;
+static pthread_mutex_t kb_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static void kb_flush(void) {
+    pthread_mutex_lock(&kb_mutex);
+    while (kb_head != kb_tail) {
+        KbEvent ev = kb_queue[kb_tail];
+        kb_tail = (kb_tail + 1) % KB_QUEUE_CAP;
+        pthread_mutex_unlock(&kb_mutex);
+        if (ev.keycode < RETROK_LAST) key_states[ev.keycode] = ev.down ? 1 : 0;
+        if (kb_cb) kb_cb(ev.down, ev.keycode, ev.unicode, ev.mods);
+        pthread_mutex_lock(&kb_mutex);
+    }
+    pthread_mutex_unlock(&kb_mutex);
+}
+
+static void kb_clear(void) {
+    pthread_mutex_lock(&kb_mutex);
+    kb_head = kb_tail = 0;
+    memset(key_states, 0, sizeof(key_states));
+    kb_cb = NULL;
+    pthread_mutex_unlock(&kb_mutex);
+}
+
 static void input_poll(void) {}
 
 static int16_t input_state(unsigned port, unsigned device, unsigned index, unsigned id) {
@@ -514,6 +560,8 @@ static int16_t input_state(unsigned port, unsigned device, unsigned index, unsig
     case RETRO_DEVICE_MOUSE:
         if (id == RETRO_DEVICE_ID_MOUSE_LEFT) return touch_down;
         return 0;
+    case RETRO_DEVICE_KEYBOARD:
+        return (id < RETROK_LAST) ? key_states[id] : 0;
     }
     return 0;
 }
@@ -616,6 +664,13 @@ static bool environment(unsigned cmd, void *data) {
     case RETRO_ENVIRONMENT_GET_LANGUAGE:
         *(unsigned *)data = RETRO_LANGUAGE_ENGLISH;
         return true;
+    case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK: {
+        const struct retro_keyboard_callback *k = data;
+        pthread_mutex_lock(&kb_mutex);
+        kb_cb = k ? k->callback : NULL;
+        pthread_mutex_unlock(&kb_mutex);
+        return true;
+    }
     case RETRO_ENVIRONMENT_SET_HW_RENDER:
         return hw_set(data);
     case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER:
@@ -704,6 +759,7 @@ static void shutdown_core(void) {
     buttons = 0;
     analog_lx = analog_ly = 0;
     touch_down = 0;
+    kb_clear();
     frame_w = frame_h = 0;
 }
 
@@ -866,6 +922,7 @@ JNIEXPORT jdoubleArray JNICALL JNI(nativeLoadGame)(JNIEnv *env, jclass cls, jstr
 JNIEXPORT void JNICALL JNI(nativeRunFrame)(JNIEnv *env, jclass cls, jintArray jpixels, jint w, jint h, jboolean copy) {
     (void)cls;
     if (!game_loaded) return;
+    kb_flush();
     if (!vk_requested) gl_bind();
     core.run();
     if (!vk_requested) gl_unbind();
@@ -873,7 +930,9 @@ JNIEXPORT void JNICALL JNI(nativeRunFrame)(JNIEnv *env, jclass cls, jintArray jp
     jint *dst = (*env)->GetPrimitiveArrayCritical(env, jpixels, NULL);
     if (!dst) return;
     unsigned uw = (unsigned)w, uh = (unsigned)h;
-    if (frame_w > uw || frame_h > uh) {
+    if (frame_w == uw && frame_h == uh) {
+        memcpy(dst, frame, (size_t)uw * uh * sizeof(uint32_t));
+    } else if (frame_w > uw || frame_h > uh) {
         /* Image plus grande que le tampon (ex. 3DS en résolution 2×/3× changée en cours de partie) : réduction propre. */
         for (unsigned y = 0; y < uh; y++) {
             const uint32_t *src = frame + (size_t)((y * frame_h) / uh) * frame_w;
@@ -944,6 +1003,21 @@ JNIEXPORT void JNICALL JNI(nativeSetTouch)(JNIEnv *env, jclass cls, jint x, jint
     touch_x = x;
     touch_y = y;
     touch_down = pressed ? 1 : 0;
+}
+
+/** Enfile une touche clavier libretro (exécutée sur le fil d'émulation avant core.run()). */
+JNIEXPORT void JNICALL JNI(nativeSendKey)(JNIEnv *env, jclass cls, jint keycode, jint unicode, jint mods, jboolean down) {
+    (void)env; (void)cls;
+    pthread_mutex_lock(&kb_mutex);
+    int next = (kb_head + 1) % KB_QUEUE_CAP;
+    if (next != kb_tail) {
+        kb_queue[kb_head].keycode = (unsigned)(keycode >= 0 ? keycode : 0);
+        kb_queue[kb_head].unicode = (uint32_t)(unicode >= 0 ? unicode : 0);
+        kb_queue[kb_head].mods = (uint16_t)(mods & 0xFFFF);
+        kb_queue[kb_head].down = down == JNI_TRUE;
+        kb_head = next;
+    }
+    pthread_mutex_unlock(&kb_mutex);
 }
 
 JNIEXPORT jbyteArray JNICALL JNI(nativeGetMemory)(JNIEnv *env, jclass cls, jint type) {

@@ -17,6 +17,7 @@ import com.reboy.data.N3dsTextureFilter
 import com.reboy.data.N3dsTextureSampling
 import com.reboy.data.NdsLanguage
 import com.reboy.data.NdsLayout
+import com.reboy.data.PadSkin
 import com.reboy.data.ScaleMode
 import com.reboy.data.StartInterface
 import com.reboy.data.VideoFilter
@@ -30,9 +31,18 @@ import com.reboy.data.VideoFilter
 @StringRes fun VideoFilter.label() = when (this) {
     VideoFilter.SHARP -> R.string.filter_sharp
     VideoFilter.SMOOTH -> R.string.filter_smooth
+    VideoFilter.ANIME4K -> R.string.filter_anime4k
     VideoFilter.HQ -> R.string.filter_hq
     VideoFilter.LCD -> R.string.filter_lcd
     VideoFilter.CRT -> R.string.filter_crt
+}
+
+@StringRes fun PadSkin.label() = when (this) {
+    PadSkin.AZAHAR -> R.string.pad_skin_azahar
+    PadSkin.GLASS -> R.string.pad_skin_glass
+    PadSkin.CLASSIC_RETRO -> R.string.pad_skin_retro
+    PadSkin.NEON -> R.string.pad_skin_neon
+    PadSkin.MINIMAL -> R.string.pad_skin_minimal
 }
 
 @StringRes fun NdsLanguage.label() = when (this) {

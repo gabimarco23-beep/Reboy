@@ -8,17 +8,38 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -130,12 +151,13 @@ private fun GameSession(
 
     // ---- Moteur ----
     val core = remember(game.id) { CoreRegistry.create(platform) }
-    val resScale = remember(game.id) {
+    val initialResScale = remember(game.id) {
         if (platform == com.reboy.core.Platform.N3DS) {
             (initialOverrides.n3dsResolutionFactor ?: initialConsole.n3dsResolutionFactor).coerceIn(1, 4)
         } else 1
     }
-    val frame = remember(game.id) { FrameBuffer(platform.frameWidth * resScale, platform.frameHeight * resScale) }
+    val resScale = if (platform == com.reboy.core.Platform.N3DS) effective.n3dsResolutionFactor else 1
+    val frame = remember(game.id) { FrameBuffer(platform.frameWidth * initialResScale, platform.frameHeight * initialResScale) }
     val renderer = remember(game.id) { GameRenderer(frame.width, frame.height) }
     val audio = remember(game.id) { runCatching { AudioOutput() }.getOrNull() }
     // Mode ReBoy Remote : l'image et le son partent aussi vers le PC ; le clavier du PC joue ici
@@ -144,25 +166,26 @@ private fun GameSession(
     val casting = LocalCastScreen.current
     val baseW = platform.frameWidth
     val baseHalfH = platform.frameHeight / 2
-    val scaledTop = remember(game.id) { if (resScale > 1) IntArray(remote.width * remote.height) else null }
+    val scaledTop = remember(game.id) { IntArray(remote.width * remote.height) }
     // NDS / 3DS en diffusion : l'écran du bas est recopié (en 1×) pour s'afficher sur le téléphone
     val castBottom = remember(game.id) { if (casting && platform.isDualScreen) IntArray(baseW * baseHalfH) else null }
     val castVersion = remember(game.id) { java.util.concurrent.atomic.AtomicLong() }
     val loop = remember(game.id) {
-        EmulationLoop(core, frame, audio) {
-            renderer.submit(it)
-            if (scaledTop == null) {
-                remote.submitFrame(it)
+        EmulationLoop(core, frame, audio) { pixels, fw, fh ->
+            renderer.submit(pixels, fw, fh)
+            val curScale = (fw / baseW).coerceAtLeast(1)
+            if (curScale == 1) {
+                remote.submitFrame(pixels)
             } else {
-                downsample(it, frame.width, 0, scaledTop, remote.width, remote.height, resScale)
+                downsample(pixels, fw, 0, scaledTop, remote.width, remote.height, curScale)
                 remote.submitFrame(scaledTop)
             }
             if (castBottom != null) {
                 synchronized(castBottom) {
-                    if (resScale == 1) {
-                        System.arraycopy(it, castBottom.size, castBottom, 0, castBottom.size)
+                    if (curScale == 1) {
+                        System.arraycopy(pixels, castBottom.size, castBottom, 0, castBottom.size)
                     } else {
-                        downsample(it, frame.width, baseHalfH * resScale, castBottom, baseW, baseHalfH, resScale)
+                        downsample(pixels, fw, baseHalfH * curScale, castBottom, baseW, baseHalfH, curScale)
                     }
                 }
                 castVersion.incrementAndGet()
@@ -177,6 +200,7 @@ private fun GameSession(
     var loadError by remember { mutableStateOf<String?>(null) }
     var fps by remember { mutableIntStateOf(0) }
     var menuOpen by remember { mutableStateOf(false) }
+    var keyboardOpen by remember { mutableStateOf(false) }
     var lifecyclePaused by remember { mutableStateOf(false) }
     var fastForward by remember { mutableStateOf(false) }
     // Édition de la disposition des touches tactiles : brouillon tant que le joueur n'a pas validé
@@ -185,13 +209,27 @@ private fun GameSession(
     val sessionStart = remember { System.currentTimeMillis() }
     val paused = menuOpen || editingPad || lifecyclePaused || loadError != null || !loaded
 
+    LaunchedEffect(resScale) {
+        if (platform == com.reboy.core.Platform.N3DS) {
+            loop.desiredWidth = baseW * resScale
+            loop.desiredHeight = platform.frameHeight * resScale
+        }
+    }
+
     // Chargement du jeu (copie du fichier, ouverture du moteur) hors du fil de l'interface
     LaunchedEffect(core, profile.id) {
         val initialSettings = EffectiveSettings(platform, initialGeneral, initialConsole, initialOverrides)
+        val saveFile = withContext(Dispatchers.IO) {
+            if (platform == com.reboy.core.Platform.N3DS) {
+                app.saves.migrateLegacyN3dsSave(game, profile)
+            }
+            app.saves.saveFile(game, profile)
+        }
         val request = LaunchRequest(
             rom = game.uri,
             bios = app.bios.choice(platform, initialConsole),
-            saveFile = app.saves.saveFile(game, profile),
+            saveFile = saveFile,
+            saveDirOverride = if (platform == com.reboy.core.Platform.N3DS) app.saves.platformSavesDir(platform) else null,
             settings = initialSettings,
         )
         withContext(Dispatchers.IO) { core.load(context, request) }
@@ -250,23 +288,26 @@ private fun GameSession(
         }
     }
 
-    // ---- Fin de partie : sauvegarde, temps de jeu, libération du moteur ----
+    // ---- Fin de partie : arrêt immédiat de l'UI, libération asynchrone hors du fil principal ----
     DisposableEffect(core) {
         onDispose {
-            loop.stop()
-            remote.release()
-            core.flushSave()
-            if (loaded && settingsState.value.general.autoSaveOnExit) {
-                val slot0 = app.saves.stateFile(game, profile, 0)
-                if (core.saveState(slot0)) {
-                    val thumb = loop.snapshot()
-                    app.appScope.launch { app.saves.writeThumbnail(app.saves.stateThumbnail(game, profile, 0), thumb) }
-                }
-            }
-            core.release()
-            audio?.release()
+            loop.requestStop()
+            audio?.pause()
             val played = System.currentTimeMillis() - sessionStart
-            app.appScope.launch { app.library.recordSession(game.id, played) }
+            val autoSave = loaded && settingsState.value.general.autoSaveOnExit && platform != com.reboy.core.Platform.N3DS
+            val slot0 = if (autoSave) app.saves.stateFile(game, profile, 0) else null
+            val thumbFile = if (autoSave) app.saves.stateThumbnail(game, profile, 0) else null
+            app.appScope.launch(Dispatchers.IO) {
+                loop.stop()
+                remote.release()
+                runCatching { core.flushSave() }
+                if (slot0 != null && thumbFile != null && core.saveState(slot0)) {
+                    runCatching { app.saves.writeThumbnail(thumbFile, loop.snapshot()) }
+                }
+                runCatching { core.release() }
+                runCatching { audio?.release() }
+                app.library.recordSession(game.id, played)
+            }
         }
     }
 
@@ -345,13 +386,15 @@ private fun GameSession(
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         var area by remember { mutableStateOf(IntSize.Zero) }
         val ndsLayout = effective.ndsLayout(portrait)
-        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens, remoteOn, casting, frame.width, frame.height) {
+        val frameW = baseW * resScale
+        val frameH = platform.frameHeight * resScale
+        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens, remoteOn, casting, frameW, frameH) {
             val size = Size(area.width.toFloat(), area.height.toFloat())
             when {
                 area == IntSize.Zero -> emptyList()
-                remoteOn -> computeRemoteLayout(platform, size, effective.scale, frame.width, frame.height)
-                casting && platform.isDualScreen -> computeCastLayout(platform, size, effective.scale, frame.width, frame.height)
-                else -> computeLayout(platform, size, effective.scale, ndsLayout, console.ndsSwapScreens, frame.width, frame.height)
+                remoteOn -> computeRemoteLayout(platform, size, effective.scale, frameW, frameH)
+                casting && platform.isDualScreen -> computeCastLayout(platform, size, effective.scale, frameW, frameH)
+                else -> computeLayout(platform, size, effective.scale, ndsLayout, console.ndsSwapScreens, frameW, frameH)
             }
         }
         SideEffect {
@@ -422,7 +465,7 @@ private fun GameSession(
             }
         }
 
-        if ((showPad || editingPad) && !menuOpen) {
+        if ((showPad || editingPad) && !menuOpen && !keyboardOpen) {
             VirtualGamepad(
                 layout = padDraft ?: console.padLayout,
                 portrait = portrait,
@@ -438,6 +481,7 @@ private fun GameSession(
                 sizePercent = console.padSize,
                 vibration = general.vibration,
                 fastForward = fastForward,
+                skin = console.padSkin,
                 onButton = { b, p -> core.setButton(b, p) },
                 onFastForward = { fastForward = !fastForward },
                 onAnalog = { x, y -> core.setAnalog(x, y) },
@@ -445,10 +489,44 @@ private fun GameSession(
         }
 
         if (!menuOpen && !editingPad && !casting) { // en diffusion, le menu s'ouvre depuis le téléphone
-            IconButton(
-                onClick = { menuOpen = true },
-                modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding().background(Color.Black.copy(alpha = 0.4f), RoundedCornerShape(50)),
-            ) { Icon(Icons.Filled.Menu, stringResource(R.string.ingame_menu), tint = Color.White) }
+            Row(
+                Modifier.align(Alignment.TopCenter).safeDrawingPadding(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = { menuOpen = true },
+                    modifier = Modifier.background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(50)),
+                ) { Icon(Icons.Filled.Menu, stringResource(R.string.ingame_menu), tint = Color.White) }
+                if (platform == com.reboy.core.Platform.RPGM) {
+                    IconButton(
+                        onClick = { keyboardOpen = !keyboardOpen },
+                        modifier = Modifier.background(
+                            if (keyboardOpen) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.45f),
+                            RoundedCornerShape(50),
+                        ),
+                    ) { Icon(Icons.Filled.Keyboard, stringResource(R.string.rpgm_keyboard), tint = Color.White) }
+                }
+            }
+        }
+
+        if (keyboardOpen && platform == com.reboy.core.Platform.RPGM && !menuOpen) {
+            RpgMakerKeyboardOverlay(
+                onSendText = { text, pressEnter ->
+                    scope.launch(Dispatchers.IO) {
+                        core.typeText(text)
+                        if (pressEnter) core.sendKey(13, 13, true).also { Thread.sleep(35); core.sendKey(13, 13, false) }
+                    }
+                },
+                onSpecialKey = { keyCode, unicode ->
+                    scope.launch(Dispatchers.IO) {
+                        core.sendKey(keyCode, unicode, true)
+                        Thread.sleep(35)
+                        core.sendKey(keyCode, unicode, false)
+                    }
+                },
+                onClose = { keyboardOpen = false },
+            )
         }
 
         if (general.showFps) {
@@ -511,6 +589,82 @@ private fun GameSession(
                 onReset = { core.reset(); menuOpen = false },
                 onQuit = { menuOpen = false; onExit() },
             )
+        }
+    }
+}
+
+/** Clavier virtuel pour les jeux RPG Maker (saisie de nom de personnage, codes, texte…). */
+@Composable
+private fun RpgMakerKeyboardOverlay(
+    onSendText: (String, Boolean) -> Unit,
+    onSpecialKey: (Int, Int) -> Unit,
+    onClose: () -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(80)
+        runCatching { focus.requestFocus() }
+    }
+    BackHandler(enabled = true) { onClose() }
+    Box(Modifier.fillMaxSize().imePadding()) {
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(Color(0xEE12141A), RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.rpgm_keyboard_hint),
+                    color = ReBoyColors.Muted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Filled.Close, stringResource(R.string.cancel), tint = Color.White)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    placeholder = { Text(stringResource(R.string.rpgm_keyboard_placeholder), color = ReBoyColors.Muted) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color.White,
+                        unfocusedBorderColor = ReBoyColors.Line,
+                        cursorColor = Color.White,
+                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = {
+                        if (text.isNotEmpty()) { onSendText(text, false); text = "" }
+                        else onSpecialKey(13, 13)
+                    }),
+                    modifier = Modifier.weight(1f).focusRequester(focus),
+                )
+                Button(
+                    onClick = {
+                        if (text.isNotEmpty()) { onSendText(text, false); text = "" }
+                        else onSpecialKey(13, 13)
+                    },
+                ) {
+                    Icon(Icons.Filled.Send, stringResource(R.string.rpgm_keyboard_send))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.rpgm_keyboard_send))
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = { onSpecialKey(8, 8) }) { Text("⌫", color = Color.White, fontSize = 16.sp) }
+                TextButton(onClick = { onSpecialKey(32, 32) }) { Text("SPACE", color = Color.White, fontSize = 12.sp) }
+                TextButton(onClick = { onSpecialKey(13, 13) }) { Text("↵ OK", color = Color.White, fontSize = 12.sp) }
+                TextButton(onClick = { onSpecialKey(27, 27) }) { Text("ESC", color = Color.White, fontSize = 12.sp) }
+                TextButton(onClick = { onSpecialKey(9, 9) }) { Text("TAB", color = Color.White, fontSize = 12.sp) }
+            }
         }
     }
 }

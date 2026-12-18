@@ -27,11 +27,21 @@ internal object RpgMakerFiles {
     private class Entry(val uri: Uri, val out: File, val size: Long)
 
     /** Copie (ou reprend la copie de) [folder] et renvoie le Game.ini à donner au moteur. */
-    fun prepare(context: Context, folder: Uri): File {
+    fun prepare(context: Context, folder: Uri): File = synchronized(this) {
+        // Un seul à la fois : si l'écran de jeu relance le chargement (changement de profil…), la
+        // première copie peut encore tourner, et deux copies dans le même dossier s'effacent des fichiers.
+        prepareLocked(context, folder)
+    }
+
+    private fun findGameIni(dir: File): File? =
+        dir.listFiles()?.firstOrNull { it.isFile && it.name.equals(Platform.RPGM_MARKER, ignoreCase = true) }
+
+    private fun prepareLocked(context: Context, folder: Uri): File {
         val base = context.getExternalFilesDir("rpgmaker") ?: File(context.filesDir, "rpgmaker")
         val target = File(base, folder.toString().shortHash()).apply { mkdirs() }
         val marker = File(target, DONE_MARKER)
-        if (!marker.exists()) {
+        // Le marqueur ne suffit pas : une copie abîmée (sans Game.ini) est reprise
+        if (!marker.exists() || findGameIni(target) == null) {
             val start = System.currentTimeMillis()
             try {
                 val files = mutableListOf<Entry>()
@@ -43,8 +53,10 @@ internal object RpgMakerFiles {
                 progress.value = null
             }
         }
-        return target.listFiles()?.firstOrNull { it.isFile && it.name.equals(Platform.RPGM_MARKER, ignoreCase = true) }
-            ?: error("Game.ini introuvable dans ce dossier")
+        return findGameIni(target) ?: run {
+            marker.delete()
+            error("Game.ini introuvable dans ce dossier")
+        }
     }
 
     /** Liste tous les fichiers du jeu (une requête par dossier, sans ouvrir les fichiers). */
@@ -94,7 +106,11 @@ internal object RpgMakerFiles {
                         context.contentResolver.openInputStream(e.uri)?.use { input ->
                             tmp.outputStream().use { input.copyTo(it, 1 shl 17) }
                         } ?: error("fichier illisible : ${e.out.name}")
-                        if (!tmp.renameTo(e.out)) { e.out.delete(); tmp.renameTo(e.out) }
+                        if (!tmp.renameTo(e.out)) {
+                            // Sur Android, renameTo n'écrase pas toujours : on remplace l'ancien fichier
+                            e.out.delete()
+                            check(tmp.renameTo(e.out)) { "copie impossible : ${e.out.name}" }
+                        }
                     }
                     progress.value = done.addAndGet(e.size.coerceAtLeast(0)) to total
                 })

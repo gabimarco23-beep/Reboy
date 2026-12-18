@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -31,6 +32,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.reboy.ui.theme.ReBoyColors
 
@@ -134,7 +136,14 @@ fun <T> ChoiceRow(
                 Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = ReBoyColors.Muted,
                 modifier = Modifier.clickable(onClick = prev),
             )
-            Text(label(selected), style = MaterialTheme.typography.titleSmall, color = Color.White, modifier = Modifier.padding(horizontal = 6.dp))
+            Text(
+                label(selected),
+                style = MaterialTheme.typography.titleSmall,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 6.dp).widthIn(max = 145.dp),
+            )
             Icon(
                 Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = ReBoyColors.Muted,
                 modifier = Modifier.clickable(onClick = next),

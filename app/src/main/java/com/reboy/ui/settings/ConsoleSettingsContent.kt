@@ -137,7 +137,7 @@ fun ConsoleSettingsContent(platform: Platform) {
                 activeDriver?.id,
                 { id -> gpuDrivers.firstOrNull { it.id == id }?.label ?: systemDriverLabel },
                 subtitle = if (s.n3dsGraphicsApi == N3dsGraphicsApi.VULKAN) {
-                    activeDriver?.libraryName ?: stringResource(R.string.n3ds_driver_system_hint)
+                    activeDriver?.let { "${it.label}\n${it.libraryName}" } ?: stringResource(R.string.n3ds_driver_system_hint)
                 } else {
                     stringResource(R.string.n3ds_driver_vulkan_only)
                 },

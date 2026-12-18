@@ -343,19 +343,20 @@ private fun LocalFolderBrowserDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.cancel), color = ReBoyColors.Muted)
+                        Text(stringResource(R.string.cancel), color = ReBoyColors.Muted, maxLines = 1, softWrap = false)
                     }
                     TextButton(onClick = onUseAndroidPicker) {
-                        Text(stringResource(R.string.folder_access_saf_fallback), color = ReBoyColors.Muted)
+                        Text(stringResource(R.string.folder_access_saf_fallback), color = ReBoyColors.Muted, maxLines = 1, softWrap = false)
                     }
                 }
+                Spacer(Modifier.width(6.dp))
                 Button(
                     onClick = { onSelect(currentDir) },
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                 ) {
-                    Text(stringResource(R.string.folder_browser_use))
+                    Text(stringResource(R.string.folder_browser_use), maxLines = 1, softWrap = false)
                 }
             }
         }

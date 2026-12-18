@@ -473,6 +473,8 @@ static int16_t input_state(unsigned port, unsigned device, unsigned index, unsig
 /* ------------------------------------------------------------------ */
 
 static void core_log(enum retro_log_level level, const char *fmt, ...) {
+    /* Coupe le bruit DEBUG (traces WASI fichier par fichier dans mkxp-z). */
+    if (level < RETRO_LOG_INFO) return;
     va_list ap;
     va_start(ap, fmt);
 #ifdef __ANDROID__

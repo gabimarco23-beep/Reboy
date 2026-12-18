@@ -281,12 +281,12 @@ class LibretroCore(
         if (!loaded || text.isEmpty()) return
         text.forEach { ch ->
             val code = ch.code
-            val retroKey = when (ch) {
-                '\n', '\r' -> 13 // RETROK_RETURN
-                '\b' -> 8        // RETROK_BACKSPACE
-                ' ' -> 32        // RETROK_SPACE
-                in 'A'..'Z' -> ch.lowercaseChar().code
-                in 32..126 -> code
+            val retroKey = when {
+                ch == '\n' || ch == '\r' -> 13 // RETROK_RETURN
+                ch == '\b' -> 8                // RETROK_BACKSPACE
+                ch == ' ' -> 32                // RETROK_SPACE
+                ch in 'A'..'Z' -> ch.lowercaseChar().code
+                code in 32..126 -> code
                 else -> 0
             }
             val unicode = if (ch == '\n' || ch == '\r') 13 else code

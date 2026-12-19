@@ -492,18 +492,41 @@ typedef struct {
 } KbEvent;
 static retro_keyboard_event_t kb_cb = NULL;
 static uint8_t key_states[RETROK_LAST];
+static uint8_t key_down_this_frame[RETROK_LAST];
+static uint8_t key_pending_up[RETROK_LAST];
 static KbEvent kb_queue[KB_QUEUE_CAP];
 static int kb_head = 0, kb_tail = 0;
 static pthread_mutex_t kb_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static void kb_flush(void) {
+    /* Relâche d'abord les touches dont le « up » avait été différé à la frame suivante. */
+    for (int k = 0; k < RETROK_LAST; k++) {
+        key_down_this_frame[k] = 0;
+        if (key_pending_up[k]) {
+            key_pending_up[k] = 0;
+            key_states[k] = 0;
+            if (kb_cb) kb_cb(false, (unsigned)k, 0, 0);
+        }
+    }
     pthread_mutex_lock(&kb_mutex);
     while (kb_head != kb_tail) {
         KbEvent ev = kb_queue[kb_tail];
         kb_tail = (kb_tail + 1) % KB_QUEUE_CAP;
         pthread_mutex_unlock(&kb_mutex);
-        if (ev.keycode < RETROK_LAST) key_states[ev.keycode] = ev.down ? 1 : 0;
-        if (kb_cb) kb_cb(ev.down, ev.keycode, ev.unicode, ev.mods);
+        if (ev.keycode < RETROK_LAST) {
+            if (ev.down) {
+                key_pending_up[ev.keycode] = 0;
+                key_down_this_frame[ev.keycode] = 1;
+                key_states[ev.keycode] = 1;
+                if (kb_cb) kb_cb(true, ev.keycode, ev.unicode, ev.mods);
+            } else if (key_down_this_frame[ev.keycode]) {
+                /* Garde la touche appuyée au moins 1 frame complète pour que triggerex? la voie. */
+                key_pending_up[ev.keycode] = 1;
+            } else {
+                key_states[ev.keycode] = 0;
+                if (kb_cb) kb_cb(false, ev.keycode, ev.unicode, ev.mods);
+            }
+        }
         pthread_mutex_lock(&kb_mutex);
     }
     pthread_mutex_unlock(&kb_mutex);
@@ -513,6 +536,8 @@ static void kb_clear(void) {
     pthread_mutex_lock(&kb_mutex);
     kb_head = kb_tail = 0;
     memset(key_states, 0, sizeof(key_states));
+    memset(key_down_this_frame, 0, sizeof(key_down_this_frame));
+    memset(key_pending_up, 0, sizeof(key_pending_up));
     kb_cb = NULL;
     pthread_mutex_unlock(&kb_mutex);
 }

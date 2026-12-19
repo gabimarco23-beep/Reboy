@@ -133,13 +133,16 @@ fun VirtualGamepad(
         if (has(EmuButton.R)) group("R", Modifier.align(Alignment.TopEnd)) {
             PadButton("R", EmuButton.R, unit * 1.65f, unit * 0.78f, RoundedCornerShape(topStart = 10.dp, topEnd = 20.dp, bottomStart = 16.dp, bottomEnd = 10.dp), skin, vibration, onButton)
         }
-        // RPG Maker : touches ESC et ENTER dédiées (validation/annulation de la saisie de nom, façon JoiPlay)
+        // RPG Maker : touches ESC, DEL (effacer) et ENTER dédiées (façon JoiPlay)
         if (platform == Platform.RPGM) {
             group("esc", Modifier.align(Alignment.TopStart).padding(top = unit * 0.9f)) {
-                KeyButton("ESC", RETROK_ESCAPE, unit * 1.45f, unit * 0.62f, RoundedCornerShape(50), skin, vibration, onKey)
+                KeyButton("ESC", RETROK_ESCAPE, unit * 1.4f, unit * 0.62f, RoundedCornerShape(50), skin, vibration, onKey)
+            }
+            group("del", Modifier.align(Alignment.TopEnd).padding(top = unit * 0.9f, end = unit * 1.62f + 8.dp)) {
+                KeyButton("⌫ DEL", RETROK_BACKSPACE, unit * 1.45f, unit * 0.62f, RoundedCornerShape(50), skin, vibration, onKey)
             }
             group("enter", Modifier.align(Alignment.TopEnd).padding(top = unit * 0.9f)) {
-                KeyButton("ENTER", RETROK_RETURN, unit * 1.6f, unit * 0.62f, RoundedCornerShape(50), skin, vibration, onKey)
+                KeyButton("↵ ENTER", RETROK_RETURN, unit * 1.62f, unit * 0.62f, RoundedCornerShape(50), skin, vibration, onKey)
             }
         }
 
@@ -643,6 +646,7 @@ private fun CirclePad(
     }
 }
 
+private const val RETROK_BACKSPACE = 8
 private const val RETROK_RETURN = 13
 private const val RETROK_ESCAPE = 27
 
@@ -664,6 +668,7 @@ private fun KeyButton(
     val accent = when (retroKey) {
         RETROK_RETURN -> Color(0xFF4CAF50)
         RETROK_ESCAPE -> Color(0xFFEF5350)
+        RETROK_BACKSPACE -> Color(0xFFFFB300)
         else -> null
     }
     val topCol = if (pressed) palette.pressedTop else palette.faceTop

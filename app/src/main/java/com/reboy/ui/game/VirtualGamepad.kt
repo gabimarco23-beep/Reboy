@@ -77,6 +77,7 @@ fun VirtualGamepad(
     modifier: Modifier = Modifier,
     skin: PadSkin = PadSkin.AZAHAR,
     onAnalog: (Float, Float) -> Unit = { _, _ -> },
+    onKey: (Int, Boolean) -> Unit = { _, _ -> },
     layout: Map<String, PadPlacement> = emptyMap(),
     portrait: Boolean = true,
     editing: Boolean = false,
@@ -131,6 +132,15 @@ fun VirtualGamepad(
         }
         if (has(EmuButton.R)) group("R", Modifier.align(Alignment.TopEnd)) {
             PadButton("R", EmuButton.R, unit * 1.65f, unit * 0.78f, RoundedCornerShape(topStart = 10.dp, topEnd = 20.dp, bottomStart = 16.dp, bottomEnd = 10.dp), skin, vibration, onButton)
+        }
+        // RPG Maker : touches ESC et ENTER dédiées (validation/annulation de la saisie de nom, façon JoiPlay)
+        if (platform == Platform.RPGM) {
+            group("esc", Modifier.align(Alignment.TopStart).padding(top = unit * 0.9f)) {
+                KeyButton("ESC", RETROK_ESCAPE, unit * 1.45f, unit * 0.62f, RoundedCornerShape(50), skin, vibration, onKey)
+            }
+            group("enter", Modifier.align(Alignment.TopEnd).padding(top = unit * 0.9f)) {
+                KeyButton("ENTER", RETROK_RETURN, unit * 1.6f, unit * 0.62f, RoundedCornerShape(50), skin, vibration, onKey)
+            }
         }
 
         // Croix directionnelle (+ Circle Pad analogique sur 3DS)
@@ -410,8 +420,14 @@ fun virtualPadBottomHeight(platform: Platform, sizePercent: Int): Dp {
     return cluster + unit * 0.55f + 12.dp + 16.dp * 2
 }
 
-fun virtualPadTopHeight(platform: Platform, sizePercent: Int): Dp =
-    if (EmuButton.L in platform.buttons) 56.dp * (sizePercent / 100f) * 0.78f + 16.dp * 2 else 0.dp
+fun virtualPadTopHeight(platform: Platform, sizePercent: Int): Dp {
+    val unit = 56.dp * (sizePercent / 100f)
+    return when {
+        platform == Platform.RPGM -> unit * (0.9f + 0.62f) + 16.dp * 2
+        EmuButton.L in platform.buttons -> unit * 0.78f + 16.dp * 2
+        else -> 0.dp
+    }
+}
 
 @Composable
 private fun PadButton(
@@ -624,6 +640,91 @@ private fun CirclePad(
                 }
             }
         }
+    }
+}
+
+private const val RETROK_RETURN = 13
+private const val RETROK_ESCAPE = 27
+
+@Composable
+private fun KeyButton(
+    label: String,
+    retroKey: Int,
+    width: Dp,
+    height: Dp,
+    shape: Shape,
+    skin: PadSkin,
+    vibration: Boolean,
+    onKey: (Int, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var pressed by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+    val palette = skinPalette(skin)
+    val accent = when (retroKey) {
+        RETROK_RETURN -> Color(0xFF4CAF50)
+        RETROK_ESCAPE -> Color(0xFFEF5350)
+        else -> null
+    }
+    val topCol = if (pressed) palette.pressedTop else palette.faceTop
+    val botCol = if (pressed) palette.pressedBottom else palette.faceBottom
+    val borderCol = when {
+        pressed && accent != null -> accent
+        pressed -> palette.borderPressed
+        skin != PadSkin.MINIMAL && accent != null -> accent.copy(alpha = 0.8f)
+        else -> palette.border
+    }
+    val textCol = when {
+        pressed -> palette.glyphPressed
+        skin != PadSkin.MINIMAL && skin != PadSkin.GLASS && accent != null -> accent
+        else -> palette.glyph
+    }
+    Box(
+        modifier
+            .size(width, height)
+            .graphicsLayer {
+                scaleX = if (pressed) 0.93f else 1f
+                scaleY = if (pressed) 0.93f else 1f
+                translationY = if (pressed && palette.useShadow) 2.dp.toPx() else 0f
+            }
+            .then(if (palette.useShadow && !pressed) Modifier.shadow(6.dp, shape, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(topCol, botCol)), shape)
+            .border(if (skin == PadSkin.NEON) 2.dp else 1.5.dp, borderCol, shape)
+            .pointerInput(retroKey) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    if (vibration) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onKey(retroKey, true)
+                    waitForUpOrCancellation()
+                    pressed = false
+                    onKey(retroKey, false)
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (palette.useGloss) {
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxSize(0.9f)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = if (pressed) 0.14f else 0.24f),
+                            0.45f to Color.Transparent,
+                        ),
+                        shape,
+                    ),
+            )
+        }
+        Text(
+            label,
+            color = textCol,
+            fontSize = 11.sp,
+            fontWeight = if (skin == PadSkin.MINIMAL) FontWeight.Normal else FontWeight.Bold,
+            letterSpacing = 0.6.sp,
+        )
     }
 }
 

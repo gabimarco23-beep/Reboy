@@ -496,6 +496,7 @@ private fun GameSession(
                 onButton = { b, p -> core.setButton(b, p) },
                 onFastForward = { fastForward = !fastForward },
                 onAnalog = { x, y -> core.setAnalog(x, y) },
+                onKey = { code, down -> core.sendKey(code, code, down) },
             )
         }
 

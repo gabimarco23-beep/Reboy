@@ -280,21 +280,38 @@ class LibretroCore(
     override fun typeText(text: String) {
         if (!loaded || text.isEmpty()) return
         text.forEach { ch ->
-            val code = ch.code
-            val retroKey = when {
-                ch == '\n' || ch == '\r' -> 13 // RETROK_RETURN
-                ch == '\b' -> 8                // RETROK_BACKSPACE
-                ch == ' ' -> 32                // RETROK_SPACE
-                ch in 'A'..'Z' -> ch.lowercaseChar().code
-                code in 32..126 -> code
-                else -> 0
+            val (retroKey, needShift) = mapCharToRetro(ch)
+            if (retroKey == 0) return@forEach
+            val code = if (ch == '\n' || ch == '\r') 13 else ch.code
+            if (needShift) {
+                LibretroBridge.nativeSendKey(RETROK_LSHIFT, 0, 0x0001, true)
+                Thread.sleep(20)
             }
-            val unicode = if (ch == '\n' || ch == '\r') 13 else code
-            sendKey(retroKey, unicode, true)
-            Thread.sleep(32)
-            sendKey(retroKey, unicode, false)
-            Thread.sleep(24)
+            LibretroBridge.nativeSendKey(retroKey, code, if (needShift) 0x0001 else 0, true)
+            Thread.sleep(55)
+            LibretroBridge.nativeSendKey(retroKey, code, if (needShift) 0x0001 else 0, false)
+            if (needShift) {
+                Thread.sleep(15)
+                LibretroBridge.nativeSendKey(RETROK_LSHIFT, 0, 0, false)
+            }
+            Thread.sleep(55)
         }
+    }
+
+    private fun mapCharToRetro(ch: Char): Pair<Int, Boolean> = when {
+        ch == '\n' || ch == '\r' -> 13 to false
+        ch == '\b' -> 8 to false
+        ch == ' ' -> 32 to false
+        ch in 'a'..'z' -> ch.code to false
+        ch in 'A'..'Z' -> ch.lowercaseChar().code to true
+        ch in '0'..'9' -> ch.code to false
+        ch == '-' -> 45 to false
+        ch == '_' -> 45 to true
+        ch == '\'' -> 39 to false
+        ch == '"' -> 39 to true
+        ch == ',' -> 44 to false
+        ch == '.' -> 46 to false
+        else -> 0 to false
     }
 
     // ---- Sauvegardes ----
@@ -395,6 +412,7 @@ class LibretroCore(
 
     private companion object {
         const val TAG = "ReBoyCore"
+        const val RETROK_LSHIFT = 304
     }
 }
 

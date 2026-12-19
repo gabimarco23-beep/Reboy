@@ -78,7 +78,7 @@ internal object RpgMakerFiles {
         val marker = File(base, "$hash.mkxpz.ok")
         val tmp = File(base, "$hash.mkxpz.part")
 
-        if (marker.isFile && pack.isFile && pack.length() > 0L) {
+        if (marker.isFile && pack.isFile && pack.length() > 0L && marker.readText().endsWith(CACHE_VERSION)) {
             return pack
         }
 
@@ -97,12 +97,14 @@ internal object RpgMakerFiles {
                 error("Game.ini introuvable dans ce dossier")
             }
 
-            packStoredArchive(entries, tmp)
+            // Injecte le pont Input.gets pour le clavier virtuel (mkxp-z libretro renvoie "" par défaut)
+            val patchedEntries = injectTextInputBridge(entries)
+            packStoredArchive(patchedEntries, tmp)
             if (!tmp.renameTo(pack)) {
                 pack.delete()
                 check(tmp.renameTo(pack)) { "création de l'archive impossible" }
             }
-            marker.writeText(folder.toString())
+            marker.writeText("$folder|$CACHE_VERSION")
             Log.i(TAG, "Archive .mkxpz prête : ${entries.size} fichiers (${pack.length() / (1024 * 1024)} Mo) en ${(System.currentTimeMillis() - start) / 1000} s")
             return pack
         } catch (t: Throwable) {
@@ -233,4 +235,102 @@ internal object RpgMakerFiles {
         } ?: error("fichier illisible : ${entry.relPath}")
         return PreparedEntry(entry, null, crc.value, size)
     }
+
+    /**
+     * Injecte `reboy_text_input.rb` et le déclare dans `mkxp.json` (`preloadScript`) :
+     * mkxp-z libretro laisse `Input.gets` vide (`return ""`) alors que `Input.raw_key_states`
+     * reçoit bien toutes les touches de notre clavier virtuel via `RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK`.
+     */
+    private fun injectTextInputBridge(entries: List<SourceEntry>): List<SourceEntry> {
+        val out = entries.toMutableList()
+        val mkxpIdx = out.indexOfFirst { it.relPath.equals("mkxp.json", ignoreCase = true) }
+        val patchedJson: ByteArray = if (mkxpIdx >= 0) {
+            val orig = out[mkxpIdx].open()?.use { it.readBytes() }?.toString(Charsets.UTF_8) ?: "{}"
+            patchMkxpJsonPreload(orig, TEXT_INPUT_SCRIPT).toByteArray(Charsets.UTF_8)
+        } else {
+            "{\n    \"preloadScript\": [\"$TEXT_INPUT_SCRIPT\"]\n}\n".toByteArray(Charsets.UTF_8)
+        }
+        if (mkxpIdx >= 0) {
+            out[mkxpIdx] = SourceEntry(out[mkxpIdx].relPath, patchedJson.size.toLong()) { patchedJson.inputStream() }
+        } else {
+            out += SourceEntry("mkxp.json", patchedJson.size.toLong()) { patchedJson.inputStream() }
+        }
+        val scriptBytes = TEXT_INPUT_RUBY.toByteArray(Charsets.UTF_8)
+        out.removeAll { it.relPath.equals(TEXT_INPUT_SCRIPT, ignoreCase = true) }
+        out += SourceEntry(TEXT_INPUT_SCRIPT, scriptBytes.size.toLong()) { scriptBytes.inputStream() }
+        return out
+    }
+
+    private fun patchMkxpJsonPreload(json: String, scriptName: String): String {
+        if (json.contains(scriptName)) return json
+        // Si une clé preloadScript non commentée existe déjà, on y ajoute notre script
+        val activeRegex = Regex("""(?m)^([ \t]*)"preloadScript"\s*:\s*\[""")
+        val m = activeRegex.find(json)
+        if (m != null) {
+            return json.replaceRange(m.range, "${m.value}\"$scriptName\", ")
+        }
+        // Sinon on l'insère juste après l'accolade ouvrante
+        val brace = json.indexOf('{')
+        if (brace >= 0) {
+            return json.substring(0, brace + 1) + "\n    \"preloadScript\": [\"$scriptName\"]," + json.substring(brace + 1)
+        }
+        return "{\n    \"preloadScript\": [\"$scriptName\"]\n}\n"
+    }
+
+    private const val CACHE_VERSION = "v2"
+    private const val TEXT_INPUT_SCRIPT = "reboy_text_input.rb"
+    private val TEXT_INPUT_RUBY = """
+        # ReBoy: implements Input.gets / Input.text_input on mkxp-z libretro
+        module Input
+          @__reboy_text_mode = false
+          @__reboy_prev_keys = {}
+          REBOY_SCANCODE_MAP = {
+            4 => ['a', 'A'], 5 => ['b', 'B'], 6 => ['c', 'C'], 7 => ['d', 'D'],
+            8 => ['e', 'E'], 9 => ['f', 'F'], 10 => ['g', 'G'], 11 => ['h', 'H'],
+            12 => ['i', 'I'], 13 => ['j', 'J'], 14 => ['k', 'K'], 15 => ['l', 'L'],
+            16 => ['m', 'M'], 17 => ['n', 'N'], 18 => ['o', 'O'], 19 => ['p', 'P'],
+            20 => ['q', 'Q'], 21 => ['r', 'R'], 22 => ['s', 'S'], 23 => ['t', 'T'],
+            24 => ['u', 'U'], 25 => ['v', 'V'], 26 => ['w', 'W'], 27 => ['x', 'X'],
+            28 => ['y', 'Y'], 29 => ['z', 'Z'],
+            30 => ['1', '!'], 31 => ['2', '@'], 32 => ['3', '#'], 33 => ['4', '$'],
+            34 => ['5', '%'], 35 => ['6', '^'], 36 => ['7', '&'], 37 => ['8', '*'],
+            38 => ['9', '('], 39 => ['0', ')'],
+            44 => [' ', ' '], 45 => ['-', '_'], 52 => ["'", '"'],
+            54 => [',', '<'], 55 => ['.', '>']
+          }.freeze
+
+          class << self
+            def text_input
+              @__reboy_text_mode ? true : false
+            end
+
+            def text_input=(val)
+              @__reboy_text_mode = val ? true : false
+              @__reboy_prev_keys = {}
+            end
+
+            def __reboy_key_down?(sc)
+              pressex?(sc)
+            rescue StandardError
+              false
+            end
+
+            def gets
+              return "" unless @__reboy_text_mode
+              @__reboy_prev_keys ||= {}
+              shift = __reboy_key_down?(225) || __reboy_key_down?(229)
+              out = +""
+              REBOY_SCANCODE_MAP.each do |sc, pair|
+                down = __reboy_key_down?(sc)
+                was_down = @__reboy_prev_keys[sc]
+                if down && !was_down
+                  out << (shift ? pair[1] : pair[0])
+                end
+                @__reboy_prev_keys[sc] = down
+              end
+              out
+            end
+          end
+        end
+    """.trimIndent() + "\n"
 }

@@ -526,13 +526,17 @@ private fun GameSession(
                 onSendText = { text, pressEnter ->
                     scope.launch(Dispatchers.IO) {
                         core.typeText(text)
-                        if (pressEnter) core.sendKey(13, 13, true).also { Thread.sleep(35); core.sendKey(13, 13, false) }
+                        if (pressEnter) {
+                            core.sendKey(13, 13, true)
+                            Thread.sleep(60)
+                            core.sendKey(13, 13, false)
+                        }
                     }
                 },
                 onSpecialKey = { keyCode, unicode ->
                     scope.launch(Dispatchers.IO) {
                         core.sendKey(keyCode, unicode, true)
-                        Thread.sleep(35)
+                        Thread.sleep(60)
                         core.sendKey(keyCode, unicode, false)
                     }
                 },

@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "reboy-pc/**"
+      - "app/src/main/java/com/reboy/sync/**"
       - ".github/workflows/reboy-pc.yml"
   workflow_dispatch:
 
@@ -35,6 +36,10 @@ jobs:
         run: |
           scripts/fetch-cores.sh linux target/release/cores
           target/release/reboy --check
+      - name: Sauvegardes partagées (code du téléphone contre programme du PC)
+        env:
+          LC_ALL: C.UTF-8
+        run: scripts/sync-test.sh target/release/reboy
       - name: Jeux de test
         run: scripts/smoke-test.sh target/release/reboy captures
       - uses: actions/upload-artifact@v4

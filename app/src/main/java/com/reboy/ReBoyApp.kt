@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import com.reboy.sync.SyncManager
 import com.reboy.update.UpdateManager
 import com.reboy.update.UpdateWorker
 
@@ -26,6 +27,8 @@ class ReBoyApp : Application() {
         private set
     lateinit var bios: BiosManager
         private set
+    lateinit var sync: SyncManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -37,6 +40,7 @@ class ReBoyApp : Application() {
             saves.migrateToPublic()
             saves.ensureFolders()
         }
+        sync = SyncManager(this, saves, appScope)
         bios = BiosManager(this)
         CoverFetcher(this, library, appScope).start()
 

@@ -94,6 +94,7 @@ import androidx.compose.material.icons.filled.FileDownload
 import com.reboy.core.Game
 import com.reboy.ui.components.rememberActiveProfile
 import com.reboy.ui.saves.OpenSaveDocument
+import com.reboy.ui.sync.SyncSection
 import com.reboy.ui.saves.importSave
 import com.reboy.ui.saves.openReBoyFolder
 import com.reboy.ui.saves.rememberKeepSavesRequest
@@ -403,6 +404,8 @@ private fun SavesSection() {
     ToggleRow(stringResource(R.string.auto_save_on_exit), g.autoSaveOnExit, stringResource(R.string.auto_save_on_exit_hint)) { v ->
         scope.launch { app.settings.updateGeneral { it.copy(autoSaveOnExit = v) } }
     }
+
+    SyncSection()
 
     SectionHeader(stringResource(R.string.saves_folder))
     ToggleRow(

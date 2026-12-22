@@ -412,4 +412,38 @@ Le bouton menu en haut ouvre le menu du jeu.</string>
     <string name="rpgm_keyboard_hint">Saisissez le texte puis appuyez sur Envoyer</string>
     <string name="rpgm_keyboard_send">Envoyer</string>
     <string name="rpgm_keyboard_placeholder">Nom du personnage…</string>
+
+    <!-- Sauvegardes partagées avec ReBoy PC -->
+    <string name="sync_title">Synchronisation avec le PC</string>
+    <string name="sync_pair">Associer un PC</string>
+    <string name="sync_pair_hint">Tes sauvegardes GBA, GBC et NDS passent du téléphone au PC, et du PC au téléphone</string>
+    <string name="sync_pair_again">Associer à nouveau</string>
+    <string name="sync_pair_confirm">Associer</string>
+    <string name="sync_continue">Continuer</string>
+    <string name="sync_pair_steps">1. Ouvre ReBoy sur ton PC, sur le même Wi-Fi que ce téléphone.\n2. Va dans Paramètres, Téléphone, et clique sur « Associer un téléphone ».\n3. Choisis ton PC ici.</string>
+    <string name="sync_none_found">Aucun PC trouvé.</string>
+    <string name="sync_search_again">Chercher à nouveau</string>
+    <string name="sync_address">Ou tape l\'adresse IP du PC</string>
+    <string name="sync_enter_code">Tape le code affiché par %1$s.</string>
+    <string name="sync_code">Code à 6 chiffres</string>
+    <string name="sync_wrong_code">Ce n\'est pas le bon code.</string>
+    <string name="sync_not_pairing">Le PC n\'affiche plus de code. Clique sur « Associer un téléphone » sur le PC.</string>
+    <string name="sync_unreachable">Le PC ne répond pas. Vérifie que ReBoy y est ouvert, sur le même réseau.</string>
+    <string name="sync_now">Synchroniser maintenant</string>
+    <string name="sync_waiting">en attente</string>
+    <string name="sync_running">synchronisation…</string>
+    <string name="sync_done">synchronisé à %1$s</string>
+    <string name="sync_game_open">un jeu est ouvert, sa sauvegarde suivra à la fin de la partie</string>
+    <string name="sync_pc_not_found">PC introuvable. ReBoy doit y être ouvert, sur le même réseau</string>
+    <string name="sync_pc_forgot">ce PC ne reconnaît plus ce téléphone</string>
+    <string name="sync_failed">la synchronisation a échoué</string>
+    <string name="sync_forget">Dissocier le PC</string>
+    <string name="sync_forget_hint">Les sauvegardes restent sur les deux appareils</string>
+    <string name="sync_conflict_row">A avancé des deux côtés : choisis la version à garder</string>
+    <string name="sync_conflict_title">Quelle sauvegarde garder ?</string>
+    <string name="sync_conflict_text">Tu as joué sur le téléphone et sur le PC depuis la dernière synchronisation. L\'autre version ne sera pas perdue : elle sera rangée dans le dossier ReBoy/conflits.</string>
+    <string name="sync_keep_phone">Celle du téléphone</string>
+    <string name="sync_keep_pc">Celle du PC</string>
+    <string name="sync_received_one">Sauvegarde reçue du PC : %1$s</string>
+    <string name="sync_received_many">%1$d sauvegardes reçues du PC</string>
 </resources>

@@ -36,7 +36,8 @@ def crc16(d):
     return c
 a9, a7 = rd("nds9"), rd("nds7")
 pad = lambda n: (n + 0x1FF) & ~0x1FF
-o9 = 0x4000
+# Après la « zone sécurisée » (0x4000 à 0x8000), que les moteurs déchiffrent comme celle d'un vrai jeu
+o9 = 0x8000
 o7 = o9 + pad(len(a9))
 h = bytearray(0x200)
 h[0:12] = b"REBOYTEST".ljust(12, b"\0")

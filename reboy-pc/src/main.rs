@@ -4,7 +4,8 @@
 //! Usage : `reboy [jeu]`
 //!         `reboy --shot <jeu> <image.png> [images]` : lance le jeu, enregistre son image et quitte
 //!         (sert aux tests automatiques) ;
-//!         `reboy --check` : ouvre le moteur de chaque console, affiche sa version et quitte.
+//!         `reboy --check` : ouvre le moteur de chaque console, affiche sa version et quitte ;
+//!         `reboy --sync-test <code>` : partage les sauvegardes sans fenêtre (tests avec le code du téléphone).
 
 mod app;
 mod audio;
@@ -16,6 +17,7 @@ mod platform;
 mod saves;
 mod session;
 mod settings;
+mod sync;
 mod ui;
 mod video;
 
@@ -26,6 +28,11 @@ fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--check") {
         return check_cores();
+    }
+    if let [flag, code] = &args[..] {
+        if flag == "--sync-test" {
+            return sync_test(code);
+        }
     }
     let start = if args.first().is_some_and(|a| a == "--shot") {
         let (Some(game), Some(out)) = (args.get(1), args.get(2)) else {
@@ -63,6 +70,21 @@ fn main() -> std::process::ExitCode {
         return 1.into();
     }
     (failed.load(std::sync::atomic::Ordering::Relaxed) as u8).into()
+}
+
+fn sync_test(code: &str) -> std::process::ExitCode {
+    let sync = sync::SaveSync::new(&saves::root(), || {});
+    sync.pair_with(code.to_string());
+    if let Some(e) = sync.error() {
+        eprintln!("{e}");
+        return 1.into();
+    }
+    // Fichier « jeu-ouvert » : le test y écrit la sauvegarde du jeu qu'il fait semblant de lancer
+    loop {
+        let open = std::fs::read_to_string(saves::root().join("jeu-ouvert")).ok();
+        sync.set_running(open.map(PathBuf::from).as_deref());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 fn check_cores() -> std::process::ExitCode {

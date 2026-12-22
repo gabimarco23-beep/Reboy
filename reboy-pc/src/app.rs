@@ -5,8 +5,10 @@ use crate::input::{self, Input};
 use crate::library::{self, Game};
 use crate::libretro;
 use crate::platform::{Button, Platform};
+use crate::saves::SavePaths;
 use crate::session::{self, Command, Session, SLOTS};
 use crate::settings::{Filter, NdsLayout, Scale, Settings};
+use crate::sync::{Event, SaveSync};
 use crate::ui::{self as w, BLACK, LINE, MUTED, SURFACE, SURFACE_HIGH, WHITE};
 use crate::video::{self, Part, Renderer};
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, FontId, Key, Layout, Rect, RichText, Sense, Stroke, Ui};
@@ -32,6 +34,7 @@ struct Shot {
 enum Tab {
     General,
     Controls,
+    Phone,
     Console(Platform),
 }
 
@@ -87,6 +90,7 @@ pub struct App {
     failed: Arc<AtomicBool>,
     profile_edit: String,
     focus_first: bool,
+    sync: SaveSync,
 }
 
 fn lock(s: &Mutex<Stage>) -> MutexGuard<'_, Stage> {
@@ -115,6 +119,8 @@ impl App {
                 }
             }
         }
+        let ctx = cc.egui_ctx.clone();
+        let sync = SaveSync::new(&root, move || ctx.request_repaint());
         let mut app = App {
             games: library::scan(&settings),
             covers: Covers::new(&root, &cc.egui_ctx),
@@ -133,6 +139,7 @@ impl App {
             failed,
             profile_edit: settings.profile.clone(),
             focus_first: true,
+            sync,
             root,
             settings,
         };
@@ -159,6 +166,8 @@ impl App {
         if stage.session.is_some() {
             return;
         }
+        // Dès maintenant, le téléphone ne peut plus remplacer cette sauvegarde
+        self.sync.set_running(Some(&SavePaths::new(&self.root, game, &self.settings.profile).sav()));
         match Session::start(&self.root, game, &self.settings) {
             Ok(s) => {
                 stage.session = Some(s);
@@ -364,7 +373,7 @@ impl App {
     fn settings_view(&mut self, ui: &mut Ui, tab: Tab) {
         self.header(ui, "Paramètres");
         ui.horizontal_wrapped(|ui| {
-            let tabs = [(Tab::General, "Général"), (Tab::Controls, "Touches")]
+            let tabs = [(Tab::General, "Général"), (Tab::Controls, "Touches"), (Tab::Phone, "Téléphone")]
                 .into_iter()
                 .chain(Platform::ALL.map(|p| (Tab::Console(p), p.name())));
             for (t, name) in tabs {
@@ -381,6 +390,7 @@ impl App {
         egui::ScrollArea::vertical().id_salt("reglages").auto_shrink(false).show(ui, |ui| match tab {
             Tab::General => self.general_tab(ui),
             Tab::Controls => self.controls_tab(ui),
+            Tab::Phone => self.phone_tab(ui),
             Tab::Console(p) => {
                 self.folders(ui, p);
                 ui.add_space(10.0);
@@ -431,6 +441,64 @@ impl App {
         if changed {
             self.changed();
         }
+    }
+
+    /// Sauvegardes partagées avec le téléphone.
+    fn phone_tab(&mut self, ui: &mut Ui) {
+        ui.label("Tes sauvegardes GBA, GBC et NDS passent du téléphone au PC, et du PC au téléphone, quand les deux sont sur le même réseau.");
+        ui.label(RichText::new("Le jeu doit avoir le même nom de fichier et le même nom de profil des deux côtés.").small().color(MUTED));
+        ui.add_space(12.0);
+        if let Some((code, left)) = self.sync.pairing() {
+            ui.label("Sur le téléphone : Paramètres, Sauvegardes, « Associer un PC », puis tape ce code :");
+            ui.label(RichText::new(format!("{} {}", &code[..3], &code[3..])).font(w::mono(54.0)).color(WHITE));
+            let s = left.as_secs();
+            ui.label(RichText::new(format!("Encore valable {} min {:02} s", s / 60, s % 60)).small().color(MUTED));
+            if cfg!(windows) {
+                ui.label(RichText::new("Si Windows demande l'autorisation d'utiliser le réseau, choisis « Autoriser ».").small().color(MUTED));
+            }
+            let r = ui.button("Annuler");
+            w::focus_ring(ui, &r);
+            if r.clicked() {
+                self.sync.stop_pairing();
+            }
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
+        } else if w::primary(ui, "Associer un téléphone").clicked() {
+            self.sync.start_pairing();
+        }
+        if let Some(e) = self.sync.error() {
+            ui.label(RichText::new(e).color(WHITE));
+        }
+        ui.add_space(16.0);
+        for p in self.sync.phones() {
+            w::row(ui, &p.name, |ui| {
+                ui.label(RichText::new(match p.seen.map(|t| t.as_secs()) {
+                    None => "pas vu depuis l'ouverture de ReBoy".to_string(),
+                    Some(s) if s < 60 => "synchronisé à l'instant".into(),
+                    Some(s) => format!("synchronisé il y a {} min", s / 60),
+                }).color(MUTED));
+                let r = ui.button("Dissocier");
+                w::focus_ring(ui, &r);
+                if r.clicked() {
+                    self.sync.forget(&p.id);
+                }
+            });
+        }
+    }
+
+    fn sync_events(&mut self) {
+        let mut received = vec![];
+        for e in self.sync.events() {
+            match e {
+                Event::Paired(name) => self.toasts.push((format!("{name} est associé"), Instant::now())),
+                Event::Received { game, from } => received.push((game, from)),
+            }
+        }
+        let text = match &received[..] {
+            [] => return,
+            [(game, from)] => format!("Sauvegarde reçue de {from} : {game}"),
+            [(_, from), ..] => format!("{} sauvegardes reçues de {from}", received.len()),
+        };
+        self.toasts.push((text, Instant::now()));
     }
 
     fn controls_tab(&mut self, ui: &mut Ui) {
@@ -676,7 +744,7 @@ impl App {
         });
     }
 
-    fn menu_main(&mut self, ui: &mut Ui, paths: &crate::saves::SavePaths, width: f32) {
+    fn menu_main(&mut self, ui: &mut Ui, paths: &SavePaths, width: f32) {
         let ctx = ui.ctx().clone();
         ui.horizontal_wrapped(|ui| {
             let r = w::primary(ui, "Reprendre");
@@ -857,7 +925,10 @@ impl eframe::App for App {
             // Les manettes n'envoient pas d'événement à la fenêtre : on les relit régulièrement.
             ctx.request_repaint_after(Duration::from_millis(if self.input.names().is_empty() { 1000 } else { 16 }));
         }
+        self.sync_events();
         self.overlays(&ctx);
+        // La partie n'est vraiment finie qu'une fois sa dernière sauvegarde écrite
+        self.sync.set_running(lock(&self.stage).session.as_ref().map(|s| s.paths.sav()).as_deref());
 
         if let Some(shot) = &self.shot {
             if shot.asked && shot.out.is_file() {

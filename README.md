@@ -1,17 +1,17 @@
 # ReBoy
 
-Émulateur Android open source pour **Game Boy Color**, **Game Boy Advance** et **Nintendo DS**, en Kotlin et Jetpack Compose. Android 10 minimum.
+Émulateur Android open source pour **Game Boy Color**, **Game Boy Advance**, **Nintendo DS**, **Nintendo 3DS** et fan games **RPG Maker**, en Kotlin et Jetpack Compose. Android 10 minimum.
 
-> État : v0.2. Les vrais moteurs sont branchés : **mGBA** (GBA), **SameBoy** (GBC, mGBA en secours) et **melonDS** (NDS), avec leurs BIOS libres intégrés. Si un moteur manque dans l'APK, un moteur de test (mire animée) prend le relais.
+> État : v0.2. Les vrais moteurs sont branchés : **mGBA** (GBA), **SameBoy** (GBC, mGBA en secours) et **melonDS** (NDS), avec leurs BIOS libres intégrés, plus **Azahar** (3DS, téléphones arm64 uniquement) et **mkxp-z** (RPG Maker). Si un moteur manque dans l'APK, un moteur de test (mire animée) prend le relais.
 
 ## Ce que contient la v1
 
-- **Interface simple** : les catégories GBA, GBC et NDS l'une sous l'autre, avec les jeux en dessous. Toucher = jouer, appui long = fiche du jeu.
+- **Interface simple** : les catégories GBA, GBC, NDS, 3DS et RPG Maker l'une sous l'autre, avec les jeux en dessous. Toucher = jouer, appui long = fiche du jeu.
 - **Mode ReBoy** : interface immersive plein écran, pensée pour la manette. Noir et blanc, fond animé (par défaut le nom REBOY qui se construit cube par cube), menu principal (Start), menu rapide (Select), bibliothèque avec L/R pour changer de console.
-- **Écran de jeu** : affichage OpenGL, mise à l'échelle (adapter, étirer, pixels entiers), filtres graphiques (net, lissé, lissage HQ, écran LCD, télé CRT), correction des couleurs et anti-scintillement GBA/GBC, langue et région NDS, deux écrans NDS avec 4 dispositions et écran tactile, manette tactile, avance rapide, FPS.
+- **Écran de jeu** : affichage OpenGL, mise à l'échelle (adapter, étirer, pixels entiers), filtres graphiques (net, lissé, lissage HQ, Anime4K, écran LCD, télé CRT), correction des couleurs et anti-scintillement GBA/GBC, langue et région NDS, deux écrans NDS avec 4 dispositions et écran tactile, manette tactile, avance rapide, FPS.
 - **Menu en jeu** (bouton Menu, Retour, Mode, ou Select + Start) : reprendre, 10 emplacements de sauvegarde rapide avec aperçu, configurer le mode de la console en pleine partie, réglages rapides, capture d'écran, redémarrer, quitter.
 - **Paramètres** : général (son, affichage, langue, fond animé, manettes), profils, bibliothèque, sauvegardes, une page par console (touches, image, son, BIOS), réglages par jeu.
-- **Profils joueurs** : chaque sauvegarde s'appelle `Nom du jeu - Profil.sav`.
+- **Profils joueurs** : chaque sauvegarde s'appelle `Nom du jeu - Profil.sav` (sauf en 3DS, où la sauvegarde est commune à tous les profils, voir plus bas).
 - **Sauvegardes** physiques sur le téléphone, export et import vers un fichier ou Google Drive.
 - **BIOS** : libres et intégrés aux moteurs par défaut (jouable dès l'installation), BIOS personnel possible dans les paramètres. Aucun BIOS ni jeu de Nintendo n'est fourni.
 - **Langues** : français, anglais, espagnol.
@@ -65,9 +65,14 @@ ReBoy embarque des cœurs **libretro** (le format commun des émulateurs de Retr
 | GBA | mGBA | MPL-2.0 | https://github.com/libretro/mgba |
 | GBC | SameBoy (sinon mGBA) | MIT | https://github.com/libretro/SameBoy |
 | NDS | melonDS DS (sinon melonDS) | GPL-3.0 | https://github.com/JesseTG/melonds-ds |
+| 3DS (arm64-v8a) | Azahar | GPL-2.0 | https://github.com/azahar-emu/azahar |
 | RPG Maker XP/VX/VX Ace | mkxp-z | GPL-2.0 | https://github.com/mkxp-z/mkxp-z |
 
-**Fan games RPG Maker** (Pokémon Essentials : Solar Eclipse, Insurgence…) : ajoute dans la catégorie « RPG Maker » le dossier qui contient tes jeux. Chaque dossier avec un `Game.ini` devient un jeu (le `.exe` ne sert pas). Au premier lancement, le jeu est recopié une fois dans `Android/data/com.reboy.emulator/files/rpgmaker/` car mkxp-z lit de vrais fichiers ; les sauvegardes vont dans `saves/rpgm/<jeu - profil>/`. mkxp-z dessine en OpenGL ES : le frontal crée un contexte EGL hors écran et relit l'image.
+**Fan games RPG Maker** (Pokémon Essentials : Solar Eclipse, Insurgence…) : ajoute dans la catégorie « RPG Maker » le dossier qui contient tes jeux. Chaque dossier avec un `Game.ini` devient un jeu (le `.exe` ne sert pas). Au premier lancement, le jeu est emballé une fois dans une archive `.mkxpz` non compressée, dans le stockage interne de l'appli (`files/rpgmaker/`) : mkxp-z lit son index d'un coup au lieu de parcourir des milliers de fichiers. les sauvegardes vont dans `saves/rpgm/<jeu - profil>/`. mkxp-z dessine en OpenGL ES : le frontal crée un contexte EGL hors écran et relit l'image.
+
+**Saisie de texte RPG Maker** : le cœur libretro laisse `Input.gets` vide. `RpgMakerFiles.kt` ajoute donc à l'archive un script Ruby (`reboy_text_input.rb`, déclaré dans `mkxp.json`) qui relie le clavier virtuel et les boutons ESC, DEL et ENTER au jeu. Après une modification de ce script, augmenter `CACHE_VERSION` pour que les archives soient refaites.
+
+**Nintendo 3DS** : Azahar dessine en OpenGL ES (par défaut), en Vulkan (`reboy_vulkan.c`) ou en logiciel, de 1× à 4×. Avec Vulkan, un pilote Mesa Turnip (`.zip`) peut être importé grâce à libadrenotools, téléchargé par `fetch-cores.sh`. Les sauvegardes sont dans `saves/3ds/Azahar/sdmc/…/title/00040000/<id du jeu>/data/00000001/` ; un dossier `sdmc` d'Azahar peut être importé depuis les paramètres 3DS.
 
 Les réglages de ReBoy (BIOS, correction des couleurs, anti-scintillement, langue NDS…) sont traduits en options du cœur dans `LibretroCore.kt`. L'image est affichée par `GameRenderer.kt` (OpenGL ES 2) qui applique les filtres graphiques.
 

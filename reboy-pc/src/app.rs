@@ -1,4 +1,6 @@
-//! Fenêtre de ReBoy : accueil, paramètres, jeu et menu en jeu.
+//! Fenêtre de ReBoy : paramètres, jeu et menu en jeu. L'accueil est dans `home`.
+
+mod home;
 
 use crate::covers::Covers;
 use crate::input::{self, Input};
@@ -14,34 +16,43 @@ use crate::ui::{self as w, BLACK, LINE, MUTED, SURFACE, SURFACE_HIGH, WHITE};
 use crate::video::{self, Part, Renderer};
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, FontId, Key, Layout, Rect, RichText, Sense, Stroke, Ui};
 use eframe::{egui_glow, glow};
+use home::{Home, Overlay};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub enum Start {
     Home,
     Game(PathBuf),
-    Shot { game: PathBuf, out: PathBuf, frames: u64 },
+    /// Lance chaque jeu à la suite et enregistre son image.
+    Shots { shots: VecDeque<(PathBuf, PathBuf)>, frames: u64 },
 }
 
 struct Shot {
     out: PathBuf,
     frames: u64,
     asked: bool,
+    next: VecDeque<(PathBuf, PathBuf)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
-    General,
+    Games,
+    Look,
+    Profiles,
     Controls,
     Phone,
+    General,
     Console(Platform),
 }
 
 #[derive(PartialEq)]
 enum View {
     Home,
+    Library,
     Settings(Tab),
     Game,
 }
@@ -73,8 +84,19 @@ unsafe impl Send for Stage {}
 
 pub struct App {
     root: PathBuf,
+    ctx: egui::Context,
     settings: Settings,
     games: Vec<Game>,
+    /// Recherche des jeux en cours, dans son propre fil.
+    scan: Option<Receiver<Vec<Game>>>,
+    /// Le joueur a demandé la recherche : on lui dit ce qu'elle donne.
+    announce_scan: bool,
+    scanned_once: bool,
+    home: Home,
+    /// Jeu demandé pendant que le précédent se ferme.
+    pending: Option<Game>,
+    /// Images par seconde : dernière mesure, compteur à ce moment, résultat.
+    fps: (Instant, u64, u64),
     covers: Covers,
     input: Input,
     view: View,
@@ -89,7 +111,6 @@ pub struct App {
     started: Instant,
     shot: Option<Shot>,
     failed: Arc<AtomicBool>,
-    profile_edit: String,
     focus_first: bool,
     sync: SaveSync,
     /// Touches reçues du téléphone pour cette image.
@@ -129,7 +150,13 @@ impl App {
             sync.pair_with(code);
         }
         let mut app = App {
-            games: library::scan(&settings),
+            games: vec![],
+            scan: None,
+            announce_scan: false,
+            scanned_once: false,
+            home: Home::new(matches!(start, Start::Home) && std::env::var_os("REBOY_NO_INTRO").is_none()),
+            pending: None,
+            fps: (Instant::now(), 0, 0),
             covers: Covers::new(&root, &cc.egui_ctx),
             input: Input::new(),
             view: View::Home,
@@ -144,19 +171,23 @@ impl App {
             started: Instant::now(),
             shot: None,
             failed,
-            profile_edit: settings.profile.clone(),
             focus_first: true,
             sync,
             phone: Default::default(),
+            ctx: cc.egui_ctx.clone(),
             root,
             settings,
         };
+        app.find_profiles();
+        app.rescan();
         match start {
             Start::Home => {}
             Start::Game(p) => app.play_path(&p),
-            Start::Shot { game, out, frames } => {
-                app.shot = Some(Shot { out, frames, asked: false });
-                app.play_path(&game);
+            Start::Shots { mut shots, frames } => {
+                if let Some((game, out)) = shots.pop_front() {
+                    app.shot = Some(Shot { out, frames, asked: false, next: shots });
+                    app.play_path(&game);
+                }
             }
         }
         Ok(app)
@@ -170,8 +201,26 @@ impl App {
     }
 
     fn play(&mut self, game: &Game) {
+        let paths = SavePaths::new(&self.root, game, &self.settings.profile);
+        if self.shot.is_none() && !paths.sav().exists() {
+            let names = paths.other_profiles(game, &self.settings.profile);
+            if !names.is_empty() {
+                self.view = View::Home;
+                self.home.overlay = Some(Overlay::AskProfile(game.clone(), names));
+                self.focus_first = true;
+                return;
+            }
+        }
+        self.start(game);
+    }
+
+    fn start(&mut self, game: &Game) {
         let mut stage = lock(&self.stage);
         if stage.session.is_some() {
+            // Le jeu précédent se ferme au prochain dessin : celui-ci suivra
+            stage.closing = true;
+            drop(stage);
+            self.pending = Some(game.clone());
             return;
         }
         // Dès maintenant, le téléphone ne peut plus remplacer cette sauvegarde
@@ -182,6 +231,9 @@ impl App {
                 stage.closing = false;
                 drop(stage);
                 self.view = View::Game;
+                self.home.overlay = None;
+                self.home.intro = None;
+                self.fps = (Instant::now(), 0, 0);
                 self.menu = None;
                 self.turbo = false;
                 self.slot = 0;
@@ -206,9 +258,9 @@ impl App {
         }
         drop(stage);
         self.settings.save(&self.root);
-        self.view = View::Home;
+        self.go(View::Home);
+        self.home.reset();
         self.menu = None;
-        self.focus_first = true;
     }
 
     fn command(&mut self, c: Command) {
@@ -238,156 +290,107 @@ impl App {
         }
     }
 
-    // ---------- Accueil ----------
+    // ---------- Jeux ----------
 
-    fn header(&mut self, ui: &mut Ui, title: &str) {
-        ui.horizontal(|ui| {
-            if w::logo(ui, 44.0).on_hover_text("Accueil").clicked() {
-                self.view = View::Home;
-            }
-            ui.add_space(6.0);
-            ui.label(RichText::new(title).size(26.0).color(WHITE));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if self.view == View::Home {
-                    let r = ui.button("Paramètres");
-                    w::focus_ring(ui, &r);
-                    if r.clicked() {
-                        self.view = View::Settings(Tab::General);
-                    }
-                } else {
-                    let r = ui.button("Retour");
-                    w::focus_ring(ui, &r);
-                    if r.clicked() {
-                        self.view = View::Home;
-                    }
-                }
-                ui.label(RichText::new(&self.settings.profile).color(MUTED));
-                if let Some(n) = self.sync.pad().connected().or(self.input.names().first().cloned()) {
-                    ui.label(RichText::new(format!("Manette : {n}")).small().color(MUTED));
-                }
-            });
+    /// Relit les dossiers sans bloquer la fenêtre.
+    fn rescan(&mut self) {
+        if self.scan.is_some() {
+            return;
+        }
+        let (send, found) = channel();
+        let (folders, files, ctx) = (self.settings.folders.clone(), self.settings.files.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let _ = send.send(library::scan(&folders, &files));
+            ctx.request_repaint();
         });
-        ui.add_space(14.0);
+        self.scan = Some(found);
     }
 
-    fn home(&mut self, ui: &mut Ui) {
-        self.header(ui, "ReBoy");
-        let mut launch = None;
-        let mut add_folder = None;
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            let last = self
-                .games
-                .iter()
-                .filter_map(|g| Some((self.settings.games.get(&g.key())?.last_played, g)))
-                .filter(|(t, _)| *t > 0)
-                .max_by_key(|(t, _)| *t)
-                .map(|(_, g)| g.clone());
-            if let Some(g) = &last {
-                if self.resume_card(ui, g) {
-                    launch = Some(g.clone());
-                }
-                ui.add_space(12.0);
+    fn scan_result(&mut self) {
+        let Some(found) = &self.scan else { return };
+        let games = match found.try_recv() {
+            Ok(g) => g,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                self.scan = None;
+                return;
             }
-            for p in Platform::ALL {
-                let games: Vec<Game> = self.games.iter().filter(|g| g.platform == p).cloned().collect();
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(p.name()).font(w::mono(24.0)).color(WHITE));
-                    ui.label(RichText::new(match games.len() {
-                        0 => String::new(),
-                        1 => "1 jeu".into(),
-                        n => format!("{n} jeux"),
-                    }).color(MUTED));
-                });
-                if games.is_empty() {
-                    ui.horizontal(|ui| {
-                        let chosen = !self.settings.console(p).folders.is_empty();
-                        ui.label(RichText::new(if chosen { "Aucun jeu trouvé dans le dossier choisi." } else { "Choisis le dossier où sont tes jeux." }).color(MUTED));
-                        let r = ui.button("Choisir un dossier");
-                        w::focus_ring(ui, &r);
-                        if r.clicked() {
-                            add_folder = Some(p);
-                        }
-                    });
-                } else {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(16.0, 14.0);
-                        for g in &games {
-                            let cover = self.covers.get(ui.ctx(), g, self.settings.online_covers);
-                            let r = w::card(ui, 150.0, &g.title, p.name(), cover.as_ref());
-                            if self.focus_first && last.is_none() {
-                                r.request_focus();
-                                self.focus_first = false;
-                            }
-                            if r.clicked() {
-                                launch = Some(g.clone());
-                            }
-                        }
-                    });
-                }
-                ui.add_space(16.0);
-            }
-        });
-        if let Some(g) = launch {
-            self.play(&g);
-        }
-        if let Some(p) = add_folder {
-            self.add_folder(p);
+        };
+        self.scan = None;
+        let new: Vec<&Game> = games.iter().filter(|g| !self.games.iter().any(|x| x.path == g.path)).collect();
+        let text = match &new[..] {
+            [g] if self.scanned_once => Some(format!("Nouveau jeu : {}", g.label())),
+            [_, _, ..] if self.scanned_once => Some(format!("{} nouveaux jeux", new.len())),
+            _ if self.announce_scan => Some(match games.len() {
+                0 => "Aucun jeu trouvé".into(),
+                1 => "1 jeu trouvé".into(),
+                n => format!("{n} jeux trouvés"),
+            }),
+            _ => None,
+        };
+        self.toasts.extend(text.map(|t| (t, Instant::now())));
+        self.scanned_once = true;
+        self.announce_scan = false;
+        self.games = games;
+    }
+
+    /// Les dossiers ont changé, peut-être pendant une recherche : elle repart de zéro.
+    fn folders_changed(&mut self) {
+        self.settings.save(&self.root);
+        self.scan = None;
+        self.announce_scan = true;
+        self.rescan();
+    }
+
+    fn pick_folder(&mut self) {
+        if let Some(dir) = rfd::FileDialog::new().set_title("Dossier des jeux GBA, GBC et NDS").pick_folder() {
+            self.settings.add_folder(dir);
+            self.folders_changed();
         }
     }
 
-    fn resume_card(&mut self, ui: &mut Ui, g: &Game) -> bool {
-        let width = ui.available_width().min(760.0);
-        let (rect, res) = ui.allocate_exact_size(vec2(width, 170.0), Sense::click());
-        if self.focus_first {
-            res.request_focus();
-            self.focus_first = false;
+    fn add_file(&mut self, f: PathBuf) {
+        if !self.settings.files.contains(&f) && !self.games.iter().any(|g| g.path == f) {
+            self.settings.files.push(f);
+            self.folders_changed();
         }
-        let lit = res.hovered() || res.has_focus();
-        let cover = self.covers.get(ui.ctx(), g, self.settings.online_covers);
-        let p = ui.painter();
-        p.rect_filled(rect, 14.0, if lit { SURFACE_HIGH } else { SURFACE });
-        p.rect_stroke(rect, 14.0, if lit { Stroke::new(2.5, WHITE) } else { Stroke::new(1.0, LINE) }, egui::StrokeKind::Inside);
-        let art = Rect::from_min_size(rect.min + vec2(14.0, 14.0), vec2(142.0, 142.0));
-        p.rect_filled(art, 8.0, BLACK);
-        w::cover_art(ui, art, "", g.platform.name(), cover.as_ref());
-        let x = art.right() + 22.0;
-        let p = ui.painter();
-        p.text(pos2(x, rect.top() + 34.0), Align2::LEFT_CENTER, "REPRENDRE", FontId::proportional(13.0), MUTED);
-        let galley = p.layout(g.title.clone(), FontId::proportional(26.0), WHITE, rect.right() - x - 80.0);
-        let h = galley.size().y;
-        p.with_clip_rect(rect.shrink(10.0)).galley(pos2(x, rect.top() + 50.0), galley, WHITE);
-        let minutes = self.settings.games.get(&g.key()).map_or(0, |m| m.play_seconds / 60);
-        let info = if minutes >= 60 { format!("{}  ·  {} h {:02}", g.platform.name(), minutes / 60, minutes % 60) } else { format!("{}  ·  {minutes} min", g.platform.name()) };
-        p.text(pos2(x, (rect.top() + 62.0 + h).min(rect.bottom() - 18.0)), Align2::LEFT_CENTER, info, FontId::proportional(14.0), MUTED);
-        let c = pos2(rect.right() - 42.0, rect.center().y);
-        p.add(egui::Shape::convex_polygon(vec![c + vec2(-10.0, -15.0), c + vec2(15.0, 0.0), c + vec2(-10.0, 15.0)], WHITE, Stroke::NONE));
-        res.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
 
-    fn add_folder(&mut self, p: Platform) {
-        let picked = rfd::FileDialog::new().set_title(format!("Dossier des jeux {}", p.name())).pick_folder();
-        if let Some(dir) = picked {
-            let folders = &mut self.settings.console_mut(p).folders;
-            if !folders.contains(&dir) {
-                folders.push(dir);
-            }
-            self.settings.save(&self.root);
-            self.games = library::scan(&self.settings);
-        }
+    fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
+        self.settings.fullscreen = !self.settings.fullscreen;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.settings.fullscreen));
+        self.settings.save(&self.root);
     }
 
     // ---------- Paramètres ----------
 
     fn settings_view(&mut self, ui: &mut Ui, tab: Tab) {
-        self.header(ui, "Paramètres");
+        ui.horizontal(|ui| {
+            if w::logo(ui, 38.0).on_hover_text("Accueil").clicked() {
+                self.go(View::Home);
+            }
+            ui.add_space(6.0);
+            ui.label(RichText::new("Paramètres").size(22.0).color(WHITE));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let r = ui.button("Retour");
+                w::focus_ring(ui, &r);
+                if r.clicked() {
+                    self.go(View::Home);
+                }
+            });
+        });
+        ui.add_space(14.0);
         ui.horizontal_wrapped(|ui| {
-            let tabs = [(Tab::General, "Général"), (Tab::Controls, "Touches"), (Tab::Phone, "Téléphone")]
+            let tabs = [(Tab::Games, "Jeux"), (Tab::Look, "Apparence"), (Tab::Profiles, "Profils"), (Tab::Controls, "Touches"), (Tab::Phone, "Téléphone"), (Tab::General, "Général")]
                 .into_iter()
                 .chain(Platform::ALL.map(|p| (Tab::Console(p), p.name())));
             for (t, name) in tabs {
                 let on = t == tab;
                 let r = ui.add(egui::Button::new(RichText::new(name).color(if on { BLACK } else { WHITE })).fill(if on { WHITE } else { SURFACE_HIGH }));
                 w::focus_ring(ui, &r);
+                if on && std::mem::take(&mut self.focus_first) {
+                    r.request_focus();
+                }
                 if r.clicked() {
                     self.view = View::Settings(t);
                     self.waiting = None;
@@ -396,12 +399,13 @@ impl App {
         });
         ui.add_space(10.0);
         egui::ScrollArea::vertical().id_salt("reglages").auto_shrink(false).show(ui, |ui| match tab {
+            Tab::Games => self.games_tab(ui),
+            Tab::Look => self.look_tab(ui),
+            Tab::Profiles => self.profiles_tab(ui),
             Tab::General => self.general_tab(ui),
             Tab::Controls => self.controls_tab(ui),
             Tab::Phone => self.phone_tab(ui),
             Tab::Console(p) => {
-                self.folders(ui, p);
-                ui.add_space(10.0);
                 if self.console_settings(ui, p) {
                     self.changed();
                 }
@@ -411,26 +415,9 @@ impl App {
 
     fn general_tab(&mut self, ui: &mut Ui) {
         let mut changed = false;
-        w::row(ui, "Profil", |ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut self.profile_edit).desired_width(220.0).margin(vec2(10.0, 8.0)));
-            if r.lost_focus() {
-                let name = self.profile_edit.trim();
-                if name.is_empty() {
-                    self.profile_edit = self.settings.profile.clone();
-                } else if name != self.settings.profile {
-                    self.settings.profile = name.to_string();
-                    changed = true;
-                }
-            }
-        });
-        ui.label(RichText::new("Mets le même nom de profil que sur ton téléphone : il fait partie du nom des sauvegardes.").small().color(MUTED));
         changed |= w::slider(ui, "Volume", &mut self.settings.volume, 0..=100, " %");
         changed |= w::slider(ui, "Avance rapide", &mut self.settings.fast_forward, 2..=8, "×");
-        if w::toggle(ui, "Plein écran (F11)", &mut self.settings.fullscreen) {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.settings.fullscreen));
-            changed = true;
-        }
-        changed |= w::toggle(ui, "Jaquettes en ligne", &mut self.settings.online_covers);
+        changed |= w::toggle(ui, "Son coupé", &mut self.settings.muted);
         w::row(ui, "Dossier ReBoy", |ui| {
             ui.label(RichText::new(self.root.display().to_string()).font(w::mono(13.0)));
             let r = ui.button("Ouvrir");
@@ -576,36 +563,60 @@ impl App {
         self.changed();
     }
 
-    fn folders(&mut self, ui: &mut Ui, p: Platform) {
+    fn games_tab(&mut self, ui: &mut Ui) {
+        ui.label("ReBoy range tout seul chaque jeu dans sa console (.gba, .gb, .gbc, .nds), même dans les sous-dossiers.");
+        ui.label(RichText::new("La liste se met à jour quand tu reviens sur ReBoy. Tu peux aussi glisser un jeu ou un dossier dans la fenêtre.").small().color(MUTED));
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            for (i, text) in ["Ajouter un dossier", "Ajouter un jeu", "Actualiser"].into_iter().enumerate() {
+                let r = ui.button(text);
+                w::focus_ring(ui, &r);
+                if !r.clicked() {
+                    continue;
+                }
+                match i {
+                    0 => self.pick_folder(),
+                    1 => {
+                        if let Some(f) = rfd::FileDialog::new().set_title("Jeu à ajouter").add_filter("Jeux", &["gba", "gb", "gbc", "nds"]).pick_file() {
+                            self.add_file(f);
+                        }
+                    }
+                    _ => {
+                        self.announce_scan = true;
+                        self.rescan();
+                    }
+                }
+            }
+        });
+        ui.add_space(8.0);
+        for p in Platform::ALL {
+            let n = self.games.iter().filter(|g| g.platform == p).count();
+            w::row(ui, p.name(), |ui| ui.label(if n > 1 { format!("{n} jeux") } else { format!("{n} jeu") }));
+        }
+        ui.add_space(8.0);
         let mut remove = None;
-        for (i, f) in self.settings.console(p).folders.iter().enumerate() {
-            w::row(ui, if i == 0 { "Dossiers de jeux" } else { "" }, |ui| {
-                ui.label(RichText::new(f.display().to_string()).font(w::mono(13.0)));
+        for (i, f) in self.settings.folders.iter().chain(&self.settings.files).enumerate() {
+            ui.horizontal(|ui| {
                 let r = ui.button("Retirer");
                 w::focus_ring(ui, &r);
                 if r.clicked() {
                     remove = Some(i);
                 }
+                ui.label(RichText::new(f.display().to_string()).font(w::mono(13.0)));
+                if !f.exists() {
+                    ui.label(RichText::new("introuvable").small().color(MUTED));
+                }
             });
         }
         if let Some(i) = remove {
-            self.settings.console_mut(p).folders.remove(i);
-            self.settings.save(&self.root);
-            self.games = library::scan(&self.settings);
+            let n = self.settings.folders.len();
+            if i < n {
+                self.settings.folders.remove(i);
+            } else {
+                self.settings.files.remove(i - n);
+            }
+            self.folders_changed();
         }
-        ui.horizontal(|ui| {
-            let r = ui.button("Ajouter un dossier");
-            w::focus_ring(ui, &r);
-            if r.clicked() {
-                self.add_folder(p);
-            }
-            let r = ui.button("Rechercher à nouveau");
-            w::focus_ring(ui, &r);
-            if r.clicked() {
-                self.games = library::scan(&self.settings);
-                self.toasts.push((format!("{} jeux trouvés", self.games.iter().filter(|g| g.platform == p).count()), Instant::now()));
-            }
-        });
     }
 
     /// Image et options d'une console ; les mêmes dans les paramètres et dans le menu en jeu.
@@ -645,6 +656,14 @@ impl App {
         self.draw_stage(ui, area, parts, console, on_phone);
         if self.turbo_on(&ctx) && self.menu.is_none() {
             ui.painter().text(area.right_top() + vec2(-14.0, 12.0), Align2::RIGHT_TOP, format!("{}×", self.settings.fast_forward), w::mono(18.0), WHITE);
+        }
+        if self.settings.show_fps {
+            let frames = lock(&self.stage).session.as_ref().map_or(0, |s| s.frames);
+            let dt = self.fps.0.elapsed().as_secs_f64();
+            if dt >= 1.0 {
+                self.fps = (Instant::now(), frames, (frames.saturating_sub(self.fps.1) as f64 / dt).round() as u64);
+            }
+            ui.painter().text(area.left_top() + vec2(14.0, 12.0), Align2::LEFT_TOP, format!("{} img/s", self.fps.2), w::mono(16.0), WHITE);
         }
         if let Some(page) = self.menu {
             self.game_menu(&ctx, page, platform);
@@ -746,7 +765,7 @@ impl App {
                 let width = (screen.width() - 90.0).clamp(300.0, 780.0);
                 ui.set_width(width);
                 egui::ScrollArea::vertical().auto_shrink([false, true]).max_height(screen.height() - 90.0).min_scrolled_height(screen.height() - 90.0).show(ui, |ui| {
-                    ui.label(RichText::new(&title).size(22.0).color(WHITE));
+                    ui.label(RichText::new(library::without_number(&title)).size(22.0).color(WHITE));
                     ui.label(RichText::new(format!("{} · {engine}", platform.name())).small().color(MUTED));
                     ui.add_space(8.0);
                     match page {
@@ -863,7 +882,7 @@ impl App {
         self.toasts.extend(new.into_iter().map(|t| (t, Instant::now())));
         self.toasts.retain(|(_, t)| t.elapsed() < Duration::from_secs(4));
         if !self.toasts.is_empty() {
-            egui::Area::new(egui::Id::unique("messages")).order(egui::Order::Tooltip).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -24.0)).interactable(false).show(ctx, |ui| {
+            egui::Area::new(egui::Id::unique("messages")).order(egui::Order::Tooltip).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -48.0)).interactable(false).show(ctx, |ui| {
                 for (t, _) in &self.toasts {
                     egui::Frame::new().fill(WHITE).corner_radius(8.0).inner_margin(egui::Margin::symmetric(16, 10)).show(ui, |ui| {
                         ui.label(RichText::new(t).color(BLACK));
@@ -920,14 +939,30 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if ctx.input(|i| i.key_pressed(Key::F11)) {
-            self.settings.fullscreen = !self.settings.fullscreen;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.settings.fullscreen));
-            self.settings.save(&self.root);
+            self.toggle_fullscreen(&ctx);
+        }
+        // Retour sur la fenêtre : des jeux ont pu être copiés entre-temps
+        if self.view != View::Game && ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true)))) {
+            self.rescan();
+        }
+        self.scan_result();
+        if self.pending.is_some() && lock(&self.stage).session.is_none() {
+            if let Some(g) = self.pending.take() {
+                self.start(&g);
+            }
         }
         self.capture_binding(&ctx);
         let dropped = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let (Some(p), true) = (dropped, self.view != View::Game) {
-            self.play_path(&p);
+            if p.is_dir() {
+                self.settings.add_folder(p);
+                self.folders_changed();
+            } else {
+                if Game::from_path(&p).is_some() {
+                    self.add_file(p.clone());
+                }
+                self.play_path(&p);
+            }
         }
 
         if self.view == View::Game {
@@ -937,20 +972,27 @@ impl eframe::App for App {
                 self.finish_closing(ui);
             });
         } else {
-            let back = ctx.input(|i| i.key_pressed(Key::Escape)) || self.input.was_pressed("East");
-            if back && self.waiting.is_none() && self.error.is_none() {
-                self.view = View::Home;
+            let settings = matches!(self.view, View::Settings(_));
+            if settings && self.nav(&ctx).back && self.waiting.is_none() && self.error.is_none() {
+                self.go(View::Home);
             }
-            let frame = egui::Frame::new().fill(BLACK).inner_margin(egui::Margin::symmetric(28, 20));
-            egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+            egui::CentralPanel::no_frame().show(ui, |ui| {
                 self.finish_closing(ui);
                 match self.view {
-                    View::Settings(tab) => self.settings_view(ui, tab),
-                    _ => self.home(ui),
+                    View::Settings(tab) => {
+                        self.paint_background(ui, ui.max_rect());
+                        ui.painter().rect_filled(ui.max_rect(), 0.0, Color32::from_black_alpha(205));
+                        let inner = ui.max_rect().shrink2(vec2(28.0, 14.0));
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| self.settings_view(ui, tab));
+                    }
+                    _ => self.reboy_mode(ui),
                 }
             });
             // Les manettes n'envoient pas d'événement à la fenêtre : on les relit régulièrement.
-            ctx.request_repaint_after(Duration::from_millis(if self.input.names().is_empty() && self.phone.mask == 0 { 1000 } else { 16 }));
+            // Le fond s'anime quand la fenêtre est au premier plan.
+            let animated = ctx.input(|i| i.focused);
+            let pad = !self.input.names().is_empty() || self.sync.pad().connected().is_some();
+            ctx.request_repaint_after(Duration::from_millis(if animated || pad { 16 } else { 1000 }));
         }
         self.sync_events();
         self.overlays(&ctx);
@@ -961,10 +1003,16 @@ impl eframe::App for App {
         // La partie n'est vraiment finie qu'une fois sa dernière sauvegarde écrite
         self.sync.set_running(lock(&self.stage).session.as_ref().map(|s| s.paths.sav()).as_deref());
 
-        if let Some(shot) = &self.shot {
+        if let Some(shot) = &mut self.shot {
             if shot.asked && shot.out.is_file() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            } else if self.error.is_some() || self.view != View::Game || self.started.elapsed() > Duration::from_secs(120) {
+                if let Some((game, out)) = shot.next.pop_front() {
+                    (shot.out, shot.asked) = (out, false);
+                    self.quit_game();
+                    self.play_path(&game);
+                } else {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            } else if self.error.is_some() || (self.view != View::Game && self.pending.is_none()) || self.started.elapsed() > Duration::from_secs(120) {
                 eprintln!("Capture impossible : {}", self.error.as_deref().or(self.toasts.last().map(|t| t.0.as_str())).unwrap_or("délai dépassé"));
                 self.failed.store(true, Ordering::Relaxed);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);

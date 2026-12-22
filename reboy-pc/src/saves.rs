@@ -68,6 +68,36 @@ impl SavePaths {
         self.state_dir.join(format!("{}.state{slot}.png", self.base))
     }
 
+    /// Autres profils qui ont une sauvegarde de ce jeu, la plus récente d'abord.
+    pub fn other_profiles(&self, game: &Game, profile: &str) -> Vec<String> {
+        let start = safe_file_name(&format!("{} - ", game.title)) + " ";
+        let mut found: Vec<(std::time::SystemTime, String)> = std::fs::read_dir(&self.save_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let who = name.strip_suffix(".sav")?.strip_prefix(&start)?.to_string();
+                (!who.contains(" - ") && who != safe_file_name(profile)).then(|| (e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), who))
+            })
+            .collect();
+        found.sort_by(|a, b| b.cmp(a));
+        found.into_iter().map(|(_, n)| n).collect()
+    }
+
+    /// Remplace la sauvegarde par un fichier choisi (.sav, ou .dsv de DeSmuME) ; l'ancienne reste en `.sav.bak`.
+    pub fn import(&self, file: &Path) -> Result<(), String> {
+        let mut data = std::fs::read(file).map_err(|e| e.to_string())?;
+        if data.ends_with(b"|-DESMUME SAVE-|") && data.len() > DESMUME_FOOTER {
+            data.truncate(data.len() - DESMUME_FOOTER);
+        }
+        if data.len() < 512 || data.len() > 16 << 20 {
+            return Err("ce fichier n'est pas une sauvegarde de cartouche".into());
+        }
+        self.backup();
+        write_atomic(&self.sav(), &data).map_err(|e| e.to_string())
+    }
+
     /// Copie de la sauvegarde telle qu'elle était avant la partie.
     pub fn backup(&self) {
         let sav = self.sav();
@@ -75,6 +105,23 @@ impl SavePaths {
             let _ = std::fs::copy(&sav, sav.with_file_name(format!("{}.sav.bak", self.base)));
         }
     }
+}
+
+/// Ce que DeSmuME ajoute à la fin de ses `.dsv`.
+const DESMUME_FOOTER: usize = 122;
+
+/// Noms de profils présents dans les sauvegardes, dont celles venues du téléphone.
+pub fn known_profiles(root: &Path) -> Vec<String> {
+    let mut names: Vec<String> = crate::platform::Platform::ALL
+        .iter()
+        .filter_map(|p| std::fs::read_dir(root.join("saves").join(p.id())).ok())
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some(e.file_name().to_string_lossy().strip_suffix(".sav")?.rsplit_once(" - ")?.1.to_string()))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 pub fn write_png(path: &Path, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
@@ -97,6 +144,25 @@ mod tests {
     fn names_match_android() {
         assert_eq!(safe_file_name("Zelda: Link's? - Joueur 1"), "Zelda_ Link's_ - Joueur 1");
         assert_eq!(safe_file_name("  "), "ReBoy");
+    }
+
+    #[test]
+    fn saves_of_other_profiles_and_import() {
+        let root = std::env::temp_dir().join(format!("reboy-prof-{}", std::process::id()));
+        let game = Game::from_path(Path::new("/x/3784 - Pokemon - Version Platine (FR)(EXiMiUS).nds")).unwrap();
+        let theirs = SavePaths::new(&root, &game, "Merniss");
+        let mut dsv = vec![7u8; 1024 + DESMUME_FOOTER];
+        let n = dsv.len();
+        dsv[n - 16..].copy_from_slice(b"|-DESMUME SAVE-|");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.dsv"), &dsv).unwrap();
+        theirs.import(&root.join("a.dsv")).unwrap();
+        assert_eq!(std::fs::read(theirs.sav()).unwrap(), [7u8; 1024]);
+        assert_eq!(theirs.sav().file_name().unwrap(), "3784 - Pokemon - Version Platine - Merniss.sav");
+        assert_eq!(SavePaths::new(&root, &game, "Joueur 1").other_profiles(&game, "Joueur 1"), ["Merniss"]);
+        assert!(theirs.other_profiles(&game, "Merniss").is_empty());
+        assert_eq!(known_profiles(&root), ["Merniss"]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

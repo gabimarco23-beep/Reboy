@@ -138,13 +138,19 @@ impl Input {
 }
 
 /// Dans les menus : noms des boutons de manette équivalents.
-const PHONE_MENU: [(Button, &str); 6] = [
+const PHONE_MENU: [(Button, &str); 12] = [
     (Button::Up, "DPadUp"),
     (Button::Down, "DPadDown"),
     (Button::Left, "DPadLeft"),
     (Button::Right, "DPadRight"),
     (Button::A, "South"),
     (Button::B, "East"),
+    (Button::X, "West"),
+    (Button::Y, "North"),
+    (Button::L, "LeftTrigger"),
+    (Button::R, "RightTrigger"),
+    (Button::Start, "Start"),
+    (Button::Select, "Select"),
 ];
 
 const PADS: [Pad; 17] = [

@@ -4,7 +4,8 @@
 
 **Télécharger** : [ReBoyPC-Installer.exe](https://github.com/gabimarco23-beep/reboy/releases/tag/reboy-pc) (sans droits administrateur).
 
-- **Bibliothèque** par console, avec jaquettes, bouton « Reprendre » et navigation à la souris, au clavier ou à la manette.
+- **Mode ReBoy**, comme sur le téléphone : carrousel de cartouches, dock, menu principal (F1 / Start), menu rapide (F2 / Select), fonds animés ou image perso, favoris, jaquettes et profils. Souris, clavier, manette ou téléphone.
+- **Jeux** : ajoute un dossier, ReBoy range chaque jeu dans sa console et relit la liste quand tu reviens sur la fenêtre.
 - **Image** : filtres (pixels nets, lissé, Anime4K léger, HQ, LCD, CRT) calculés à la taille de l'écran ; 3D de la NDS jusqu'à 8× la définition d'origine.
 - **Écrans NDS** : quatre dispositions, inversion, stylet à la souris.
 - **Manettes** Xbox, PlayStation, Switch Pro ; touches modifiables dans *Paramètres > Touches*.
@@ -22,7 +23,7 @@ En jeu : Échap = menu, Tab = avance rapide, F5 / F8 = sauvegarde rapide / charg
 | `session.rs` | partie en cours : rythme, sauvegardes, réglages traduits pour les moteurs |
 | `video.rs` | disposition des écrans et filtres OpenGL |
 | `audio.rs`, `input.rs` | son, clavier et manettes |
-| `app.rs`, `ui.rs` | interface (egui) |
+| `app.rs`, `app/home.rs`, `background.rs`, `ui.rs` | interface (egui) : paramètres et jeu, mode ReBoy, fonds animés, éléments |
 | `library.rs`, `covers.rs`, `saves.rs`, `settings.rs` | jeux, jaquettes, fichiers, réglages |
 
 Les moteurs restent en C/C++ : mGBA, SameBoy et melonDS DS (voir `MOTEURS.txt`).
@@ -35,6 +36,5 @@ scripts/smoke-test.sh target/release/reboy captures   # Linux : lance les jeux d
 
 ## Suite prévue
 
-1. Sauvegardes partagées entre le téléphone et le PC (réseau local, puis Google Drive).
-2. Mode ReboyRemote : le téléphone devient la manette et l'écran du bas de la NDS.
-3. RPG Maker.
+1. Sauvegardes partagées par Google Drive, quand l'un des deux appareils est éteint.
+2. RPG Maker.

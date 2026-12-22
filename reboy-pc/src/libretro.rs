@@ -160,6 +160,8 @@ pub struct GlInfo {
 static FRAME: Mutex<Frame> = Mutex::new(Frame { width: 0, height: 0, pixels: Vec::new(), hardware: false, fresh: false });
 static AUDIO: Mutex<Vec<i16>> = Mutex::new(Vec::new());
 static OPTIONS: Mutex<BTreeMap<String, CoreOption>> = Mutex::new(BTreeMap::new());
+/// Réglages voulus, gardés car certains moteurs (melonDS DS) ne déclarent leurs options qu'en ouvrant le jeu.
+static RULES: Mutex<Vec<Rule>> = Mutex::new(Vec::new());
 static DIRS: Mutex<Option<Dirs>> = Mutex::new(None);
 static AV: Mutex<Option<AvInfo>> = Mutex::new(None);
 static HW: Mutex<Option<HwRender>> = Mutex::new(None);
@@ -414,6 +416,9 @@ unsafe extern "C" fn cb_environment(cmd: u32, data: *mut c_void) -> bool {
         c if c == 36 | EXPERIMENTAL || c == 42 | EXPERIMENTAL || c == 44 | EXPERIMENTAL || c == 51 | EXPERIMENTAL => {}
         _ => return false,
     }
+    if matches!(cmd, 16 | 53 | 54 | 67 | 68) {
+        apply_rules();
+    }
     true
 }
 
@@ -507,6 +512,7 @@ pub fn core_version(path: &Path) -> Result<String, String> {
 
 /// Une règle de réglage : pour chaque option dont le nom finit par `key`, prendre la première valeur
 /// préférée que le moteur connaît. Marche ainsi avec les différents moteurs d'une même console.
+#[derive(Clone)]
 pub struct Rule {
     pub key: &'static str,
     pub values: Vec<String>,
@@ -517,8 +523,13 @@ pub fn rule(key: &'static str, values: &[&str]) -> Rule {
 }
 
 pub fn apply_options(rules: &[Rule]) {
+    *lock(&RULES) = rules.to_vec();
+    apply_rules();
+}
+
+fn apply_rules() {
     let mut options = lock(&OPTIONS);
-    for r in rules {
+    for r in lock(&RULES).iter() {
         for (key, o) in options.iter_mut().filter(|(k, _)| k.ends_with(r.key)) {
             let found = r.values.iter().find_map(|want| o.values.iter().find(|v| v.eq_ignore_ascii_case(want)));
             if let Some(v) = found {
@@ -543,6 +554,7 @@ impl Core {
         *lock(&FRAME) = Frame::default();
         lock(&AUDIO).clear();
         lock(&OPTIONS).clear();
+        apply_options(req.options);
         *lock(&AV) = None;
         *lock(&HW) = None;
         PIXEL_FORMAT.store(0, Relaxed);
@@ -564,7 +576,6 @@ impl Core {
             let mut info: SystemInfo = std::mem::zeroed();
             (api.system_info)(&mut info);
             let name = format!("{} {}", text(info.library_name), text(info.library_version));
-            apply_options(req.options);
 
             let ext = req.rom.extension().unwrap_or_default().to_string_lossy();
             let named: PathBuf = req.cache_dir.join(format!("{}.{ext}", req.name));

@@ -162,6 +162,7 @@ private fun GameSession(
 
     // ---- Moteur ----
     val core = remember(game.id) { CoreRegistry.create(platform) }
+    val saveHold = remember(game.id) { app.sync.newHold() }
     val initialResScale = remember(game.id) {
         if (platform == com.reboy.core.Platform.N3DS) {
             (initialOverrides.n3dsResolutionFactor ?: initialConsole.n3dsResolutionFactor).coerceIn(1, 4)
@@ -236,6 +237,8 @@ private fun GameSession(
             }
             app.saves.saveFile(game, profile)
         }
+        // Dernière version jouée sur le PC, s'il est allumé
+        app.sync.beforeLaunch(saveHold, saveFile)
         val request = LaunchRequest(
             rom = game.uri,
             bios = app.bios.choice(platform, initialConsole),
@@ -285,7 +288,7 @@ private fun GameSession(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> if (!settingsState.value.general.playInBackground) {
-                    lifecyclePaused = true; loop.paused = true; audio?.pause(); core.flushSave(); glView?.onPause()
+                    lifecyclePaused = true; loop.paused = true; audio?.pause(); core.flushSave(); glView?.onPause(); app.sync.syncSoon()
                 }
                 Lifecycle.Event.ON_RESUME -> { lifecyclePaused = false; audio?.resume(); glView?.onResume() }
                 else -> Unit
@@ -317,6 +320,8 @@ private fun GameSession(
                 }
                 runCatching { core.release() }
                 runCatching { audio?.release() }
+                saveHold.close()
+                app.sync.syncSoon()
                 app.library.recordSession(game.id, played)
             }
         }

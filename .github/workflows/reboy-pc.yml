@@ -1,0 +1,105 @@
+name: Construire ReBoy PC
+
+on:
+  push:
+    paths:
+      - "reboy-pc/**"
+      - "app/src/main/java/com/reboy/sync/**"
+      - ".github/workflows/reboy-pc.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: reboy-pc
+
+jobs:
+  # Lance de vrais jeux de test avec les vrais moteurs, sur un écran virtuel.
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Outils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            xvfb libgl1-mesa-dri libegl1 gcc-arm-none-eabi imagemagick
+      - name: Tests
+        run: cargo test --release
+      - name: Compiler
+        run: cargo build --release
+      - name: Moteurs
+        run: |
+          scripts/fetch-cores.sh linux target/release/cores
+          target/release/reboy --check
+      - name: Sauvegardes partagées (code du téléphone contre programme du PC)
+        env:
+          LC_ALL: C.UTF-8
+        run: scripts/sync-test.sh target/release/reboy
+      - name: Jeux de test
+        run: scripts/smoke-test.sh target/release/reboy captures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-tests
+          path: reboy-pc/captures
+
+  windows:
+    runs-on: windows-latest
+    env:
+      # Aucun « Visual C++ Redistributable » à installer
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tests
+        run: cargo test --release
+      - name: Compiler
+        run: cargo build --release
+      - name: Rassembler le programme et les moteurs
+        run: |
+          mkdir -p dist/ReBoy
+          cp target/release/reboy.exe dist/ReBoy/
+          cp MOTEURS.txt ../LICENSE dist/ReBoy/
+          scripts/fetch-cores.sh windows dist/ReBoy/cores
+          dist/ReBoy/reboy.exe --check
+      - name: Installateur
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          & $iscc "/DVersion=$v" installer\reboy.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ReBoyPC-Windows
+          path: reboy-pc/dist/ReBoyPC-Installer.exe
+
+  release:
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ReBoyPC-Windows
+      - name: Publier la version « reboy-pc »
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete reboy-pc --yes --cleanup-tag || true
+          gh release create reboy-pc ReBoyPC-Installer.exe \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "ReBoy pour PC (${GITHUB_REF_NAME})" \
+            --notes "Émulateur GBA, GBC et NDS pour Windows, compilé depuis ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::7}). Télécharge ReBoyPC-Installer.exe et lance-le. Si Windows affiche « Windows a protégé votre ordinateur », clique sur Informations complémentaires puis Exécuter quand même."

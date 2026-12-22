@@ -1,0 +1,233 @@
+//! Jaquettes : fichier du joueur s'il existe, sinon catalogue libretro-thumbnails, comme sur Android.
+//! Rangées dans `covers/<console>/<titre>.png` ; le joueur peut y mettre ses propres images.
+
+use crate::library::{strip_tags, Game};
+use crate::platform::Platform;
+use crate::saves::{safe_file_name, write_atomic};
+use eframe::egui;
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::Duration;
+
+const BASE: &str = "https://thumbnails.libretro.com";
+
+pub struct Covers {
+    ask: Sender<(Game, bool)>,
+    done: Receiver<(String, egui::ColorImage)>,
+    cache: HashMap<String, Option<egui::TextureHandle>>,
+}
+
+impl Covers {
+    pub fn new(root: &Path, ctx: &egui::Context) -> Covers {
+        let (ask, jobs) = channel::<(Game, bool)>();
+        let (send, done) = channel();
+        let (root, ctx) = (root.join("covers"), ctx.clone());
+        std::thread::spawn(move || {
+            let mut catalog = Catalog::new(&root);
+            while let Ok((game, online)) = jobs.recv() {
+                if let Some(img) = find(&root, &game, online, &mut catalog) {
+                    if send.send((game.key(), img)).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
+                }
+            }
+        });
+        Covers { ask, done, cache: HashMap::new() }
+    }
+
+    pub fn get(&mut self, ctx: &egui::Context, game: &Game, online: bool) -> Option<egui::TextureHandle> {
+        for (key, img) in self.done.try_iter() {
+            let t = ctx.load_texture(format!("cover:{key}"), img, egui::TextureOptions::LINEAR);
+            self.cache.insert(key, Some(t));
+        }
+        let key = game.key();
+        if let Some(t) = self.cache.get(&key) {
+            return t.clone();
+        }
+        self.cache.insert(key, None);
+        let _ = self.ask.send((game.clone(), online));
+        None
+    }
+}
+
+/// Image réduite, prête à afficher.
+pub fn load_image(path: &Path, max: u32) -> Option<egui::ColorImage> {
+    let img = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    let img = if img.width().max(img.height()) > max { img.thumbnail(max, max) } else { img };
+    let img = img.to_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img))
+}
+
+fn find(root: &Path, game: &Game, online: bool, catalog: &mut Catalog) -> Option<egui::ColorImage> {
+    let file = root.join(game.platform.id()).join(format!("{}.png", safe_file_name(&game.title)));
+    if let Some(img) = load_image(&file, 384) {
+        return Some(img);
+    }
+    if !online {
+        return None;
+    }
+    let stem = game.path.file_stem()?.to_string_lossy().into_owned();
+    for system in systems(game) {
+        let Some(name) = catalog.names(system).and_then(|l| best_match(&[&stem, &game.title], l)) else { continue };
+        if let Some(bytes) = download(&format!("{BASE}/{}/Named_Boxarts/{}.png", encode(system), encode(&name))) {
+            write_atomic(&file, &bytes).ok()?;
+            return load_image(&file, 384);
+        }
+    }
+    None
+}
+
+fn systems(game: &Game) -> &'static [&'static str] {
+    let gb = game.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gb"));
+    match game.platform {
+        Platform::Gba => &["Nintendo - Game Boy Advance"],
+        Platform::Nds => &["Nintendo - Nintendo DS"],
+        Platform::Gbc if gb => &["Nintendo - Game Boy", "Nintendo - Game Boy Color"],
+        Platform::Gbc => &["Nintendo - Game Boy Color", "Nintendo - Game Boy"],
+    }
+}
+
+/// Liste des jaquettes d'une console, gardée 30 jours sur le disque.
+struct Catalog {
+    dir: PathBuf,
+    lists: HashMap<&'static str, Option<Vec<String>>>,
+}
+
+impl Catalog {
+    fn new(dir: &Path) -> Catalog {
+        Catalog { dir: dir.to_path_buf(), lists: HashMap::new() }
+    }
+
+    fn names(&mut self, system: &'static str) -> Option<&Vec<String>> {
+        let file = self.dir.join(format!("{system}.txt"));
+        self.lists
+            .entry(system)
+            .or_insert_with(|| {
+                let read = || std::fs::read_to_string(&file).ok().map(|t| t.lines().map(str::to_string).collect::<Vec<_>>());
+                let age = std::fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+                if age.is_some_and(|a| a < Duration::from_secs(30 * 24 * 3600)) {
+                    return read();
+                }
+                let html = download(&format!("{BASE}/{}/Named_Boxarts/", encode(system)));
+                let names = html.map(|h| parse_index(&String::from_utf8_lossy(&h))).filter(|n| !n.is_empty());
+                match names {
+                    Some(n) => {
+                        let _ = write_atomic(&file, n.join("\n").as_bytes());
+                        Some(n)
+                    }
+                    None => read(),
+                }
+            })
+            .as_ref()
+    }
+}
+
+fn parse_index(html: &str) -> Vec<String> {
+    html.split("href=\"")
+        .skip(1)
+        .filter_map(|s| s.split('"').next()?.strip_suffix(".png"))
+        .map(|s| decode(s.rsplit('/').next().unwrap_or(s)))
+        .collect()
+}
+
+fn download(url: &str) -> Option<Vec<u8>> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).user_agent("ReBoy").build().into();
+    let mut res = agent.get(url).call().ok()?;
+    let mut out = Vec::new();
+    res.body_mut().as_reader().take(32 << 20).read_to_end(&mut out).ok()?;
+    Some(out)
+}
+
+fn encode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+fn decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let hex = (b[i] == b'%').then(|| b.get(i + 1..i + 3)).flatten().and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
+        match hex {
+            Some(v) => {
+                out.push(v);
+                i += 3;
+            }
+            None => {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).replace("&amp;", "&")
+}
+
+/// Titre réduit à ses lettres et chiffres, sans accents ni mentions entre parenthèses.
+fn simple_key(s: &str) -> String {
+    let mut out = String::new();
+    for c in strip_tags(s).to_lowercase().chars() {
+        match c {
+            'à' | 'â' | 'ä' | 'á' | 'ã' | 'å' => out.push('a'),
+            'é' | 'è' | 'ê' | 'ë' => out.push('e'),
+            'î' | 'ï' | 'í' | 'ì' => out.push('i'),
+            'ô' | 'ö' | 'ó' | 'ò' | 'õ' => out.push('o'),
+            'ù' | 'û' | 'ü' | 'ú' => out.push('u'),
+            'ç' => out.push('c'),
+            'ñ' => out.push('n'),
+            '&' => out.push_str("and"),
+            c if c.is_ascii_alphanumeric() => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn best_match(names: &[&str], listing: &[String]) -> Option<String> {
+    let keyed: Vec<(String, &String)> = listing.iter().map(|l| (simple_key(l), l)).collect();
+    for k in names.iter().map(|n| simple_key(n)).filter(|k| !k.is_empty()) {
+        let hits: Vec<&String> = keyed.iter().filter(|(l, _)| *l == k).map(|(_, l)| *l).collect();
+        if !hits.is_empty() {
+            return prefer_region(&hits);
+        }
+    }
+    for k in names.iter().map(|n| simple_key(n)).filter(|k| k.len() >= 6) {
+        let mut hits: Vec<_> = keyed.iter().filter(|(l, _)| l.starts_with(&k) || (l.len() >= 6 && k.starts_with(l.as_str()))).collect();
+        hits.sort_by_key(|(l, _)| l.len().abs_diff(k.len()));
+        let hits: Vec<&String> = hits.into_iter().take(6).map(|(_, l)| *l).collect();
+        if !hits.is_empty() {
+            return prefer_region(&hits);
+        }
+    }
+    None
+}
+
+fn prefer_region(c: &[&String]) -> Option<String> {
+    let score = |s: &str| {
+        let region = ["France", "Europe", "USA", "World"].iter().position(|r| s.contains(r)).unwrap_or(4) * 10;
+        region + if ["Beta", "Proto", "Demo"].iter().any(|t| s.contains(t)) { 5 } else { 0 }
+    };
+    c.iter().min_by_key(|s| score(s)).map(|s| s.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matching() {
+        let l: Vec<String> = ["Pokemon - Emerald Version (USA, Europe)", "Mario Kart DS (USA)", "Mario Kart DS (Europe)", "Mario Party DS (USA)"].map(String::from).into();
+        assert_eq!(best_match(&["Pokémon Emerald"], &l).unwrap(), "Pokemon - Emerald Version (USA, Europe)");
+        assert_eq!(best_match(&["Mario Kart DS (F)"], &l).unwrap(), "Mario Kart DS (Europe)");
+        assert_eq!(best_match(&["Tetris"], &l), None);
+    }
+
+    #[test]
+    fn index_page() {
+        let n = parse_index(r#"<a href="../">..</a><a href="Mario%20%26%20Co%20%28USA%29.png">x</a>"#);
+        assert_eq!(n, ["Mario & Co (USA)"]);
+        assert_eq!(encode("A b(é)"), "A%20b%28%C3%A9%29");
+    }
+}

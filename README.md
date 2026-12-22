@@ -77,6 +77,10 @@ Pour ajouter un moteur : l'ajouter à `scripts/fetch-cores.sh` et à la liste de
 
 GPL-3.0. Le code est ouvert : chacun peut le modifier à sa guise. melonDS étant sous GPL-3.0, toute version distribuée de ReBoy doit rester sous cette licence.
 
+## ReBoy PC
+
+Le dossier [`reboy-pc/`](reboy-pc/README.md) contient l'émulateur pour ordinateur, en Rust : ici, c'est le PC qui fait tourner les jeux.
+
 ## Mode ReBoy Remote (écran sur le PC)
 
 Le jeu continue de tourner sur le téléphone, mais son image et son son s'affichent sur le PC :

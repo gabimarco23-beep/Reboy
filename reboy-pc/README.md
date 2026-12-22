@@ -1,0 +1,38 @@
+# ReBoy PC
+
+Émulateur **GBA, GBC et NDS** pour Windows, écrit en Rust : c'est l'ordinateur qui fait tourner le jeu.
+
+**Télécharger** : [ReBoyPC-Installer.exe](https://github.com/gabimarco23-beep/reboy/releases/tag/reboy-pc) (sans droits administrateur).
+
+- **Bibliothèque** par console, avec jaquettes, bouton « Reprendre » et navigation à la souris, au clavier ou à la manette.
+- **Image** : filtres (pixels nets, lissé, Anime4K léger, HQ, LCD, CRT) calculés à la taille de l'écran ; 3D de la NDS jusqu'à 8× la définition d'origine.
+- **Écrans NDS** : quatre dispositions, inversion, stylet à la souris.
+- **Manettes** Xbox, PlayStation, Switch Pro ; touches modifiables dans *Paramètres > Touches*.
+- **Sauvegardes** dans `ReBoy` (dossier de l'utilisateur), rangées et nommées comme sur le téléphone : `saves/gba/Jeu - Profil.sav`. Elles sont écrites dès que le jeu les change ; celle d'avant la partie reste en `.sav.bak`.
+
+En jeu : Échap = menu, Tab = avance rapide, F5 / F8 = sauvegarde rapide / chargement, F11 = plein écran, F12 = capture.
+
+## Code
+
+| Fichier | Rôle |
+|---|---|
+| `libretro.rs` | charge les moteurs (`cores/*.dll`) et leur répond |
+| `session.rs` | partie en cours : rythme, sauvegardes, réglages traduits pour les moteurs |
+| `video.rs` | disposition des écrans et filtres OpenGL |
+| `audio.rs`, `input.rs` | son, clavier et manettes |
+| `app.rs`, `ui.rs` | interface (egui) |
+| `library.rs`, `covers.rs`, `saves.rs`, `settings.rs` | jeux, jaquettes, fichiers, réglages |
+
+Les moteurs restent en C/C++ : mGBA, SameBoy et melonDS DS (voir `MOTEURS.txt`).
+
+```sh
+scripts/fetch-cores.sh windows target/release/cores   # ou linux
+cargo run --release
+scripts/smoke-test.sh target/release/reboy captures   # Linux : lance les jeux de test et vérifie leur image
+```
+
+## Suite prévue
+
+1. Sauvegardes partagées entre le téléphone et le PC (réseau local, puis Google Drive).
+2. Mode ReboyRemote : le téléphone devient la manette et l'écran du bas de la NDS.
+3. RPG Maker.

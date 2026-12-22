@@ -1,0 +1,80 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//! ReBoy pour PC : l'ordinateur fait tourner les jeux GBA, GBC et NDS.
+//!
+//! Usage : `reboy [jeu]`
+//!         `reboy --shot <jeu> <image.png> [images]` : lance le jeu, enregistre son image et quitte
+//!         (sert aux tests automatiques) ;
+//!         `reboy --check` : ouvre le moteur de chaque console, affiche sa version et quitte.
+
+mod app;
+mod audio;
+mod covers;
+mod input;
+mod library;
+mod libretro;
+mod platform;
+mod saves;
+mod session;
+mod settings;
+mod ui;
+mod video;
+
+use eframe::egui;
+use std::path::PathBuf;
+
+fn main() -> std::process::ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--check") {
+        return check_cores();
+    }
+    let start = if args.first().is_some_and(|a| a == "--shot") {
+        let (Some(game), Some(out)) = (args.get(1), args.get(2)) else {
+            eprintln!("reboy --shot <jeu> <image.png> [images]");
+            return 2.into();
+        };
+        let frames = args.get(3).and_then(|n| n.parse().ok()).unwrap_or(120);
+        app::Start::Shot { game: game.into(), out: std::path::absolute(out).unwrap_or(PathBuf::from(out)), frames }
+    } else if let Some(game) = args.first() {
+        app::Start::Game(game.into())
+    } else {
+        app::Start::Home
+    };
+
+    let root = saves::root();
+    let settings = settings::Settings::load(&root);
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("ReBoy")
+        .with_app_id("reboy")
+        .with_inner_size([1180.0, 760.0])
+        .with_min_inner_size([640.0, 440.0])
+        .with_icon(ui::icon());
+    if settings.fullscreen && !matches!(start, app::Start::Shot { .. }) {
+        viewport = viewport.with_fullscreen(true);
+    }
+    let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
+    let failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = failed.clone();
+    let result = eframe::run_native("ReBoy", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, root, settings, start, flag)?))));
+    if let Err(e) = result {
+        let msg = format!("ReBoy n'a pas pu ouvrir sa fenêtre : {e}\n\nMets à jour le pilote de ta carte graphique (OpenGL 3.3 est nécessaire).");
+        eprintln!("{msg}");
+        #[cfg(windows)]
+        rfd::MessageDialog::new().set_title("ReBoy").set_level(rfd::MessageLevel::Error).set_description(msg).show();
+        return 1.into();
+    }
+    (failed.load(std::sync::atomic::Ordering::Relaxed) as u8).into()
+}
+
+fn check_cores() -> std::process::ExitCode {
+    let mut ok = true;
+    for p in platform::Platform::ALL {
+        match session::find_core(p).ok_or("absent".to_string()).and_then(|c| libretro::core_version(&c)) {
+            Ok(v) => eprintln!("{} : {v}", p.name()),
+            Err(e) => {
+                ok = false;
+                eprintln!("{} : {e}", p.name());
+            }
+        }
+    }
+    (!ok as u8).into()
+}

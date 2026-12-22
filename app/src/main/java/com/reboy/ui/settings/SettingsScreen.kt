@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
@@ -179,6 +180,8 @@ private fun RootSection(onOpen: (String) -> Unit) {
     ActionRow(stringResource(R.string.profiles), stringResource(R.string.profiles_hint), Icons.Filled.Person) { onOpen("profiles") }
     ActionRow(stringResource(R.string.library), stringResource(R.string.library_hint), Icons.Filled.FolderOpen) { onOpen("library") }
     ActionRow(stringResource(R.string.saves), stringResource(R.string.saves_hint), Icons.Filled.Save) { onOpen("saves") }
+    val pad = rememberApp().pad
+    ActionRow(stringResource(R.string.pad_mode_title), stringResource(R.string.pad_mode_hint), Icons.Filled.Gamepad) { pad.start() }
     ActionRow(stringResource(R.string.cast_title), stringResource(R.string.cast_hint), Icons.Filled.Cast) { onOpen("cast") }
     SectionHeader(stringResource(R.string.consoles))
     Platform.entries.forEach { p ->

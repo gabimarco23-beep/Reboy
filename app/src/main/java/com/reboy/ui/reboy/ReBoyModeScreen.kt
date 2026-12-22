@@ -49,6 +49,7 @@ import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Settings
@@ -411,6 +412,8 @@ private fun SideMenu(
             MenuItem(Icons.AutoMirrored.Filled.ViewList, stringResource(R.string.library), current == Tab.LIBRARY) { onSelect(Tab.LIBRARY) }
             MenuItem(Icons.Filled.Settings, stringResource(R.string.settings), current == Tab.SETTINGS) { onSelect(Tab.SETTINGS) }
             MenuItem(Icons.Filled.Person, stringResource(R.string.profiles), false, onClick = onProfiles)
+            val pad = rememberApp().pad
+            MenuItem(Icons.Filled.Gamepad, stringResource(R.string.pad_mode_title), false) { onDismiss(); pad.start() }
             MenuItem(Icons.Filled.Cast, stringResource(R.string.cast_title), false, onClick = onCast)
             Spacer(Modifier.weight(1f))
             MenuItem(Icons.AutoMirrored.Filled.ExitToApp, stringResource(R.string.exit_reboy_mode), false, onClick = onExitMode)

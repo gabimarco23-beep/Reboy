@@ -4,12 +4,17 @@ use crate::platform::Button;
 use crate::settings::Controls;
 use eframe::egui::{self, Key};
 use gilrs::{Axis, Button as Pad, EventType, Gilrs};
+use std::time::{Duration, Instant};
 
 pub struct Input {
     gilrs: Option<Gilrs>,
     /// Boutons de manette appuyés depuis la dernière image, par nom.
     pub pressed: Vec<String>,
     stick: [bool; 4],
+    /// Le téléphone en mode ReboyRemote : boutons enfoncés, et boutons appuyés à l'instant.
+    phone: u32,
+    phone_pressed: Vec<&'static str>,
+    phone_hold: Option<(Button, Instant)>,
 }
 
 const STICK: f32 = 0.5;
@@ -23,7 +28,7 @@ impl Input {
                 None
             }
         };
-        Input { gilrs, pressed: vec![], stick: [false; 4] }
+        Input { gilrs, pressed: vec![], stick: [false; 4], phone: 0, phone_pressed: vec![], phone_hold: None }
     }
 
     pub fn poll(&mut self) {
@@ -50,12 +55,34 @@ impl Input {
         self.stick = now;
     }
 
+    /// Touches venues du téléphone. Dans les menus, A valide, B revient, et la croix gardée appuyée se répète.
+    pub fn set_phone(&mut self, mask: u32, pressed: u32) {
+        self.phone = mask;
+        self.phone_pressed.clear();
+        for (b, name) in PHONE_MENU {
+            if pressed & b.bit() != 0 {
+                self.phone_pressed.push(name);
+                if name.starts_with("DPad") {
+                    self.phone_hold = Some((b, Instant::now() + Duration::from_millis(400)));
+                }
+            }
+        }
+        if let Some((b, next)) = self.phone_hold {
+            if mask & b.bit() == 0 {
+                self.phone_hold = None;
+            } else if Instant::now() >= next {
+                self.phone_hold = Some((b, Instant::now() + Duration::from_millis(110)));
+                self.phone_pressed.extend(PHONE_MENU.iter().find(|(x, _)| *x == b).map(|(_, n)| *n));
+            }
+        }
+    }
+
     pub fn names(&self) -> Vec<String> {
         self.gilrs.iter().flat_map(|g| g.gamepads().map(|(_, p)| p.name().to_string())).collect()
     }
 
     pub fn was_pressed(&self, name: &str) -> bool {
-        self.pressed.iter().any(|p| p == name)
+        self.pressed.iter().any(|p| p == name) || self.phone_pressed.contains(&name)
     }
 
     pub fn is_down(&self, name: &str) -> bool {
@@ -79,7 +106,7 @@ impl Input {
                 mask |= b.bit();
             }
         }
-        without_opposites(mask)
+        without_opposites(mask | self.phone)
     }
 
     /// Ouvre le menu en jeu : bouton central, ou Select + Start.
@@ -109,6 +136,16 @@ impl Input {
         out
     }
 }
+
+/// Dans les menus : noms des boutons de manette équivalents.
+const PHONE_MENU: [(Button, &str); 6] = [
+    (Button::Up, "DPadUp"),
+    (Button::Down, "DPadDown"),
+    (Button::Left, "DPadLeft"),
+    (Button::Right, "DPadRight"),
+    (Button::A, "South"),
+    (Button::B, "East"),
+];
 
 const PADS: [Pad; 17] = [
     Pad::South, Pad::East, Pad::North, Pad::West, Pad::LeftTrigger, Pad::LeftTrigger2, Pad::RightTrigger, Pad::RightTrigger2,
@@ -157,6 +194,20 @@ mod tests {
         let m = Button::Left.bit() | Button::Right.bit() | Button::A.bit();
         assert_eq!(without_opposites(m), Button::A.bit());
         assert_eq!(without_opposites(Button::Up.bit()), Button::Up.bit());
+    }
+
+    #[test]
+    fn phone_moves_in_menus() {
+        let mut i = Input { gilrs: None, pressed: vec![], stick: [false; 4], phone: 0, phone_pressed: vec![], phone_hold: None };
+        i.set_phone(Button::Down.bit(), Button::Down.bit());
+        assert!(i.was_pressed("DPadDown"));
+        i.set_phone(Button::Down.bit(), 0);
+        assert!(!i.was_pressed("DPadDown"), "pas de répétition immédiate");
+        i.phone_hold = Some((Button::Down, Instant::now()));
+        i.set_phone(Button::Down.bit(), 0);
+        assert!(i.was_pressed("DPadDown"), "répétition si la touche reste appuyée");
+        i.set_phone(Button::A.bit(), Button::A.bit());
+        assert!(i.was_pressed("South") && i.phone_hold.is_none());
     }
 
     #[test]

@@ -196,13 +196,18 @@ impl Session {
     }
 
     /// Avance le jeu et dessine. Le contexte OpenGL de la fenêtre doit être actif.
-    pub fn frame(&mut self, gl: &glow::Context, r: &mut Renderer, parts: &[Part], console: &ConsoleSettings, screen: [u32; 2]) {
+    pub fn frame(&mut self, gl: &glow::Context, r: &mut Renderer, parts: &[Part], console: &ConsoleSettings, screen: [u32; 2], phone: Option<&crate::pad::Hub>) {
         use glow::HasContext;
         let window = unsafe { gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING) };
         self.advance(gl, r);
         unsafe { gl.bind_framebuffer(glow::FRAMEBUFFER, window) };
         let mut f = libretro::frame();
         r.upload(gl, &mut f);
+        if let Some((hub, scale)) = phone.and_then(|h| Some((h, h.screen_scale()?))) {
+            if let Some((width, height, pixels)) = r.read_bottom(gl, &f, scale) {
+                hub.show(crate::pad::Shot { width, height, pixels });
+            }
+        }
         r.draw(gl, &f, parts, console.filter, screen);
     }
 

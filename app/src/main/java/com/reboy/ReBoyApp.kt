@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import com.reboy.pad.PadMode
 import com.reboy.sync.SyncManager
 import com.reboy.update.UpdateManager
 import com.reboy.update.UpdateWorker
@@ -29,6 +30,8 @@ class ReBoyApp : Application() {
         private set
     lateinit var sync: SyncManager
         private set
+    lateinit var pad: PadMode
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -41,6 +44,7 @@ class ReBoyApp : Application() {
             saves.ensureFolders()
         }
         sync = SyncManager(this, saves, appScope)
+        pad = PadMode(this, sync)
         bios = BiosManager(this)
         CoverFetcher(this, library, appScope).start()
 

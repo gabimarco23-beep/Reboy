@@ -182,6 +182,8 @@ pub struct Settings {
     pub fast_forward: u32,
     pub fullscreen: bool,
     pub online_covers: bool,
+    /// Mode ReboyRemote : l'écran du bas de la NDS est sur le téléphone, le PC garde celui du haut.
+    pub phone_screen: bool,
     pub controls: Controls,
     pub consoles: BTreeMap<Platform, ConsoleSettings>,
     /// Clé : chemin du jeu.
@@ -196,6 +198,7 @@ impl Default for Settings {
             fast_forward: 3,
             fullscreen: false,
             online_covers: true,
+            phone_screen: true,
             controls: Controls::default(),
             consoles: Platform::ALL.into_iter().map(|p| (p, ConsoleSettings::default())).collect(),
             games: BTreeMap::new(),

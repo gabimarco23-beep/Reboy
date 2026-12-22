@@ -11,9 +11,9 @@ trap 'rm -rf "$tmp"' EXIT
 "$here/test-roms/build.sh" "$tmp/roms"
 export REBOY_HOME="$tmp/home" REBOY_DEBUG=1 LIBGL_ALWAYS_SOFTWARE=1
 
-shot() { # nom, jeu
+shot() { # nom, jeu, nombre d'images (90)
   echo "== $1"
-  xvfb-run -a -s "-screen 0 1280x800x24" timeout 150 "$reboy" --shot "$tmp/roms/$2" "$out/$1.png" 90 2>&1 | grep -v ALSA || true
+  xvfb-run -a -s "-screen 0 1280x800x24" timeout 150 "$reboy" --shot "$tmp/roms/$2" "$out/$1.png" "${3:-90}" 2>&1 | grep -v ALSA || true
   test -s "$out/$1.png"
 }
 expect() { # nom, x, y (de 0 à 100 %), canal qui doit dominer
@@ -23,13 +23,18 @@ expect() { # nom, x, y (de 0 à 100 %), canal qui doit dominer
   echo "$1 ${w}x$h ($2 %, $3 %) : $rgb, attendu : $4"
   awk -v c="$4" '{ v["r"]=$1; v["g"]=$2; v["b"]=$3; for (k in v) if (k != c && v[k] + 40 > v[c]) exit 1 }' <<<"$rgb"
 }
-settings() { mkdir -p "$REBOY_HOME"; echo "{\"consoles\":{\"nds\":{\"resolution\":$1}}}" >"$REBOY_HOME/settings.json"; }
+# Couleurs brutes : la correction d'écran GBA / GBC changerait les teintes attendues
+settings() {
+  mkdir -p "$REBOY_HOME"
+  echo "{\"consoles\":{\"gba\":{\"color_correction\":false},\"gbc\":{\"color_correction\":false},\"nds\":{\"resolution\":$1}}}" >"$REBOY_HOME/settings.json"
+}
 
+settings 1
 shot gba "Test GBA.gba"
 expect gba 50 50 r
-shot gbc "Test GBC.gbc"
+# SameBoy joue d'abord l'animation de démarrage de la console
+shot gbc "Test GBC.gbc" 600
 expect gbc 50 50 r
-settings 1
 shot nds-1x "Test NDS.nds"
 expect nds-1x 14 42 r
 expect nds-1x 88 38 g

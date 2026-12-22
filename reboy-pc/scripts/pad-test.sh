@@ -10,7 +10,7 @@ app="$here/../app/src/main/java/com/reboy"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 json="${ORG_JSON_JAR:-$tmp/json.jar}"
-[ -f "$json" ] || curl -fsSL --retry 3 -o "$json" https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar
+[ -f "$json" ] || "$here/scripts/fetch-json.sh" "$json"
 kotlinc -nowarn -cp "$json" -include-runtime -d "$tmp/test.jar" "$app/sync/SyncProtocol.kt" "$app/pad/PadLink.kt" "$here/test-sync/PadTest.kt"
 "$here/test-roms/build.sh" "$tmp/roms" >/dev/null
 

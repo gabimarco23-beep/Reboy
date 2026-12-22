@@ -196,10 +196,15 @@ class SyncManager(private val app: Application, private val saves: SaveManager, 
 
     // ---------- Détails ----------
 
-    private fun connect(): SyncChannel {
+    private fun connect(): SyncChannel = reach { pc, timeout -> SyncProtocol.connect(pc, phoneId, timeout) }
+
+    /** Liaison du mode ReboyRemote. Bloquant. */
+    fun connectPad(): SecureLink = reach { pc, timeout -> SyncProtocol.connectPad(pc, phoneId, timeout) }
+
+    private fun <T> reach(open: (PairedPc, Int) -> T): T {
         val target = pc ?: error("aucun PC")
         return try {
-            SyncProtocol.connect(target, phoneId)
+            open(target, 800)
         } catch (e: SyncRefused) {
             throw e
         } catch (e: java.io.IOException) {
@@ -207,7 +212,7 @@ class SyncManager(private val app: Application, private val saves: SaveManager, 
             val found = SyncProtocol.discover(wanted = target.id).firstOrNull { it.id == target.id } ?: throw e
             val moved = target.copy(name = found.name, host = found.host, port = found.port)
             pc = moved
-            SyncProtocol.connect(moved, phoneId, timeoutMs = 2_000)
+            open(moved, 2_000)
         }
     }
 

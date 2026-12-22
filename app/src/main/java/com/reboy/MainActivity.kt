@@ -19,6 +19,7 @@ import com.reboy.ui.cast.CastControllerScreen
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.reboy.ui.navigation.ReBoyNavHost
+import com.reboy.ui.pad.PadModeScreen
 import com.reboy.ui.theme.ReBoyTheme
 
 class MainActivity : AppCompatActivity() {
@@ -40,6 +41,9 @@ class MainActivity : AppCompatActivity() {
                 // Diffusion sur le PC : l'appli s'affiche là-bas, le téléphone devient la manette
                 val casting by ReBoyCast.active.collectAsState()
                 if (casting) CastControllerScreen() else ReBoyNavHost()
+                // Mode ReboyRemote : manette de ReBoy PC, par-dessus l'interface qu'on retrouve en sortant
+                val padMode by (application as ReBoyApp).pad.active.collectAsState()
+                if (padMode) PadModeScreen()
             }
         }
     }

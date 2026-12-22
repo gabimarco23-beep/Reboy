@@ -82,7 +82,11 @@ GPL-3.0. Le code est ouvert : chacun peut le modifier à sa guise. melonDS étan
 
 Le dossier [`reboy-pc/`](reboy-pc/README.md) contient l'émulateur pour ordinateur, en Rust : ici, c'est le PC qui fait tourner les jeux.
 
-## Mode ReBoy Remote (écran sur le PC)
+## Mode ReboyRemote (manette de ReBoy PC)
+
+*Paramètres > Mode ReboyRemote* : ReBoy PC fait tourner le jeu, le téléphone devient une manette personnalisable et, pour la NDS, l'écran tactile du bas. Marche en Wi-Fi ou avec le partage de connexion USB, une fois le PC associé.
+
+## Ancien mode ReBoy Remote (le téléphone diffuse sur le PC)
 
 Le jeu continue de tourner sur le téléphone, mais son image et son son s'affichent sur le PC :
 

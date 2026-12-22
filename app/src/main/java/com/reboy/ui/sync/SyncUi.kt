@@ -97,7 +97,7 @@ private fun statusText(s: SyncStatus): String = when (s.phase) {
 
 /** Associer un PC : le choisir dans la liste (ou taper son adresse), puis taper le code qu'il affiche. */
 @Composable
-private fun PairDialog(onClose: () -> Unit) {
+fun PairDialog(onClose: () -> Unit) {
     val sync = rememberApp().sync
     val scope = rememberCoroutineScope()
     var search by remember { mutableIntStateOf(0) }

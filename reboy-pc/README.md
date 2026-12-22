@@ -18,6 +18,7 @@ En jeu : Échap = menu, Tab = avance rapide, F5 / F8 = sauvegarde rapide / charg
 |---|---|
 | `libretro.rs` | charge les moteurs (`cores/*.dll`) et leur répond |
 | `sync.rs` | sauvegardes partagées avec le téléphone (voir `docs/sync-protocol.md`) |
+| `pad.rs` | mode ReboyRemote : touches du téléphone et écran du bas NDS |
 | `session.rs` | partie en cours : rythme, sauvegardes, réglages traduits pour les moteurs |
 | `video.rs` | disposition des écrans et filtres OpenGL |
 | `audio.rs`, `input.rs` | son, clavier et manettes |

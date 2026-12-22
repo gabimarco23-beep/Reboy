@@ -4,6 +4,7 @@ use crate::covers::Covers;
 use crate::input::{self, Input};
 use crate::library::{self, Game};
 use crate::libretro;
+use crate::pad;
 use crate::platform::{Button, Platform};
 use crate::saves::SavePaths;
 use crate::session::{self, Command, Session, SLOTS};
@@ -91,6 +92,8 @@ pub struct App {
     profile_edit: String,
     focus_first: bool,
     sync: SaveSync,
+    /// Touches reçues du téléphone pour cette image.
+    phone: pad::Pad,
 }
 
 fn lock(s: &Mutex<Stage>) -> MutexGuard<'_, Stage> {
@@ -121,6 +124,10 @@ impl App {
         }
         let ctx = cc.egui_ctx.clone();
         let sync = SaveSync::new(&root, move || ctx.request_repaint());
+        // Tests automatiques : code d'association connu d'avance (scripts/pad-test.sh)
+        if let Ok(code) = std::env::var("REBOY_TEST_CODE") {
+            sync.pair_with(code);
+        }
         let mut app = App {
             games: library::scan(&settings),
             covers: Covers::new(&root, &cc.egui_ctx),
@@ -140,6 +147,7 @@ impl App {
             profile_edit: settings.profile.clone(),
             focus_first: true,
             sync,
+            phone: Default::default(),
             root,
             settings,
         };
@@ -254,7 +262,7 @@ impl App {
                     }
                 }
                 ui.label(RichText::new(&self.settings.profile).color(MUTED));
-                if let Some(n) = self.input.names().first() {
+                if let Some(n) = self.sync.pad().connected().or(self.input.names().first().cloned()) {
                     ui.label(RichText::new(format!("Manette : {n}")).small().color(MUTED));
                 }
             });
@@ -445,8 +453,8 @@ impl App {
 
     /// Sauvegardes partagées avec le téléphone.
     fn phone_tab(&mut self, ui: &mut Ui) {
-        ui.label("Tes sauvegardes GBA, GBC et NDS passent du téléphone au PC, et du PC au téléphone, quand les deux sont sur le même réseau.");
-        ui.label(RichText::new("Le jeu doit avoir le même nom de fichier et le même nom de profil des deux côtés.").small().color(MUTED));
+        ui.label("Une fois associé, le téléphone partage ses sauvegardes GBA, GBC et NDS avec ce PC, et peut servir de manette (mode ReboyRemote).");
+        ui.label(RichText::new("Les deux doivent être sur le même réseau. Pour les sauvegardes, le jeu doit avoir le même nom de fichier et de profil des deux côtés.").small().color(MUTED));
         ui.add_space(12.0);
         if let Some((code, left)) = self.sync.pairing() {
             ui.label("Sur le téléphone : Paramètres, Sauvegardes, « Associer un PC », puis tape ce code :");
@@ -469,6 +477,15 @@ impl App {
             ui.label(RichText::new(e).color(WHITE));
         }
         ui.add_space(16.0);
+        if w::toggle(ui, "Écran du bas NDS sur le téléphone", &mut self.settings.phone_screen) {
+            self.changed();
+        }
+        let pad = self.sync.pad().connected();
+        ui.label(RichText::new(match &pad {
+            Some(n) => format!("{n} sert de manette en ce moment."),
+            None => "Pour jouer avec le téléphone comme manette, ouvre « Mode ReboyRemote » dans ReBoy sur le téléphone.".into(),
+        }).small().color(MUTED));
+        ui.add_space(12.0);
         for p in self.sync.phones() {
             w::row(ui, &p.name, |ui| {
                 ui.label(RichText::new(match p.seen.map(|t| t.as_secs()) {
@@ -619,12 +636,13 @@ impl App {
             return;
         };
         let console = self.settings.console(platform).clone();
-        let parts = video::layout(platform, area, &console);
-        self.game_input(&ctx, &parts);
+        let on_phone = platform == Platform::Nds && self.settings.phone_screen && self.sync.pad().connected().is_some();
+        let parts = if on_phone { video::top_only(area, console.scale) } else { video::layout(platform, area, &console) };
+        self.game_input(&ctx, platform, &parts);
         if self.view != View::Game {
             return;
         }
-        self.draw_stage(ui, area, parts, console);
+        self.draw_stage(ui, area, parts, console, on_phone);
         if self.turbo_on(&ctx) && self.menu.is_none() {
             ui.painter().text(area.right_top() + vec2(-14.0, 12.0), Align2::RIGHT_TOP, format!("{}×", self.settings.fast_forward), w::mono(18.0), WHITE);
         }
@@ -638,10 +656,14 @@ impl App {
         self.turbo || ctx.input(|i| i.key_down(Key::Tab)) || self.input.is_down("RightTrigger2")
     }
 
-    fn game_input(&mut self, ctx: &egui::Context, parts: &[Part]) {
+    fn game_input(&mut self, ctx: &egui::Context, platform: Platform, parts: &[Part]) {
         let key = |k| ctx.input(|i| i.key_pressed(k));
         let back = self.menu.is_some() && self.input.was_pressed("East");
-        if key(Key::Escape) || self.input.menu_pressed() || back {
+        let asked = |c| self.phone.commands.contains(&c);
+        if asked(pad::Command::Turbo) {
+            self.turbo = !self.turbo;
+        }
+        if key(Key::Escape) || self.input.menu_pressed() || asked(pad::Command::Menu) || back {
             match self.menu {
                 None => self.open_menu(ctx),
                 Some(MenuPage::Settings) => self.menu = Some(MenuPage::Main),
@@ -660,7 +682,9 @@ impl App {
         let playing = self.menu.is_none();
         libretro::set_buttons(if playing { self.input.mask(ctx, &self.settings.controls) } else { 0 });
         let touch = ctx.input(|i| i.pointer.primary_down().then(|| i.pointer.interact_pos()).flatten()).filter(|_| playing);
-        libretro::set_touch(touch.and_then(|pos| {
+        // Écran du bas touché sur le téléphone, sinon à la souris
+        let phone = self.phone.touch.filter(|_| playing && platform == Platform::Nds).map(|(x, y)| (x, 0.5 + y * 0.5));
+        libretro::set_touch(phone.or_else(|| touch.and_then(|pos| {
             // L'écran incrusté passe devant : on cherche en partant du dernier dessiné.
             let p = parts.iter().rev().find(|p| p.dst.contains(pos))?;
             if !p.touch {
@@ -668,7 +692,7 @@ impl App {
             }
             let t = (pos - p.dst.min) / p.dst.size();
             Some((p.src.min.x + t.x * p.src.width(), p.src.min.y + t.y * p.src.height()))
-        }));
+        })));
         let turbo = self.turbo_on(ctx);
         let mut stage = lock(&self.stage);
         let mut fatal = false;
@@ -697,15 +721,16 @@ impl App {
         self.command(Command::Screenshot(path));
     }
 
-    fn draw_stage(&self, ui: &Ui, rect: Rect, parts: Vec<Part>, console: crate::settings::ConsoleSettings) {
+    fn draw_stage(&self, ui: &Ui, rect: Rect, parts: Vec<Part>, console: crate::settings::ConsoleSettings, on_phone: bool) {
         let stage = self.stage.clone();
+        let phone = on_phone.then(|| self.sync.clone());
         let draw = move |info: egui::PaintCallbackInfo, painter: &egui_glow::Painter| {
             let k = info.pixels_per_point;
             let parts: Vec<Part> = parts.iter().map(|p| Part { dst: Rect::from_min_max((p.dst.min.to_vec2() * k).to_pos2(), (p.dst.max.to_vec2() * k).to_pos2()), ..*p }).collect();
             let mut stage = lock(&stage);
             let Stage { session, renderer, .. } = &mut *stage;
             if let Some(s) = session {
-                s.frame(painter.gl(), renderer, &parts, &console, info.screen_size_px);
+                s.frame(painter.gl(), renderer, &parts, &console, info.screen_size_px, phone.as_ref().map(|s| s.pad()));
             }
         };
         ui.painter().add(egui::PaintCallback { rect, callback: Arc::new(egui_glow::CallbackFn::new(draw)) });
@@ -885,6 +910,8 @@ impl App {
 impl eframe::App for App {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.input.poll();
+        self.phone = self.sync.pad().take();
+        self.input.set_phone(self.phone.mask, self.phone.pressed);
         if (self.view != View::Game || self.menu.is_some()) && self.waiting.is_none() {
             raw.events.extend(self.input.navigation());
         }
@@ -923,10 +950,14 @@ impl eframe::App for App {
                 }
             });
             // Les manettes n'envoient pas d'événement à la fenêtre : on les relit régulièrement.
-            ctx.request_repaint_after(Duration::from_millis(if self.input.names().is_empty() { 1000 } else { 16 }));
+            ctx.request_repaint_after(Duration::from_millis(if self.input.names().is_empty() && self.phone.mask == 0 { 1000 } else { 16 }));
         }
         self.sync_events();
         self.overlays(&ctx);
+        self.sync.pad().set_status(match &lock(&self.stage).session {
+            Some(s) if self.view == View::Game => pad::Status { platform: Some(s.game.platform), menu: self.menu.is_some(), turbo: self.turbo, title: s.game.title.clone() },
+            _ => Default::default(),
+        });
         // La partie n'est vraiment finie qu'une fois sa dernière sauvegarde écrite
         self.sync.set_running(lock(&self.stage).session.as_ref().map(|s| s.paths.sav()).as_deref());
 

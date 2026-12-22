@@ -127,17 +127,23 @@ object SyncProtocol {
 
     // ---------- Échange ----------
 
-    /** Ouvre un échange chiffré avec le PC associé. Bloquant. */
-    fun connect(pc: PairedPc, phoneId: String, timeoutMs: Int = 800): SyncChannel {
+    /** Échange de sauvegardes. */
+    fun connect(pc: PairedPc, phoneId: String, timeoutMs: Int = 800) = SyncChannel(open(pc, phoneId, 2, timeoutMs))
+
+    /** Mode ReboyRemote : le téléphone devient la manette du PC. */
+    fun connectPad(pc: PairedPc, phoneId: String, timeoutMs: Int = 800): SecureLink = open(pc, phoneId, 3, timeoutMs)
+
+    /** Ouvre une liaison chiffrée avec le PC associé. Bloquant. */
+    private fun open(pc: PairedPc, phoneId: String, type: Byte, timeoutMs: Int): SecureLink {
         val s = open(pc.host, pc.port, timeoutMs)
         try {
             val mine = randomBytes(16)
-            s.getOutputStream().write(MAGIC + byteArrayOf(2) + phoneId.unhex() + mine)
+            s.getOutputStream().write(MAGIC + byteArrayOf(type) + phoneId.unhex() + mine)
             val input = DataInputStream(s.getInputStream())
             input.readStatus()
             val theirs = input.bytes(16)
             val key = pc.key.unhex()
-            return SyncChannel(s, input, send = mac(key, "c2s".toByteArray(), mine, theirs), receive = mac(key, "s2c".toByteArray(), mine, theirs))
+            return SecureLink(s, input, send = mac(key, "c2s".toByteArray(), mine, theirs), receive = mac(key, "s2c".toByteArray(), mine, theirs))
         } catch (e: Throwable) {
             s.close()
             throw e
@@ -181,34 +187,33 @@ object SyncProtocol {
     }
 }
 
-/** Échange chiffré (AES-256-GCM) : chaque message est numéroté, donc ni modifiable ni rejouable. */
-class SyncChannel(private val socket: Socket, private val input: DataInputStream, send: ByteArray, receive: ByteArray) : Closeable {
+/**
+ * Liaison chiffrée (AES-256-GCM) : chaque message est numéroté, donc ni modifiable ni rejouable.
+ * Un fil peut envoyer pendant qu'un autre reçoit.
+ */
+class SecureLink(private val socket: Socket, private val input: DataInputStream, send: ByteArray, receive: ByteArray) : Closeable {
     private val sendKey = SecretKeySpec(send, "AES")
     private val receiveKey = SecretKeySpec(receive, "AES")
     private var sent = 0L
     private var received = 0L
 
-    /** Réponse du PC : l'en-tête et, pour « get », le contenu de la sauvegarde. */
-    class Answer(val head: JSONObject, val body: ByteArray) {
-        val error: String? get() = head.optString("error").ifEmpty { null }
+    @Synchronized
+    fun send(message: ByteArray) {
+        val data = cipher(Cipher.ENCRYPT_MODE, sendKey, sent++).doFinal(message)
+        socket.getOutputStream().write(le32(data.size) + data)
     }
 
-    fun ask(head: JSONObject, body: ByteArray = ByteArray(0)): Answer {
-        val h = head.toString().toByteArray()
-        val data = cipher(Cipher.ENCRYPT_MODE, sendKey, sent++).doFinal(le32(h.size) + h + body)
-        socket.getOutputStream().write(le32(data.size) + data)
-
+    fun receive(): ByteArray {
         val size = input.bytes(4).le32()
-        if (size !in 20..MAX_FRAME) throw IOException("taille")
-        val plain = try {
+        if (size !in 16..MAX_FRAME) throw IOException("taille")
+        return try {
             cipher(Cipher.DECRYPT_MODE, receiveKey, received++).doFinal(input.bytes(size))
         } catch (e: java.security.GeneralSecurityException) {
             throw IOException("message altéré", e)
         }
-        val n = plain.le32()
-        if (n < 0 || n > plain.size - 4) throw IOException("message")
-        return Answer(JSONObject(String(plain, 4, n, Charsets.UTF_8)), plain.copyOfRange(4 + n, plain.size))
     }
+
+    fun setTimeout(ms: Int) { socket.soTimeout = ms }
 
     private fun cipher(mode: Int, key: SecretKeySpec, count: Long): Cipher {
         val nonce = ByteArray(12)
@@ -220,6 +225,24 @@ class SyncChannel(private val socket: Socket, private val input: DataInputStream
 
     private companion object {
         const val MAX_FRAME = 16 * 1024 * 1024 + 64 * 1024
+    }
+}
+
+/** Demandes de synchronisation : un en-tête JSON et, si besoin, le contenu d'une sauvegarde. */
+class SyncChannel(private val link: SecureLink) : Closeable by link {
+    /** Réponse du PC : l'en-tête et, pour « get », le contenu de la sauvegarde. */
+    class Answer(val head: JSONObject, val body: ByteArray) {
+        val error: String? get() = head.optString("error").ifEmpty { null }
+    }
+
+    fun ask(head: JSONObject, body: ByteArray = ByteArray(0)): Answer {
+        val h = head.toString().toByteArray()
+        link.send(le32(h.size) + h + body)
+        val plain = link.receive()
+        if (plain.size < 4) throw IOException("message")
+        val n = plain.le32()
+        if (n < 0 || n > plain.size - 4) throw IOException("message")
+        return Answer(JSONObject(String(plain, 4, n, Charsets.UTF_8)), plain.copyOfRange(4 + n, plain.size))
     }
 }
 

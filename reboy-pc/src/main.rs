@@ -13,6 +13,7 @@ mod covers;
 mod input;
 mod library;
 mod libretro;
+mod pad;
 mod platform;
 mod saves;
 mod session;

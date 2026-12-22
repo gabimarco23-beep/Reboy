@@ -5,6 +5,7 @@ on:
     paths:
       - "reboy-pc/**"
       - "app/src/main/java/com/reboy/sync/**"
+      - "app/src/main/java/com/reboy/pad/**"
       - ".github/workflows/reboy-pc.yml"
   workflow_dispatch:
 
@@ -42,6 +43,10 @@ jobs:
         run: scripts/sync-test.sh target/release/reboy
       - name: Jeux de test
         run: scripts/smoke-test.sh target/release/reboy captures
+      - name: Mode ReboyRemote (manette du téléphone contre programme du PC)
+        env:
+          LC_ALL: C.UTF-8
+        run: scripts/pad-test.sh target/release/reboy captures
       - uses: actions/upload-artifact@v4
         if: always()
         with:

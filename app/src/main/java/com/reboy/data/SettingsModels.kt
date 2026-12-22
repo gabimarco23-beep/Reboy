@@ -144,6 +144,16 @@ data class GeneralSettings(
  */
 data class PadPlacement(val dx: Float = 0f, val dy: Float = 0f, val scale: Float = 1f)
 
+private fun padLayoutToJson(layout: Map<String, PadPlacement>) = JSONObject().apply {
+    layout.forEach { (k, v) -> put(k, org.json.JSONArray(listOf(v.dx.toDouble(), v.dy.toDouble(), v.scale.toDouble()))) }
+}
+
+private fun padLayoutFromJson(l: JSONObject?): Map<String, PadPlacement> =
+    l?.keys()?.asSequence()?.mapNotNull { k ->
+        val a = l.optJSONArray(k) ?: return@mapNotNull null
+        k to PadPlacement(a.optDouble(0, 0.0).toFloat(), a.optDouble(1, 0.0).toFloat(), a.optDouble(2, 1.0).toFloat())
+    }?.toMap().orEmpty()
+
 /** Réglages propres à une console (GBA, GBC ou NDS). */
 data class ConsoleSettings(
     val scale: ScaleMode = ScaleMode.FIT,
@@ -169,6 +179,8 @@ data class ConsoleSettings(
     val padSize: Int = 100,
     val padSkin: PadSkin = PadSkin.AZAHAR,
     val padLayout: Map<String, PadPlacement> = emptyMap(),
+    /** Disposition du mode ReboyRemote, où l'écran du bas prend le milieu. */
+    val remotePadLayout: Map<String, PadPlacement> = emptyMap(),
     // ---- Nintendo 3DS (Azahar) ----
     val n3dsGraphicsApi: N3dsGraphicsApi = N3dsGraphicsApi.OPENGL,
     /** Identifiant du pilote Turnip importé (null = pilote Vulkan système Android). */
@@ -204,9 +216,7 @@ data class ConsoleSettings(
         put("volume", volume); put("biosMode", biosMode.name)
         put("customBiosName", customBiosName ?: JSONObject.NULL)
         put("keyMap", keyMapToJson(keyMap)); put("padOpacity", padOpacity); put("padSize", padSize); put("padSkin", padSkin.name)
-        put("padLayout", JSONObject().apply {
-            padLayout.forEach { (k, v) -> put(k, org.json.JSONArray(listOf(v.dx.toDouble(), v.dy.toDouble(), v.scale.toDouble()))) }
-        })
+        put("padLayout", padLayoutToJson(padLayout)); put("remotePadLayout", padLayoutToJson(remotePadLayout))
         put("n3dsGraphicsApi", n3dsGraphicsApi.name)
         put("n3dsCustomDriverId", n3dsCustomDriverId ?: JSONObject.NULL)
         put("n3dsResolutionFactor", n3dsResolutionFactor)
@@ -260,12 +270,8 @@ data class ConsoleSettings(
                     padOpacity = o.optInt("padOpacity", d.padOpacity),
                     padSize = o.optInt("padSize", d.padSize),
                     padSkin = enumOr(o.optString("padSkin"), d.padSkin),
-                    padLayout = o.optJSONObject("padLayout")?.let { l ->
-                        l.keys().asSequence().mapNotNull { k ->
-                            val a = l.optJSONArray(k) ?: return@mapNotNull null
-                            k to PadPlacement(a.optDouble(0, 0.0).toFloat(), a.optDouble(1, 0.0).toFloat(), a.optDouble(2, 1.0).toFloat())
-                        }.toMap()
-                    } ?: emptyMap(),
+                    padLayout = padLayoutFromJson(o.optJSONObject("padLayout")),
+                    remotePadLayout = padLayoutFromJson(o.optJSONObject("remotePadLayout")),
                     n3dsGraphicsApi = enumOr(o.optString("n3dsGraphicsApi"), d.n3dsGraphicsApi),
                     n3dsCustomDriverId = o.optStringOrNull("n3dsCustomDriverId"),
                     n3dsResolutionFactor = o.optInt("n3dsResolutionFactor", d.n3dsResolutionFactor).coerceIn(1, 4),

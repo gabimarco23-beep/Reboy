@@ -84,6 +84,7 @@ struct Inner {
     state: Mutex<State>,
     /// Sauvegarde du jeu ouvert (« gba/Jeu - Profil.sav »). Gardé verrouillé pendant chaque écriture.
     running: Mutex<Option<String>>,
+    pad: crate::pad::Hub,
     connections: AtomicUsize,
     wake: Box<dyn Fn() + Send + Sync>,
 }
@@ -111,6 +112,7 @@ impl SaveSync {
             root: root.to_path_buf(),
             state: Mutex::new(State { store, pairing: None, events: vec![], listening: false, error: None, seen: Default::default() }),
             running: Mutex::new(None),
+            pad: Default::default(),
             connections: AtomicUsize::new(0),
             wake: Box::new(wake),
         }));
@@ -137,6 +139,11 @@ impl SaveSync {
             }
             Err(e) => st.error = Some(format!("Le port {PORT} est déjà pris. Ferme l'autre fenêtre de ReBoy, puis réessaie. ({e})")),
         }
+    }
+
+    /// Le téléphone quand il sert de manette.
+    pub fn pad(&self) -> &crate::pad::Hub {
+        &self.0.pad
     }
 
     /// Ouvre l'association : le code est à taper sur le téléphone.
@@ -248,6 +255,7 @@ impl Inner {
         match head[4] {
             1 => self.pair(s),
             2 => self.session(s),
+            3 => self.remote(s),
             _ => Err(bad("type")),
         }
     }
@@ -316,27 +324,43 @@ impl Inner {
 
     // ---------- Échange ----------
 
-    fn session(&self, mut s: TcpStream) -> io::Result<()> {
+    /// Reconnaît un téléphone associé et chiffre la suite. `None` : inconnu, il en est averti.
+    fn open(&self, mut s: TcpStream) -> io::Result<Option<(Device, Sender, Receiver)>> {
         let id: Id = read(&mut s)?;
         let theirs: Id = read(&mut s)?;
         let id = hex(&id);
         let device = lock(&self.state).store.devices.iter().find(|d| d.id == id).cloned();
         let Some((device, key)) = device.and_then(|d| Some((d.clone(), unhex::<32>(&d.key)?))) else {
-            return s.write_all(&[UNKNOWN_DEVICE]);
+            return s.write_all(&[UNKNOWN_DEVICE]).map(|_| None);
         };
         let mine: Id = random();
         s.write_all(&[&[OK][..], &mine].concat())?;
-        let mut ch = Channel {
-            stream: s,
-            send: Cipher::new(&mac(&key, &[b"s2c", &theirs, &mine])),
-            recv: Cipher::new(&mac(&key, &[b"c2s", &theirs, &mine])),
-        };
+        let tx = Sender { stream: s.try_clone()?, cipher: Cipher::new(&mac(&key, &[b"s2c", &theirs, &mine])) };
+        let rx = Receiver { stream: s, cipher: Cipher::new(&mac(&key, &[b"c2s", &theirs, &mine])) };
+        Ok(Some((device, tx, rx)))
+    }
+
+    fn is_paired(&self, id: &str) -> bool {
+        lock(&self.state).store.devices.iter().any(|d| d.id == id)
+    }
+
+    /// Mode ReboyRemote : le téléphone devient la manette.
+    fn remote(&self, s: TcpStream) -> io::Result<()> {
+        let Some((device, tx, rx)) = self.open(s)? else { return Ok(()) };
+        // Le téléphone donne signe de vie chaque seconde : au-delà, ses touches sont relâchées
+        rx.stream.set_read_timeout(Some(Duration::from_secs(4)))?;
+        self.pad.serve(&device.name, tx, rx, &*self.wake, &|| self.is_paired(&device.id))
+    }
+
+    fn session(&self, s: TcpStream) -> io::Result<()> {
+        let Some((device, mut tx, mut rx)) = self.open(s)? else { return Ok(()) };
+        let id = &device.id;
         loop {
-            let (ask, body) = ch.receive()?;
+            let (ask, body) = parse(rx.receive()?)?;
             // Dissocié pendant l'échange : on s'arrête là
             {
                 let mut st = lock(&self.state);
-                if !st.store.devices.iter().any(|d| d.id == id) {
+                if !st.store.devices.iter().any(|d| d.id == *id) {
                     return Ok(());
                 }
                 st.seen.insert(id.clone(), Instant::now());
@@ -345,7 +369,8 @@ impl Inner {
                 Ok(a) => a,
                 Err(e) => (json!({ "error": e }), vec![]),
             };
-            ch.send(&answer, &data)?;
+            let head = answer.to_string();
+            tx.send(&[&(head.len() as u32).to_le_bytes()[..], head.as_bytes(), &data].concat())?;
         }
     }
 
@@ -471,25 +496,28 @@ impl Cipher {
     }
 }
 
-struct Channel {
+pub(crate) struct Sender {
     stream: TcpStream,
-    send: Cipher,
-    recv: Cipher,
+    cipher: Cipher,
 }
 
-impl Channel {
-    fn send(&mut self, head: &Value, body: &[u8]) -> io::Result<()> {
-        let head = head.to_string();
-        let mut data = (head.len() as u32).to_le_bytes().to_vec();
-        data.extend(head.as_bytes());
-        data.extend(body);
-        let nonce = self.send.nonce();
-        self.send.key.seal_in_place_append_tag(nonce, Aad::empty(), &mut data).map_err(|_| bad("chiffrement"))?;
-        self.stream.write_all(&(data.len() as u32).to_le_bytes())?;
+impl Sender {
+    pub fn send(&mut self, message: &[u8]) -> io::Result<()> {
+        let mut data = message.to_vec();
+        let nonce = self.cipher.nonce();
+        self.cipher.key.seal_in_place_append_tag(nonce, Aad::empty(), &mut data).map_err(|_| bad("chiffrement"))?;
+        data.splice(..0, (data.len() as u32).to_le_bytes());
         self.stream.write_all(&data)
     }
+}
 
-    fn receive(&mut self) -> io::Result<(Value, Vec<u8>)> {
+pub(crate) struct Receiver {
+    stream: TcpStream,
+    cipher: Cipher,
+}
+
+impl Receiver {
+    pub fn receive(&mut self) -> io::Result<Vec<u8>> {
         let len = u32::from_le_bytes(read(&mut self.stream)?) as usize;
         if len > MAX_FRAME {
             return Err(bad("taille"));
@@ -500,15 +528,25 @@ impl Channel {
         if data.len() != len {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        let nonce = self.recv.nonce();
-        let plain = self.recv.key.open_in_place(nonce, Aad::empty(), &mut data).map_err(|_| bad("message altéré"))?;
-        let (n, rest) = plain.split_first_chunk::<4>().ok_or_else(|| bad("message"))?;
-        let n = u32::from_le_bytes(*n) as usize;
-        if n > rest.len() {
-            return Err(bad("message"));
-        }
-        Ok((serde_json::from_slice(&rest[..n])?, rest[n..].to_vec()))
+        let nonce = self.cipher.nonce();
+        let n = self.cipher.key.open_in_place(nonce, Aad::empty(), &mut data).map_err(|_| bad("message altéré"))?.len();
+        data.truncate(n);
+        Ok(data)
     }
+
+    pub fn close(&self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// Demande de synchronisation : taille du JSON, JSON, contenu.
+fn parse(m: Vec<u8>) -> io::Result<(Value, Vec<u8>)> {
+    let (n, rest) = m.split_first_chunk::<4>().ok_or_else(|| bad("message"))?;
+    let n = u32::from_le_bytes(*n) as usize;
+    if n > rest.len() {
+        return Err(bad("message"));
+    }
+    Ok((serde_json::from_slice(&rest[..n])?, rest[n..].to_vec()))
 }
 
 fn bad(what: &str) -> io::Error {

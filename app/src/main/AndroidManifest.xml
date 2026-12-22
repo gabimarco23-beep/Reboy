@@ -18,6 +18,8 @@
 
     <!-- ReBoy Remote : image et son du jeu envoyés au PC (Wi-Fi, câble USB, Bluetooth) -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Mode ReboyRemote : garde le Wi-Fi réactif (WifiLock) -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />

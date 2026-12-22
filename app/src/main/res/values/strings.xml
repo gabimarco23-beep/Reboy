@@ -289,7 +289,7 @@
     <string name="update_installed_version">Version installée</string>
 
     <!-- ReBoy sur le PC (diffusion de toute l'interface) -->
-    <string name="cast_title">ReBoy sur le PC</string>
+    <string name="cast_title">Diffusion sur le PC (ancien mode)</string>
     <string name="cast_hint">Toute l\'interface sur l\'écran du PC, le téléphone devient la manette</string>
     <string name="cast_intro">Tout ReBoy s\'affiche sur le PC : l\'accueil, la bibliothèque, les paramètres et les jeux. Le téléphone devient la manette pour naviguer (croix pour se déplacer, A pour valider, B pour revenir), puis pour jouer. En DS, l\'écran tactile du bas reste sur le téléphone.</string>
     <string name="cast_on">ReBoy s\'affiche sur %1$s</string>
@@ -446,4 +446,16 @@ Le bouton menu en haut ouvre le menu du jeu.</string>
     <string name="sync_keep_pc">Celle du PC</string>
     <string name="sync_received_one">Sauvegarde reçue du PC : %1$s</string>
     <string name="sync_received_many">%1$d sauvegardes reçues du PC</string>
+
+    <!-- Mode ReboyRemote : manette de ReBoy PC -->
+    <string name="pad_mode_title">Mode ReboyRemote</string>
+    <string name="pad_mode_hint">ReBoy PC fait tourner le jeu, le téléphone est la manette et l\'écran du bas de la DS</string>
+    <string name="pad_searching">Connexion au PC…</string>
+    <string name="pad_not_found">%1$s ne répond pas. Ouvre ReBoy dessus, sur le même réseau que le téléphone. La connexion reprendra toute seule.</string>
+    <string name="pad_forgotten">Ce PC ne reconnaît plus ce téléphone.</string>
+    <string name="pad_hint_menu">Connecté.\nCroix : se déplacer sur le PC\nA : valider · B : revenir</string>
+    <string name="pad_hint_game">%1$s\nLe jeu est sur l\'écran du PC.</string>
+    <string name="pad_back_again">Encore une fois pour quitter le mode ReboyRemote</string>
+    <string name="pad_customize">Personnaliser la manette</string>
+    <string name="pad_quit">Quitter le mode ReboyRemote</string>
 </resources>

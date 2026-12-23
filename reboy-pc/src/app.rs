@@ -117,6 +117,10 @@ pub struct App {
     sync: SaveSync,
     /// Touches reçues du téléphone pour cette image.
     phone: pad::Pad,
+    /// Doigt posé sur les menus depuis le téléphone.
+    phone_finger: Option<egui::Pos2>,
+    window_sent: Instant,
+    kept_awake: Option<Instant>,
 }
 
 fn lock(s: &Mutex<Stage>) -> MutexGuard<'_, Stage> {
@@ -177,6 +181,9 @@ impl App {
             focus_first: true,
             sync,
             phone: Default::default(),
+            phone_finger: None,
+            window_sent: Instant::now(),
+            kept_awake: None,
             ctx: cc.egui_ctx.clone(),
             root,
             settings,
@@ -205,7 +212,7 @@ impl App {
 
     fn play(&mut self, game: &Game) {
         let paths = SavePaths::new(&self.root, game, &self.settings.profile);
-        if self.shot.is_none() && !paths.saved_at().is_none() {
+        if self.shot.is_none() && paths.saved_at().is_none() {
             let names = paths.other_profiles(game, &self.settings.profile);
             if !names.is_empty() {
                 self.view = View::Home;
@@ -651,7 +658,9 @@ impl App {
             return;
         };
         let console = self.settings.console(platform).clone();
-        let on_phone = platform == Platform::Nds && self.settings.phone_screen && self.sync.pad().connected().is_some();
+        let full = self.sync.pad().full();
+        // Seulement l'écran du bas sur le téléphone : celui du haut prend toute la fenêtre
+        let on_phone = platform == Platform::Nds && self.settings.phone_screen && !full && self.sync.pad().connected().is_some();
         let parts = if on_phone { video::top_only(area, console.scale) } else {
             // Un jeu RPG Maker choisit la taille de son image
             let f = libretro::frame();
@@ -663,7 +672,7 @@ impl App {
         if self.view != View::Game {
             return;
         }
-        self.draw_stage(ui, area, parts, console, on_phone);
+        self.draw_stage(ui, area, parts, console, on_phone || full);
         if self.turbo_on(&ctx) && self.menu.is_none() {
             ui.painter().text(area.right_top() + vec2(-14.0, 12.0), Align2::RIGHT_TOP, format!("{}×", self.settings.fast_forward), w::mono(18.0), WHITE);
         }
@@ -718,7 +727,11 @@ impl App {
         libretro::set_keys(keys);
         let touch = ctx.input(|i| i.pointer.primary_down().then(|| i.pointer.interact_pos()).flatten()).filter(|_| playing);
         // Écran du bas touché sur le téléphone, sinon à la souris
-        let phone = self.phone.touch.filter(|_| playing && platform == Platform::Nds).map(|(x, y)| (x, 0.5 + y * 0.5));
+        let phone = self.phone.touch.filter(|_| playing).and_then(|(x, y)| match platform {
+            Platform::Nds => Some((x, 0.5 + y * 0.5)),
+            Platform::Rpgm => Some((x, y)),
+            _ => None,
+        });
         libretro::set_touch(phone.or_else(|| touch.and_then(|pos| {
             // L'écran incrusté passe devant : on cherche en partant du dernier dessiné.
             let p = parts.iter().rev().find(|p| p.dst.contains(pos))?;
@@ -949,13 +962,68 @@ impl App {
     }
 }
 
+/// Jeu entièrement sur le téléphone : il voit aussi les menus de ReBoy, et y touche comme à la souris.
+impl App {
+    fn phone_pointer(&mut self, raw: &mut egui::RawInput) {
+        let touch = if self.sync.pad().full() { self.phone.touch } else { None };
+        let size = raw.screen_rect.unwrap_or_else(|| self.ctx.content_rect()).size();
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let now = touch.map(|(x, y)| egui::pos2(x * size.x, y * size.y));
+        match (self.phone_finger, now) {
+            (None, Some(p)) => raw.events.extend([egui::Event::PointerMoved(p), button(p, true)]),
+            (Some(old), Some(p)) if old != p => raw.events.push(egui::Event::PointerMoved(p)),
+            (Some(old), None) => raw.events.extend([button(old, false), egui::Event::PointerGone]),
+            _ => {}
+        }
+        self.phone_finger = now;
+    }
+
+    fn serve_phone(&mut self, ctx: &egui::Context) {
+        let playing = self.view == View::Game && self.menu.is_none();
+        let connected = self.sync.pad().connected().is_some();
+        // Ni le téléphone ni une manette ne comptent comme une activité pour Windows, qui éteindrait l'écran
+        if (connected || playing) && self.kept_awake.is_none_or(|t| t.elapsed() > Duration::from_secs(20)) {
+            self.kept_awake = Some(Instant::now());
+            #[cfg(windows)]
+            unsafe {
+                use windows::Win32::System::Power::{SetThreadExecutionState, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
+                SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+            }
+        }
+        if !self.sync.pad().full() {
+            return;
+        }
+        // Une fenêtre réduite ne dessine plus rien
+        if ctx.input(|i| i.viewport().minimized) == Some(true) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        }
+        if playing || self.window_sent.elapsed() < Duration::from_millis(30) {
+            return;
+        }
+        self.window_sent = Instant::now();
+        let (stage, sync) = (self.stage.clone(), self.sync.clone());
+        let draw = move |info: egui::PaintCallbackInfo, painter: &egui_glow::Painter| {
+            if let Some((width, height, pixels)) = lock(&stage).renderer.read_window(painter.gl(), info.screen_size_px) {
+                sync.pad().show(pad::Shot { view: pad::View::Window, width, height, pixels });
+            }
+        };
+        let rect = ctx.content_rect();
+        // Tout au-dessus : dessiné en dernier
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("téléphone")))
+            .add(egui::PaintCallback { rect, callback: Arc::new(egui_glow::CallbackFn::new(draw)) });
+    }
+}
+
 impl eframe::App for App {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.input.poll();
         self.phone = self.sync.pad().take();
         self.input.set_phone(self.phone.mask, self.phone.pressed);
-        if (self.view != View::Game || self.menu.is_some()) && self.waiting.is_none() {
-            raw.events.extend(self.input.navigation());
+        if self.view != View::Game || self.menu.is_some() {
+            if self.waiting.is_none() {
+                raw.events.extend(self.input.navigation());
+            }
+            self.phone_pointer(raw);
         }
     }
 
@@ -1019,6 +1087,7 @@ impl eframe::App for App {
         }
         self.sync_events();
         self.overlays(&ctx);
+        self.serve_phone(&ctx);
         self.sync.pad().set_status(match &lock(&self.stage).session {
             Some(s) if self.view == View::Game => pad::Status { platform: Some(s.game.platform), menu: self.menu.is_some(), turbo: self.turbo, title: s.game.title.clone() },
             _ => Default::default(),

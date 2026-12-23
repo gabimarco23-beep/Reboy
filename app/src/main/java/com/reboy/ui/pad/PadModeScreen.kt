@@ -28,6 +28,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
@@ -75,6 +78,7 @@ import com.reboy.data.ConsoleSettings
 import com.reboy.data.GeneralSettings
 import com.reboy.data.PadPlacement
 import com.reboy.input.InputHub
+import com.reboy.pad.PadScreen
 import com.reboy.pad.PadState
 import com.reboy.ui.components.findActivity
 import com.reboy.ui.game.VirtualGamepad
@@ -86,7 +90,7 @@ import com.reboy.ui.theme.ReBoyColors
 import kotlinx.coroutines.launch
 
 /**
- * Mode ReboyRemote : manette personnalisable de ReBoy PC, avec l'écran tactile de la NDS au milieu.
+ * Mode ReboyRemote : manette personnalisable de ReBoy PC, avec au milieu tout le jeu, ou l'écran tactile de la NDS.
  * Dans les menus du PC : croix = se déplacer, A = valider, B = revenir.
  */
 @Composable
@@ -97,7 +101,8 @@ fun PadModeScreen() {
     val scope = rememberCoroutineScope()
     val state by mode.state.collectAsStateWithLifecycle()
     val sync by app.sync.status.collectAsStateWithLifecycle()
-    val general by app.settings.general.collectAsStateWithLifecycle(GeneralSettings())
+    val loaded by app.settings.general.collectAsStateWithLifecycle(null)
+    val general = loaded ?: GeneralSettings()
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
     val connected = state.phase == PadState.Phase.CONNECTED
     val inGame = Platform.fromId(state.status.platform)
@@ -110,6 +115,13 @@ fun PadModeScreen() {
     // Disposition en cours de modification ; null = on joue
     var draft by remember(platform) { mutableStateOf<Map<String, PadPlacement>?>(null) }
     val layout = draft ?: console.remotePadLayout
+
+    // Tout le jeu est ici : image, son et menus de ReBoy PC
+    val full = connected && state.status.canPlayHere && general.padPlayHere
+    val window = state.view == PadScreen.View.WINDOW
+    // Couché, l'image du jeu prend toute la hauteur et les boutons se posent dessus, comme pour un jeu du téléphone
+    val wide = full && !portrait && !window
+    LaunchedEffect(loaded?.padPlayHere) { loaded?.let { mode.playHere(it.padPlayHere) } }
 
     if (sync.pc == null) PairDialog { if (app.sync.status.value.pc == null) mode.stop() }
     if (pairAgain) PairDialog { pairAgain = false }
@@ -165,7 +177,7 @@ fun PadModeScreen() {
     Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) { awaitEachGesture { awaitFirstDown() } }) {
         val padTop = if (portrait) virtualPadTopHeight(platform, console.padSize) else 0.dp
         Box(
-            Modifier.fillMaxSize().safeDrawingPadding().padding(
+            if (wide) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding().padding(
                 top = 58.dp + padTop,
                 bottom = if (portrait) virtualPadBottomHeight(platform, console.padSize) else 56.dp,
                 start = if (portrait) 8.dp else 190.dp * (console.padSize / 100f),
@@ -174,9 +186,20 @@ fun PadModeScreen() {
             contentAlignment = Alignment.Center,
         ) {
             when {
-                connected && inGame == Platform.NDS -> {
+                full && state.view != null && state.view != PadScreen.View.BOTTOM -> {
+                    val key = (if (portrait) "p:" else "l:") + "game"
+                    val send: (Float, Float, Boolean) -> Unit = when {
+                        window || inGame == Platform.RPGM -> mode::touch
+                        // Deux écrans l'un sur l'autre : seul celui du bas est tactile
+                        inGame == Platform.NDS -> { x, y, down -> if (!down) mode.touch(0f, 0f, false) else if (y >= 0.5f) mode.touch(x, (y - 0.5f) * 2, true) }
+                        else -> { _, _, _ -> }
+                    }
+                    val editing = draft != null && !window
+                    PcScreen(if (window) PadPlacement() else layout[key] ?: PadPlacement(), state.aspect, editing, send) { draft = layout + (key to it) }
+                }
+                connected && !full && inGame == Platform.NDS -> {
                     val key = (if (portrait) "p:" else "l:") + "screen"
-                    BottomScreen(layout[key] ?: PadPlacement(), editing = draft != null) { draft = layout + (key to it) }
+                    PcScreen(layout[key] ?: PadPlacement(), 4f / 3f, editing = draft != null, mode::touch) { draft = layout + (key to it) }
                 }
                 draft != null -> Unit
                 else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -198,7 +221,7 @@ fun PadModeScreen() {
 
         VirtualGamepad(
             platform = platform,
-            opacity = 1f,
+            opacity = if (wide) console.padOpacity / 100f else 1f,
             sizePercent = console.padSize,
             vibration = general.vibration,
             fastForward = state.status.fastForward,
@@ -219,7 +242,7 @@ fun PadModeScreen() {
         if (draft == null) {
             Row(
                 Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 4.dp + padTop).widthIn(max = 380.dp).fillMaxWidth()
-                    .padding(horizontal = 12.dp).background(ReBoyColors.SurfaceHigh, RoundedCornerShape(50)).padding(start = 18.dp, end = 4.dp),
+                    .padding(horizontal = 12.dp).alpha(if (wide) 0.55f else 1f).background(ReBoyColors.SurfaceHigh, RoundedCornerShape(50)).padding(start = 18.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.padding(end = 10.dp).size(9.dp).background(if (connected) Color(0xFF4ADE80) else Color(0xFFFBBF24), RoundedCornerShape(50)))
@@ -232,6 +255,12 @@ fun PadModeScreen() {
                 if (connected && inGame != null) {
                     IconButton(onClick = mode::openMenu) { Icon(Icons.Filled.Menu, stringResource(R.string.ingame_menu), tint = Color.White) }
                 }
+                if (connected && state.status.canPlayHere) {
+                    IconButton(onClick = { scope.launch { app.settings.updateGeneral { it.copy(padPlayHere = !it.padPlayHere) } } }) {
+                        if (full) Icon(Icons.Filled.Tv, stringResource(R.string.pad_play_on_pc), tint = Color.White)
+                        else Icon(Icons.Filled.PhoneAndroid, stringResource(R.string.pad_play_here), tint = Color.White)
+                    }
+                }
                 IconButton(onClick = { draft = console.remotePadLayout }) { Icon(Icons.Filled.Edit, stringResource(R.string.pad_customize), tint = Color.White) }
                 IconButton(onClick = mode::stop) { Icon(Icons.Filled.Close, stringResource(R.string.pad_quit), tint = Color.White) }
             }
@@ -239,15 +268,16 @@ fun PadModeScreen() {
     }
 }
 
-/** Écran du bas de la NDS, au plus grand possible. En modification : glisser pour déplacer, pincer pour agrandir. */
+/** Image reçue du PC, au plus grand possible ; [send] reçoit le doigt, de 0 à 1. En modification : glisser pour déplacer, pincer pour agrandir. */
 @Composable
-private fun BottomScreen(place: PadPlacement, editing: Boolean, onPlace: (PadPlacement) -> Unit) {
+private fun PcScreen(place: PadPlacement, aspect: Float, editing: Boolean, send: (Float, Float, Boolean) -> Unit, onPlace: (PadPlacement) -> Unit) {
     val mode = rememberApp().pad
     val density = LocalDensity.current
     val current by rememberUpdatedState(place)
     val change by rememberUpdatedState(onPlace)
+    val touch by rememberUpdatedState(send)
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val width = min(maxWidth, maxHeight.coerceAtLeast(60.dp) * (4f / 3f)) * place.scale
+        val width = min(maxWidth, maxHeight.coerceAtLeast(60.dp) * aspect) * place.scale
         // Double tampon : l'image affichée n'est jamais en cours d'écriture
         var bitmap by remember { mutableStateOf<Bitmap?>(null) }
         var version by remember { mutableLongStateOf(0L) }
@@ -273,7 +303,7 @@ private fun BottomScreen(place: PadPlacement, editing: Boolean, onPlace: (PadPla
         Canvas(
             Modifier
                 .offset(place.dx.dp, place.dy.dp)
-                .requiredSize(width, width * 0.75f)
+                .requiredSize(width, width / aspect)
                 .border(if (editing) 2.dp else 1.dp, if (editing) Color.White else ReBoyColors.Line)
                 .pointerInput(editing) {
                     if (editing) {
@@ -285,16 +315,16 @@ private fun BottomScreen(place: PadPlacement, editing: Boolean, onPlace: (PadPla
                     } else {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            fun send(x: Float, y: Float) = mode.touch((x / size.width).coerceIn(0f, 0.9999f), (y / size.height).coerceIn(0f, 0.9999f), true)
-                            send(down.position.x, down.position.y)
+                            fun move(x: Float, y: Float) = touch((x / size.width).coerceIn(0f, 0.9999f), (y / size.height).coerceIn(0f, 0.9999f), true)
+                            move(down.position.x, down.position.y)
                             try {
                                 while (true) {
                                     val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                                     if (!c.pressed) break
-                                    send(c.position.x, c.position.y)
+                                    move(c.position.x, c.position.y)
                                 }
                             } finally {
-                                mode.touch(0f, 0f, false)
+                                touch(0f, 0f, false)
                             }
                         }
                     }

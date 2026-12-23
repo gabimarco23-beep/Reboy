@@ -74,6 +74,14 @@ fn fit(src: Vec2, area: Rect, mode: Scale) -> Rect {
     Rect::from_center_size(area.center(), src * k)
 }
 
+/// Plus grand côté d'une image envoyée au téléphone.
+const PHONE_MAX: u32 = 1024;
+
+fn shrunk(w: u32, h: u32) -> (u32, u32) {
+    let k = (PHONE_MAX as f32 / w.max(h) as f32).min(1.0);
+    (((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1))
+}
+
 struct Program {
     id: glow::Program,
 }
@@ -94,7 +102,7 @@ pub struct Renderer {
     tex_size: (u32, u32),
     target: Option<Target>,
     flip: bool,
-    /// Copie réduite de l'écran du bas, pour le téléphone.
+    /// Copie réduite de l'image, pour le téléphone.
     small: Option<(glow::Framebuffer, glow::Texture, (u32, u32))>,
 }
 
@@ -257,30 +265,60 @@ impl Renderer {
         Some((w, h, px))
     }
 
-    /// Écran du bas de la NDS en RGBA, tête en haut, en `scale` × 256 × 192 au plus.
-    pub fn read_bottom(&mut self, gl: &glow::Context, f: &Frame, scale: u32) -> Option<(u32, u32, Vec<u8>)> {
-        let (w, half) = (f.width, f.height / 2);
-        if w == 0 || half == 0 {
+    /// Image du jeu pour le téléphone, en RGBA, tête en haut : l'écran du bas de la NDS, ou tout (`whole`).
+    /// `scale` limite la définition de la NDS, à `scale` × 256 × 192 par écran.
+    pub fn read_for_phone(&mut self, gl: &glow::Context, f: &Frame, nds: bool, whole: bool, scale: u32) -> Option<(u32, u32, Vec<u8>)> {
+        let (w, h) = (f.width, f.height);
+        if w == 0 || h == 0 {
             return None;
         }
+        let top = if whole { 0 } else { h / 2 };
         if !f.hardware {
             // Image calculée par le processeur : déjà en mémoire, réduite s'il le faut en sautant des pixels
-            let step = (w / (256 * scale)).max(1);
+            let step = if nds { (w / (256 * scale)).max(1) } else { w.max(h).div_ceil(PHONE_MAX) };
             let (row, px) = (w as usize * 4, &f.pixels);
             if step == 1 {
-                return px.get(row * half as usize..row * f.height as usize).map(|p| (w, half, p.to_vec()));
+                return px.get(row * top as usize..row * h as usize).map(|p| (w, h - top, p.to_vec()));
             }
-            let mut out = Vec::with_capacity((w / step * (half / step) * 4) as usize);
-            for y in 0..half / step {
-                let line = px.get((half + y * step) as usize * row..)?.get(..row)?;
-                (0..w / step).for_each(|x| out.extend(&line[(x * step) as usize * 4..][..4]));
+            let (sw, sh) = (w / step, (h - top) / step);
+            let mut out = Vec::with_capacity((sw * sh * 4) as usize);
+            for y in 0..sh {
+                let line = px.get((top + y * step) as usize * row..)?.get(..row)?;
+                (0..sw).for_each(|x| out.extend(&line[(x * step) as usize * 4..][..4]));
             }
-            return Some((w / step, half / step, out));
+            return Some((sw, sh, out));
         }
         let t = self.target.as_ref()?;
-        let (fw, fh) = (f.width.min(t.size.0) as i32, f.height.min(t.size.1) as i32);
-        let k = (w / 256).clamp(1, scale);
-        let size = (256 * k, 192 * k);
+        let (fbo, fw, fh) = (t.fbo, w.min(t.size.0) as i32, h.min(t.size.1) as i32);
+        let size = if nds {
+            let k = (w / 256).clamp(1, scale);
+            (256 * k, if whole { 384 * k } else { 192 * k })
+        } else {
+            shrunk(w, h)
+        };
+        // Le moteur dessine parfois à l'envers ; la copie remet l'image tête en haut. Dans ce cas la moitié
+        // du bas est au début de la mémoire.
+        let (y0, y1) = match (self.flip, whole) {
+            (true, true) => (fh, 0),
+            (true, false) => (fh / 2, 0),
+            (false, true) => (0, fh),
+            (false, false) => (fh / 2, fh),
+        };
+        self.copy(gl, Some(fbo), [0, y0, fw, y1], size)
+    }
+
+    /// Ce que montre la fenêtre, pour le téléphone. À appeler une fois tout le reste dessiné.
+    pub fn read_window(&mut self, gl: &glow::Context, screen: [u32; 2]) -> Option<(u32, u32, Vec<u8>)> {
+        if screen.contains(&0) {
+            return None;
+        }
+        let window = unsafe { gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING) };
+        self.copy(gl, window, [0, screen[1] as i32, screen[0] as i32, 0], shrunk(screen[0], screen[1]))
+    }
+
+    /// Relit la zone [x0, y0, x1, y1] d'une image de la carte graphique, mise à la taille `size`.
+    fn copy(&mut self, gl: &glow::Context, from: Option<glow::Framebuffer>, zone: [i32; 4], size: (u32, u32)) -> Option<(u32, u32, Vec<u8>)> {
+        let (w, h) = (size.0 as i32, size.1 as i32);
         unsafe {
             let old = gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING);
             if self.small.is_none_or(|s| s.2 != size) {
@@ -289,24 +327,22 @@ impl Renderer {
                     None => (gl.create_framebuffer().ok()?, new_texture(gl).ok()?),
                 };
                 gl.bind_texture(glow::TEXTURE_2D, Some(tex));
-                gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, size.0 as i32, size.1 as i32, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(None));
+                gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, w, h, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(None));
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
                 gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
                 self.small = Some((fbo, tex, size));
             }
             let small = self.small?.0;
-            // La copie remet l'image tête en haut quand le moteur dessine à l'envers
-            let (y0, y1) = if self.flip { (fh / 2, 0) } else { (fh / 2, fh) };
             gl.disable(glow::SCISSOR_TEST);
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(t.fbo));
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, from);
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(small));
             gl.color_mask(true, true, true, true);
-            gl.blit_framebuffer(0, y0, fw, y1, 0, 0, size.0 as i32, size.1 as i32, glow::COLOR_BUFFER_BIT, glow::LINEAR);
+            gl.blit_framebuffer(zone[0], zone[1], zone[2], zone[3], 0, 0, w, h, glow::COLOR_BUFFER_BIT, glow::LINEAR);
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(small));
             gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
             gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
             let mut px = vec![0u8; (size.0 * size.1 * 4) as usize];
-            gl.read_pixels(0, 0, size.0 as i32, size.1 as i32, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px)));
+            gl.read_pixels(0, 0, w, h, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px)));
             gl.bind_framebuffer(glow::FRAMEBUFFER, old);
             Some((size.0, size.1, px))
         }

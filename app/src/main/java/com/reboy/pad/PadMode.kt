@@ -1,9 +1,11 @@
 package com.reboy.pad
 
 import android.app.Application
+import android.graphics.BitmapFactory
 import android.net.wifi.WifiManager
 import android.util.Log
 import com.reboy.core.EmuButton
+import com.reboy.emulator.AudioOutput
 import com.reboy.remote.ReBoyCast
 import com.reboy.sync.SyncManager
 import com.reboy.sync.SyncProtocol
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /** Où en est la liaison avec le PC. */
@@ -26,13 +29,16 @@ data class PadState(
     val status: PadStatus = PadStatus(),
     /** Aller-retour en millisecondes ; -1 = pas encore mesuré. */
     val delayMs: Int = -1,
+    /** Ce que montre l'image reçue, et sa forme (largeur / hauteur) ; null = pas encore d'image. */
+    val view: PadScreen.View? = null,
+    val aspect: Float = 4f / 3f,
 ) {
     enum class Phase { SEARCHING, CONNECTED, NOT_FOUND, FORGOTTEN }
 }
 
 /**
- * Mode ReboyRemote : ReBoy PC fait tourner les jeux, le téléphone est la manette et, pour la NDS,
- * l'écran tactile du bas. Utilise le PC associé dans Paramètres > Sauvegardes (voir [SyncManager]).
+ * Mode ReboyRemote : ReBoy PC fait tourner les jeux, le téléphone est la manette avec, au choix, tout l'écran
+ * du jeu et le son (comme la manette de la Wii U), ou seulement l'écran tactile du bas de la NDS. Utilise le PC associé dans Paramètres > Sauvegardes (voir [SyncManager]).
  */
 class PadMode(private val app: Application, private val sync: SyncManager) {
     private val _active = MutableStateFlow(false)
@@ -43,7 +49,9 @@ class PadMode(private val app: Application, private val sync: SyncManager) {
 
     @Volatile private var link: PadLink? = null
 
-    /** Dernière image de l'écran du bas : à lire dans [withScreen]. */
+    @Volatile private var here = true
+
+    /** Dernière image reçue : à lire dans [withScreen]. */
     private var screen: PadScreen? = null
     private val screenLock = Any()
     val screenVersion = AtomicLong()
@@ -55,6 +63,15 @@ class PadMode(private val app: Application, private val sync: SyncManager) {
     }
 
     fun stop() { _active.value = false }
+
+    /** Tout le jeu sur le téléphone (vrai), ou sur l'écran du PC. */
+    fun playHere(on: Boolean) {
+        here = on
+        link?.playHere(on)
+        // L'image d'avant n'est plus valable ; la suivante remettra sa forme
+        synchronized(screenLock) { screen = null }
+        _state.update { it.copy(view = null) }
+    }
 
     /** Garde la liaison ouverte et la reprend si elle se coupe, jusqu'à l'annulation. */
     suspend fun keepConnected() {
@@ -80,27 +97,66 @@ class PadMode(private val app: Application, private val sync: SyncManager) {
         }
     }
 
+    /** Joue le son reçu : l'écriture dans [AudioOutput] attend la place, ce qui donne le rythme. */
+    private fun startSound(sound: SoundBuffer, open: () -> Boolean) = Thread({
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
+        val output = AudioOutput()
+        val chunk = ShortArray(48_000 / 200 * 2) // 5 ms
+        try {
+            while (open()) {
+                sound.pull(chunk)
+                output.writePaced(chunk)
+            }
+        } finally {
+            output.release()
+        }
+    }, "ReBoy-son-PC").start()
+
+    private fun readJpeg(data: ByteArray, at: Int): PadScreen? {
+        val b = BitmapFactory.decodeByteArray(data, at, data.size - at) ?: return null
+        val pixels = IntArray(b.width * b.height)
+        b.getPixels(pixels, 0, b.width, 0, 0, b.width, b.height)
+        return PadScreen(b.width, b.height, pixels).also { b.recycle() }
+    }
+
     private suspend fun playOnce() = coroutineScope {
+        val sound = SoundBuffer()
+        // Une fois la liaison fermée, le fil du son s'arrête aussi
+        val open = AtomicBoolean(true)
+        var soundOn = false
         val pad = withContext(Dispatchers.IO) {
             PadLink(
                 sync.connectPad(),
                 onStatus = { s -> _state.update { it.copy(phase = PadState.Phase.CONNECTED, status = s) } },
                 onScreen = { s ->
                     synchronized(screenLock) {
-                        val copy = screen?.takeIf { it.width == s.width && it.height == s.height }
-                            ?: PadScreen(s.width, s.height, IntArray(s.pixels.size)).also { screen = it }
+                        val copy = screen?.takeIf { it.width == s.width && it.height == s.height && it.view == s.view }
+                            ?: PadScreen(s.width, s.height, IntArray(s.pixels.size), s.view).also { screen = it }
                         s.pixels.copyInto(copy.pixels)
                     }
+                    val aspect = s.width.toFloat() / s.height
+                    val shown = _state.value
+                    if (shown.view != s.view || shown.aspect != aspect) _state.update { it.copy(view = s.view, aspect = aspect) }
                     screenVersion.incrementAndGet()
                 },
                 onDelay = { ms -> _state.update { it.copy(delayMs = if (it.delayMs < 0) ms else (it.delayMs * 3 + ms) / 4) } },
+                onSound = { s ->
+                    sound.push(s)
+                    if (!soundOn) {
+                        soundOn = true
+                        startSound(sound, open::get)
+                    }
+                },
+                readJpeg = ::readJpeg,
             )
         }
         link = pad
+        pad.playHere(here)
         try {
             async(Dispatchers.IO) { pad.run() }.await()
         } finally {
             link = null
+            open.set(false)
             pad.close()
         }
     }

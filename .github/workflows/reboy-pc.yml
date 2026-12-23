@@ -111,4 +111,4 @@ jobs:
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "ReBoy pour PC (${GITHUB_REF_NAME})" \
-            --notes "Émulateur GBA, GBC et NDS pour Windows, compilé depuis ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::7}). Télécharge ReBoyPC-Installer.exe et lance-le. Si Windows affiche « Windows a protégé votre ordinateur », clique sur Informations complémentaires puis Exécuter quand même."
+            --notes "Émulateur GBA, GBC, NDS et RPG Maker pour Windows, compilé depuis ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::7}). Télécharge ReBoyPC-Installer.exe et lance-le. Si Windows affiche « Windows a protégé votre ordinateur », clique sur Informations complémentaires puis Exécuter quand même."

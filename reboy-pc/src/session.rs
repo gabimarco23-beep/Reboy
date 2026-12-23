@@ -4,6 +4,7 @@
 use crate::audio::Audio;
 use crate::libretro::{self, rule, Core, LoadRequest, Rule};
 use crate::library::Game;
+use crate::pad::{Hub, Shot, View};
 use crate::platform::Platform;
 use crate::rpgm;
 use crate::saves::{self, SavePaths};
@@ -209,22 +210,30 @@ impl Session {
     }
 
     /// Avance le jeu et dessine. Le contexte OpenGL de la fenêtre doit être actif.
-    pub fn frame(&mut self, gl: &glow::Context, r: &mut Renderer, parts: &[Part], console: &ConsoleSettings, screen: [u32; 2], phone: Option<&crate::pad::Hub>) {
+    pub fn frame(&mut self, gl: &glow::Context, r: &mut Renderer, parts: &[Part], console: &ConsoleSettings, screen: [u32; 2], phone: Option<&Hub>) {
         use glow::HasContext;
         let window = unsafe { gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING) };
-        self.advance(gl, r);
+        let on_phone = phone.filter(|h| h.full());
+        self.advance(gl, r, on_phone);
         unsafe { gl.bind_framebuffer(glow::FRAMEBUFFER, window) };
         let mut f = libretro::frame();
         r.upload(gl, &mut f);
         if let Some((hub, scale)) = phone.and_then(|h| Some((h, h.screen_scale()?))) {
-            if let Some((width, height, pixels)) = r.read_bottom(gl, &f, scale) {
-                hub.show(crate::pad::Shot { width, height, pixels });
+            let nds = self.game.platform == Platform::Nds;
+            // Menu ouvert : c'est la fenêtre entière qui part (voir App::show_window)
+            let view = match on_phone {
+                Some(_) if self.paused => None,
+                Some(_) => Some(View::Game),
+                None => nds.then_some(View::Bottom),
+            };
+            if let Some((view, (width, height, pixels))) = view.and_then(|v| Some((v, r.read_for_phone(gl, &f, nds, v == View::Game, scale)?))) {
+                hub.show(Shot { view, width, height, pixels });
             }
         }
         r.draw(gl, &f, parts, console.filter, screen);
     }
 
-    fn advance(&mut self, gl: &glow::Context, r: &mut Renderer) {
+    fn advance(&mut self, gl: &glow::Context, r: &mut Renderer, phone: Option<&Hub>) {
         if let Some(hw) = self.core.hw() {
             // Avant chaque image : le moteur peut avoir demandé une image plus grande.
             let g = self.core.av().geometry;
@@ -253,7 +262,11 @@ impl Session {
             self.frames += 1;
             let sound = self.core.take_audio();
             if self.fast_forward <= 1 {
-                self.audio.push(&sound, self.core.av().timing.sample_rate);
+                let rate = self.core.av().timing.sample_rate;
+                match phone {
+                    Some(hub) => hub.play(&sound, rate),
+                    None => self.audio.push(&sound, rate),
+                }
             }
         }
         libretro::skip_video(false);

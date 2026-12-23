@@ -99,6 +99,8 @@ data class GeneralSettings(
     val remoteLast: String? = null,
     /** En mode Remote, le son sort du PC (le téléphone se tait). */
     val remoteAudioOnPc: Boolean = true,
+    /** Mode ReboyRemote : tout le jeu du PC s'affiche ici, avec le son (sinon le PC le montre). */
+    val padPlayHere: Boolean = true,
 ) {
     fun toJson(): String = JSONObject().apply {
         put("masterVolume", masterVolume); put("muted", muted); put("uiSounds", uiSounds)
@@ -108,6 +110,7 @@ data class GeneralSettings(
         put("autoVirtualPad", autoVirtualPad); put("autoSaveOnExit", autoSaveOnExit)
         put("activeProfileId", activeProfileId); put("onboardingDone", onboardingDone)
         put("remoteLast", remoteLast ?: JSONObject.NULL); put("remoteAudioOnPc", remoteAudioOnPc)
+        put("padPlayHere", padPlayHere)
     }.toString()
 
     companion object {
@@ -132,6 +135,7 @@ data class GeneralSettings(
                     onboardingDone = o.optBoolean("onboardingDone", d.onboardingDone),
                     remoteLast = o.optStringOrNull("remoteLast"),
                     remoteAudioOnPc = o.optBoolean("remoteAudioOnPc", d.remoteAudioOnPc),
+                    padPlayHere = o.optBoolean("padPlayHere", d.padPlayHere),
                 )
             }.getOrDefault(d)
         }

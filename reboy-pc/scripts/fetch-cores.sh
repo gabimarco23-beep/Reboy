@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Télécharge les moteurs libretro pour PC (serveur officiel de libretro) dans un dossier.
+# Télécharge les moteurs libretro pour PC (serveur officiel de libretro, et mkxp-z compilé par ReBoy) dans un dossier.
 # Usage : scripts/fetch-cores.sh windows|linux <dossier>
 set -euo pipefail
 case "${1:?windows ou linux}" in
@@ -24,3 +24,6 @@ fetch() {
 fetch mgba
 fetch sameboy || echo "- sameboy absent : mGBA fera tourner les jeux GBC"
 fetch melondsds || fetch melonds
+# Pas chez libretro : compilé par .github/workflows/mkxp-z-pc.yml
+curl -fsSL --retry 3 -o "$out/mkxp-z_libretro.$ext" "https://github.com/gabimarco23-beep/reboy/releases/download/moteur-mkxp-z-pc/mkxp-z_libretro.$ext"
+echo "+ mkxp-z"

@@ -1,6 +1,6 @@
 # ReBoy PC
 
-Émulateur **GBA, GBC et NDS** pour Windows, écrit en Rust : c'est l'ordinateur qui fait tourner le jeu.
+Émulateur **GBA, GBC, NDS et RPG Maker** (XP, VX, VX Ace) pour Windows, écrit en Rust : c'est l'ordinateur qui fait tourner le jeu.
 
 **Télécharger** : [ReBoyPC-Installer.exe](https://github.com/gabimarco23-beep/reboy/releases/tag/reboy-pc) (sans droits administrateur).
 
@@ -26,7 +26,7 @@ En jeu : Échap = menu, Tab = avance rapide, F5 / F8 = sauvegarde rapide / charg
 | `app.rs`, `app/home.rs`, `background.rs`, `wallpaper.rs`, `ui.rs` | interface (egui) : paramètres et jeu, mode ReBoy, fonds animés, fonds GIF et vidéo, éléments |
 | `library.rs`, `covers.rs`, `saves.rs`, `settings.rs` | jeux, jaquettes, fichiers, réglages |
 
-Les moteurs restent en C/C++ : mGBA, SameBoy et melonDS DS (voir `MOTEURS.txt`).
+Les moteurs restent en C/C++ : mGBA, SameBoy, melonDS DS et mkxp-z (voir `MOTEURS.txt`).
 
 ```sh
 scripts/fetch-cores.sh windows target/release/cores   # ou linux

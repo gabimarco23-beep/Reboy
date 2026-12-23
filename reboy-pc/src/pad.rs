@@ -1,9 +1,11 @@
-//! Mode ReboyRemote : le téléphone est la manette, et l'écran du bas de la NDS.
+//! Mode ReboyRemote : le téléphone est la manette, et l'écran du bas de la NDS ou tout l'écran du jeu avec
+//! le son, comme la manette de la Wii U.
 //!
-//! L'écran part sans perte : seulement ce qui a changé depuis l'image précédente, compressé. Le téléphone
-//! accuse réception de chaque image, et jamais plus de deux ne sont en route : le délai ne s'accumule pas,
+//! L'écran part sans perte : seulement ce qui a changé depuis l'image précédente, compressé. Quand tout le
+//! jeu est sur le téléphone, les images trop lourdes partent en JPEG. Le téléphone accuse réception de chaque image, et jamais plus de deux ne sont en route : le délai ne s'accumule pas,
 //! un réseau trop lent montre juste moins d'images.
 
+use crate::audio::Resampler;
 use crate::platform::{Button, Platform};
 use crate::sync::{Receiver, Sender};
 use flate2::{write::ZlibEncoder, Compression};
@@ -18,10 +20,29 @@ const TOUCH: u8 = 2;
 const ACK: u8 = 3;
 const COMMAND: u8 = 4;
 const PING: u8 = 5;
+const MODE: u8 = 6;
 // Du PC vers le téléphone
 const STATUS: u8 = 1;
 const SCREEN: u8 = 2;
 const PONG: u8 = 3;
+const SOUND: u8 = 4;
+
+/// Bit de STATUS : ce PC sait envoyer tout le jeu. Un téléphone ne demande MODE qu'après l'avoir vu, et
+/// ne reçoit SOUND et les images entières qu'après l'avoir demandé : les versions d'avant restent compatibles.
+const CAN_PLAY_ON_PHONE: u8 = 4;
+// Drapeaux de SCREEN ; sans GAME ni WINDOW, c'est l'écran du bas
+const DELTA: u8 = 1;
+const GAME: u8 = 2;
+const WINDOW: u8 = 4;
+const JPEG: u8 = 8;
+
+pub const SOUND_RATE: f64 = 48_000.0;
+/// Son pas encore parti (0,15 s, stéréo) : au-delà, le réseau ne suit pas et on repart de zéro.
+const SOUND_MAX: usize = 48_000 * 2 * 15 / 100;
+/// Image sans perte trop lourde pour un Wi-Fi ordinaire à 60 images par seconde.
+const HEAVY: usize = 90_000;
+const JPEG_FOR: Duration = Duration::from_secs(2);
+const JPEG_QUALITY: u8 = 88;
 
 const MAX_IN_FLIGHT: usize = 2;
 /// Au-delà, l'écran repasse un moment à la définition d'origine.
@@ -43,8 +64,18 @@ pub struct Status {
     pub title: String,
 }
 
-/// Image de l'écran du bas, en RGBA.
+/// Ce que montre une image.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum View {
+    Bottom,
+    Game,
+    /// Toute la fenêtre de ReBoy : choix d'un jeu, menus.
+    Window,
+}
+
+/// Image en RGBA.
 pub struct Shot {
+    pub view: View,
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
@@ -56,7 +87,7 @@ pub struct Pad {
     pub mask: u32,
     /// Boutons appuyés depuis la dernière lecture.
     pub pressed: u32,
-    /// Position sur l'écran du bas, de 0 à 1.
+    /// Position de 0 à 1, sur l'écran du bas de la NDS ou sur l'image entière.
     pub touch: Option<(f32, f32)>,
     pub commands: Vec<Command>,
 }
@@ -80,6 +111,10 @@ struct State {
     in_flight: VecDeque<Instant>,
     delay: f32,
     slow_until: Option<Instant>,
+    /// Tout le jeu est sur le téléphone.
+    full: bool,
+    sound: Vec<i16>,
+    resampler: Resampler,
 }
 
 #[derive(Default)]
@@ -109,7 +144,7 @@ impl Hub {
     pub fn set_status(&self, status: Status) {
         let mut st = self.lock();
         if st.status != status {
-            if status.platform != Some(Platform::Nds) {
+            if status.platform != Some(Platform::Nds) || status.menu != st.status.menu {
                 st.shot = None;
             }
             st.status = status;
@@ -123,6 +158,26 @@ impl Hub {
     pub fn screen_scale(&self) -> Option<u32> {
         let st = self.lock();
         (st.owner != 0).then(|| if st.slow_until.is_some_and(|t| t > Instant::now()) { 1 } else { 2 })
+    }
+
+    /// Tout le jeu et son son sont sur le téléphone.
+    pub fn full(&self) -> bool {
+        self.lock().full
+    }
+
+    /// Son du jeu, stéréo entrelacé.
+    pub fn play(&self, data: &[i16], rate: f64) {
+        let mut st = self.lock();
+        if !st.full || rate <= 0.0 {
+            return;
+        }
+        let State { sound, resampler, .. } = &mut *st;
+        if sound.len() > SOUND_MAX {
+            sound.clear();
+        }
+        resampler.run(data, rate / SOUND_RATE, |s| sound.extend(s.map(|v| (v * 32768.0) as i16)));
+        drop(st);
+        self.wake.notify_all();
     }
 
     pub fn show(&self, shot: Shot) {
@@ -198,6 +253,11 @@ impl Hub {
                     self.wake.notify_all();
                     continue; // rien à montrer sur le PC
                 }
+                [MODE, full] => {
+                    st.full = full != 0;
+                    st.shot = None;
+                    st.sound.clear();
+                }
                 [COMMAND, 1] => st.commands.push(Command::Menu),
                 [COMMAND, 2] => st.commands.push(Command::Turbo),
                 [PING, a, b, c, d] => {
@@ -217,17 +277,17 @@ impl Hub {
     }
 
     fn send_all(&self, me: u64, mut tx: Sender) -> io::Result<()> {
-        let mut last: Option<(u32, u32, Vec<u8>)> = None;
+        let mut encoder = Encoder::default();
         let mut status_sent = None;
         loop {
-            let (pongs, status, shot) = {
+            let (pongs, status, sound, shot, slow) = {
                 let mut st = self.lock();
                 loop {
                     if st.owner != me {
                         return Ok(());
                     }
                     let ready = st.shot.is_some() && st.in_flight.len() < MAX_IN_FLIGHT;
-                    if ready || !st.pongs.is_empty() || status_sent != Some(st.status_changes) {
+                    if ready || !st.pongs.is_empty() || !st.sound.is_empty() || status_sent != Some(st.status_changes) {
                         break;
                     }
                     st = self.wake.wait(st).unwrap_or_else(|e| e.into_inner());
@@ -235,7 +295,8 @@ impl Hub {
                 let status = (status_sent != Some(st.status_changes)).then(|| st.status.clone());
                 status_sent = Some(st.status_changes);
                 let shot = if st.in_flight.len() < MAX_IN_FLIGHT { st.shot.take() } else { None };
-                (std::mem::take(&mut st.pongs), status, shot)
+                let slow = st.slow_until.is_some_and(|t| t > Instant::now());
+                (std::mem::take(&mut st.pongs), status, std::mem::take(&mut st.sound), shot, slow)
             };
             for p in pongs {
                 tx.send(&[&[PONG][..], &p].concat())?;
@@ -248,9 +309,12 @@ impl Hub {
                     Some(Platform::Nds) => 3,
                     Some(Platform::Rpgm) => 4,
                 };
-                tx.send(&[&[STATUS, platform, s.menu as u8 | (s.turbo as u8) << 1][..], s.title.as_bytes()].concat())?;
+                tx.send(&[&[STATUS, platform, s.menu as u8 | (s.turbo as u8) << 1 | CAN_PLAY_ON_PHONE][..], s.title.as_bytes()].concat())?;
             }
-            if let Some(m) = shot.and_then(|s| encode(&s, &mut last)) {
+            if !sound.is_empty() {
+                tx.send(&std::iter::once(SOUND).chain(sound.iter().flat_map(|s| s.to_le_bytes())).collect::<Vec<u8>>())?;
+            }
+            if let Some(m) = shot.and_then(|s| encoder.encode(&s, slow)) {
                 self.lock().in_flight.push_back(Instant::now());
                 tx.send(&m)?;
             }
@@ -258,24 +322,67 @@ impl Hub {
     }
 }
 
-/// Message SCREEN, ou `None` si l'image est la même que la précédente.
-fn encode(s: &Shot, last: &mut Option<(u32, u32, Vec<u8>)>) -> Option<Vec<u8>> {
-    let rgb: Vec<u8> = s.pixels.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
-    let old = last.as_ref().filter(|(w, h, _)| (*w, *h) == (s.width, s.height)).map(|l| &l.2);
-    if old == Some(&rgb) {
-        return None;
+#[derive(Default)]
+struct Encoder {
+    /// Dernière image envoyée, et si le téléphone l'a reçue sans perte (il peut alors en partir).
+    last: Option<(View, u32, u32, Vec<u8>, bool)>,
+    jpeg_until: Option<Instant>,
+}
+
+impl Encoder {
+    /// Message SCREEN, ou `None` si l'image est la même que la précédente.
+    fn encode(&mut self, s: &Shot, slow: bool) -> Option<Vec<u8>> {
+        let rgb: Vec<u8> = s.pixels.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let old = self.last.take().filter(|(v, w, h, ..)| (*v, *w, *h) == (s.view, s.width, s.height));
+        let same = old.as_ref().is_some_and(|o| o.3 == rgb);
+        // Une image fixe envoyée en JPEG est ensuite renvoyée sans perte : les textes restent nets
+        if same && (old.as_ref().is_some_and(|o| o.4) || self.jpeg_until.is_some_and(|t| t > Instant::now())) {
+            self.last = old;
+            return None;
+        }
+        let header = |flags: u8| {
+            let view = match s.view {
+                View::Bottom => 0,
+                View::Game => GAME,
+                View::Window => WINDOW,
+            };
+            let mut out = vec![SCREEN, view | flags];
+            out.extend((s.width as u16).to_le_bytes());
+            out.extend((s.height as u16).to_le_bytes());
+            out
+        };
+        let now = Instant::now();
+        let mut out = None;
+        if s.view == View::Bottom || same || !(slow || self.jpeg_until.is_some_and(|t| t > now)) {
+            let old = old.as_ref().filter(|o| o.4).map(|o| &o.3);
+            let mut z = ZlibEncoder::new(header(old.is_some() as u8 * DELTA), Compression::fast());
+            let done = match old {
+                Some(old) => z.write_all(&rgb.iter().zip(old).map(|(a, b)| a ^ b).collect::<Vec<u8>>()),
+                None => z.write_all(&rgb),
+            };
+            done.expect("écriture en mémoire");
+            let m = z.finish().expect("écriture en mémoire");
+            if s.view == View::Bottom || same || m.len() <= HEAVY {
+                out = Some(m);
+            } else {
+                self.jpeg_until = Some(now + JPEG_FOR);
+            }
+        }
+        let exact = out.is_some();
+        if out.is_none() {
+            let mut m = header(JPEG);
+            let mut e = jpeg_encoder::Encoder::new(&mut m, JPEG_QUALITY);
+            // Couleurs à la pleine définition : sinon les petits textes bavent
+            e.set_sampling_factor(jpeg_encoder::SamplingFactor::F_1_1);
+            if let Err(e) = e.encode(&rgb, s.width as u16, s.height as u16, jpeg_encoder::ColorType::Rgb) {
+                eprintln!("Image pour le téléphone : {e}");
+                return None;
+            }
+            out = Some(m);
+        }
+        self.last = Some((s.view, s.width, s.height, rgb, exact));
+        out
     }
-    let mut out = vec![SCREEN, old.is_some() as u8];
-    out.extend((s.width as u16).to_le_bytes());
-    out.extend((s.height as u16).to_le_bytes());
-    let mut z = ZlibEncoder::new(out, Compression::fast());
-    let done = match old {
-        Some(old) => z.write_all(&rgb.iter().zip(old).map(|(a, b)| a ^ b).collect::<Vec<u8>>()),
-        None => z.write_all(&rgb),
-    };
-    done.expect("écriture en mémoire");
-    *last = Some((s.width, s.height, rgb));
-    Some(z.finish().expect("écriture en mémoire"))
 }
 
 #[cfg(test)]
@@ -298,10 +405,30 @@ mod tests {
 
     #[test]
     fn unchanged_screen_is_not_sent() {
-        let shot = |v| Shot { width: 4, height: 2, pixels: vec![v; 32] };
-        let mut last = None;
-        assert_eq!(encode(&shot(9), &mut last).unwrap()[1], 0);
-        assert!(encode(&shot(9), &mut last).is_none());
-        assert_eq!(encode(&shot(7), &mut last).unwrap()[1], 1);
+        let shot = |v| Shot { view: View::Bottom, width: 4, height: 2, pixels: vec![v; 32] };
+        let mut e = Encoder::default();
+        assert_eq!(e.encode(&shot(9), false).unwrap()[1], 0);
+        assert!(e.encode(&shot(9), false).is_none());
+        assert_eq!(e.encode(&shot(7), false).unwrap()[1], DELTA);
+    }
+
+    #[test]
+    fn heavy_images_are_sent_as_jpeg() {
+        let mut x = 1u32;
+        let mut noise = || {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (x >> 24) as u8
+        };
+        let mut shot = |view| Shot { view, width: 256, height: 192, pixels: (0..256 * 192 * 4).map(|_| noise()).collect() };
+        let mut e = Encoder::default();
+        // L'écran du bas reste toujours sans perte
+        assert_eq!(e.encode(&shot(View::Bottom), true).unwrap()[1], 0);
+        let game = shot(View::Game);
+        assert_eq!(e.encode(&game, false).unwrap()[1], GAME | JPEG);
+        assert!(e.encode(&game, false).is_none());
+        // Image fixe : renvoyée sans perte un peu après, entière puisque le téléphone n'a que le JPEG
+        e.jpeg_until = None;
+        assert_eq!(e.encode(&game, false).unwrap()[1], GAME);
+        assert!(e.encode(&game, false).is_none());
     }
 }

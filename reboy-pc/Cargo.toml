@@ -3,7 +3,7 @@ name = "reboy-pc"
 version = "0.4.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "ReBoy pour PC : émulateur GBA, GBC et NDS"
+description = "ReBoy pour PC : émulateur GBA, GBC, NDS et RPG Maker"
 
 [[bin]]
 name = "reboy"
@@ -20,6 +20,8 @@ rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 png = "0.17"
+# Image du jeu envoyée au téléphone
+jpeg-encoder = { version = "0.6", features = ["simd"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 ureq = "3"
 ring = "0.17"
@@ -28,7 +30,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 # Vidéos en fond d'écran
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Media_MediaFoundation", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+windows = { version = "0.62", features = ["Win32_Media_MediaFoundation", "Win32_System_Com_StructuredStorage", "Win32_System_Power", "Win32_System_Variant"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

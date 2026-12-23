@@ -449,7 +449,7 @@ Le bouton menu en haut ouvre le menu du jeu.</string>
 
     <!-- Mode ReboyRemote : manette de ReBoy PC -->
     <string name="pad_mode_title">Mode ReboyRemote</string>
-    <string name="pad_mode_hint">ReBoy PC fait tourner le jeu, le téléphone est la manette et l\'écran du bas de la DS</string>
+    <string name="pad_mode_hint">ReBoy PC fait tourner le jeu ; tu y joues ici avec l\'image et le son, ou le téléphone sert de manette</string>
     <string name="pad_searching">Connexion au PC…</string>
     <string name="pad_not_found">%1$s ne répond pas. Ouvre ReBoy dessus, sur le même réseau que le téléphone. La connexion reprendra toute seule.</string>
     <string name="pad_forgotten">Ce PC ne reconnaît plus ce téléphone.</string>
@@ -457,5 +457,7 @@ Le bouton menu en haut ouvre le menu du jeu.</string>
     <string name="pad_hint_game">%1$s\nLe jeu est sur l\'écran du PC.</string>
     <string name="pad_back_again">Encore une fois pour quitter le mode ReboyRemote</string>
     <string name="pad_customize">Personnaliser la manette</string>
+    <string name="pad_play_here">Jouer sur le téléphone</string>
+    <string name="pad_play_on_pc">Jouer sur l\'écran du PC</string>
     <string name="pad_quit">Quitter le mode ReboyRemote</string>
 </resources>

@@ -1,10 +1,11 @@
 ReBoy PC est un logiciel libre sous licence GPL-3.0.
 Code source : https://github.com/gabimarco23-beep/reboy
 
-Moteurs livrés dans le dossier « cores » (compilés par le projet libretro) :
+Moteurs livrés dans le dossier « cores » (compilés par le projet libretro, sauf mkxp-z, compilé par ReBoy) :
 
 mGBA      GBA (et GBC en secours)   MPL-2.0   https://github.com/libretro/mgba
 SameBoy   GBC                       MIT       https://github.com/libretro/SameBoy
 melonDS DS  NDS                     GPL-3.0   https://github.com/JesseTG/melonds-ds
+mkxp-z    RPG Maker XP, VX, Ace     GPL-2.0   https://github.com/white-axe/mkxp-z
 
 Aucun jeu ni BIOS de Nintendo n'est fourni.

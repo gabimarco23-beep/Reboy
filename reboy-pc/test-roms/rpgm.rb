@@ -28,7 +28,7 @@ end
 saved = File.exist?("Save1.rxdata")
 s = Sprite.new
 s.bitmap = Bitmap.new(640, 480)
-s.bitmap.fill_rect(0, 0, 640, 480, fond(ruby_18? && mot("a<b0>") == "ab0" && $sortie.call(1) == 2 ? [1, nil].nitems - 1 : 2))
+s.bitmap.fill_rect(0, 0, 640, 480, fond(ruby_18? && mot("a<b0>") == "ab0" && $sortie.call(1) == 2 && choix([299, 1]) == 300 ? [1, nil].nitems - 1 : 2))
 s.bitmap.fill_rect(10, 10, 40, 40, Color.new(255, 255, 255)) if saved
 File.open("Save1.rxdata", "wb") { |f| Marshal.dump([1, 2, 3], f) }
 loop do

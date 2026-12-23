@@ -126,8 +126,10 @@ module ReboyCompat
     at = ->(line, column) { starts[line - 1] + column }
     raw = source.b
     edits = [] # [début, fin, texte], en octets
-    walk = lambda do |node|
-      next unless node.is_a?(RubyVM::AbstractSyntaxTree::Node)
+    # Une liste plutôt que des appels imbriqués : la pile du moteur est petite, et de longues suites de
+    # « elsif » le faisaient planter.
+    todo = [RubyVM::AbstractSyntaxTree.parse(source)]
+    while (node = todo.pop)
       first = at.(node.first_lineno, node.first_column)
       last = at.(node.last_lineno, node.last_column)
       case node.type
@@ -159,11 +161,10 @@ module ReboyCompat
           end
         end
       when :CALL
-        byte_access(node, at, raw, edits) if bytes && index?(node) && node.children[2].children[0].children[0].is_a?(Integer)
+        byte_access(node, at, raw, edits) if bytes && index?(node) && number?(node.children[2].children[0])
       end
-      node.children.each { |c| walk.(c) }
+      node.children.each { |c| todo << c if c.is_a?(RubyVM::AbstractSyntaxTree::Node) }
     end
-    walk.(RubyVM::AbstractSyntaxTree.parse(source))
     edits.uniq.sort_by { |from, to, _| [from, to] }.reverse_each { |from, to, text| raw[from...to] = text.b }
     raw.force_encoding(source.encoding)
   rescue SyntaxError # le moteur dira lui-même ce qui ne va pas
@@ -176,6 +177,15 @@ module ReboyCompat
       node.children[2]&.type == :LIST && node.children[2].children.length == 2
   end
 
+  # Peut être un nombre, et n'est sûrement pas un motif de recherche, qui doit garder le vrai « [] ».
+  def self.number?(node)
+    case node.type
+    when :LIT then node.children[0].is_a?(Integer)
+    when :LVAR, :DVAR, :IVAR, :GVAR then !node.children[0].match?(/reg|exp|pattern|motif|\A@?re?\z/i)
+    when :OPCALL then %i[+ - * / % & | ^ << >>].include?(node.children[1])
+    end
+  end
+
   # « x[y] » devient « x.reboy_at(y) »
   def self.byte_access(node, at, raw, edits)
     open = at.(node.children[0].last_lineno, node.children[0].last_column)
@@ -185,17 +195,20 @@ module ReboyCompat
   end
 
   # Le bloc contient un « return » qui le concerne.
-  def self.returns?(node)
-    return false unless node.is_a?(RubyVM::AbstractSyntaxTree::Node)
-    return true if node.type == :RETURN
-    return false if %i[DEFN DEFS LAMBDA CLASS MODULE SCLASS].include?(node.type)
-    return false if node.type == :ITER && node.children[0].type == :FCALL && %i[proc lambda].include?(node.children[0].children[0])
-    node.children.any? { |c| returns?(c) }
+  def self.returns?(block)
+    todo = [block]
+    while (node = todo.pop)
+      return true if node.type == :RETURN
+      next if %i[DEFN DEFS LAMBDA CLASS MODULE SCLASS].include?(node.type)
+      next if node.type == :ITER && node.children[0].type == :FCALL && %i[proc lambda].include?(node.children[0].children[0])
+      node.children.each { |c| todo << c if c.is_a?(RubyVM::AbstractSyntaxTree::Node) }
+    end
+    false
   end
 
   def self.with_bytes(source)
     # « texte[/motif/] » écrit en Ruby ne peut pas donner ces résultats au jeu : le vrai « [] » est alors gardé,
-    # et seuls les accès par un nombre, ou comparés à un nombre, passent par `reboy_at`.
+    # et seuls les accès par un nombre, une variable ou un calcul passent par `reboy_at`.
     search = source.match?(MATCH)
     source = rewrite(source, search)
     return source if search
@@ -209,10 +222,28 @@ module ReboyCompat
     @old ? true : false
   end
 
+  # Scripts déjà convertis lors d'un lancement précédent, gardés avec les sauvegardes de ReBoy.
+  CACHE = "/Save/reboy_scripts.bin"
+
   def self.run
     return unless $RGSS_SCRIPTS.is_a?(Array)
     scripts = $RGSS_SCRIPTS.select { |s| s.is_a?(Array) && s[3].is_a?(String) }
+    # Change avec le jeu comme avec ce fichier
+    key = scripts.inject(Zlib.crc32(File.binread(__FILE__))) { |crc, s| Zlib.crc32(s[3], crc) }
+    saved = Marshal.load(File.binread(CACHE)) rescue nil
+    if saved.is_a?(Array) && saved[0] == key && saved[2].length == scripts.length
+      @old = saved[1]
+      scripts.zip(saved[2]) { |s, (code, bytes)| s[3], s[4] = code, bytes }
+      return
+    end
+    convert(scripts)
+    return unless @changed
+    File.binwrite(CACHE, Marshal.dump([key, @old, scripts.map { |s| [s[3], s[4]] }])) rescue nil
+  end
+
+  def self.convert(scripts)
     old = false
+    @changed = false
     scripts.each do |s|
       # Textes écrits avec l'encodage de Windows
       s[3] = s[3].dup.force_encoding("Windows-1252").encode("UTF-8", invalid: :replace, undef: :replace) unless s[3].valid_encoding?
@@ -221,12 +252,12 @@ module ReboyCompat
       # Un script que Ruby comprend déjà n'est jamais modifié
       next unless (fixed = modern(s[3]))
       s[3] = fixed
-      old = true
+      old = @changed = true
       $stdout.puts("ReBoy : syntaxe Ruby 1.8 adaptée dans #{s[1]}")
     end
     # RPG Maker VX Ace, seul à définir RGSS_VERSION, utilisait déjà Ruby 1.9
     return if !old || Object.const_defined?(:RGSS_VERSION)
-    @old = true
+    @old = @changed = true
     scripts.each do |s|
       source = with_bytes(s[3])
       next if source == s[3]
@@ -281,6 +312,7 @@ end
 
 class Object
   def reboy_at(i); self[i]; end
+  [Array, Hash].each { |c| c.alias_method(:reboy_at, :[]) } # plus rapide
   %i[taint untaint trust untrust].each { |m| define_method(m) { self } unless method_defined?(m) }
   %i[tainted? untrusted?].each { |m| define_method(m) { false } unless method_defined?(m) }
   define_method(:=~) { |_| nil } unless method_defined?(:=~)

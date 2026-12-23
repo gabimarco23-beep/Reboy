@@ -11,7 +11,7 @@
 - **Écran de jeu** : affichage OpenGL, mise à l'échelle (adapter, étirer, pixels entiers), filtres graphiques (net, lissé, lissage HQ, écran LCD, télé CRT), correction des couleurs et anti-scintillement GBA/GBC, langue et région NDS, deux écrans NDS avec 4 dispositions et écran tactile, manette tactile, avance rapide, FPS.
 - **Menu en jeu** (bouton Menu, Retour, Mode, ou Select + Start) : reprendre, 10 emplacements de sauvegarde rapide avec aperçu, configurer le mode de la console en pleine partie, réglages rapides, capture d'écran, redémarrer, quitter.
 - **Paramètres** : général (son, affichage, langue, fond animé, manettes), profils, bibliothèque, sauvegardes, une page par console (touches, image, son, BIOS), réglages par jeu.
-- **Sauvegardes partagées avec ReBoy PC** : *Paramètres > Sauvegardes > Associer un PC*. Les sauvegardes GBA, GBC et NDS passent d'un appareil à l'autre sur le même Wi-Fi ; si une partie a avancé des deux côtés, ReBoy demande laquelle garder et met l'autre de côté.
+- **Sauvegardes partagées avec ReBoy PC** : *Paramètres > Sauvegardes > Associer un PC*. Les sauvegardes GBA, GBC, NDS et RPG Maker passent d'un appareil à l'autre sur le même Wi-Fi ; si une partie a avancé des deux côtés, ReBoy demande laquelle garder et met l'autre de côté.
 - **Profils joueurs** : chaque sauvegarde s'appelle `Nom du jeu - Profil.sav`.
 - **Sauvegardes** physiques sur le téléphone, export et import vers un fichier ou Google Drive.
 - **BIOS** : libres et intégrés aux moteurs par défaut (jouable dès l'installation), BIOS personnel possible dans les paramètres. Aucun BIOS ni jeu de Nintendo n'est fourni.

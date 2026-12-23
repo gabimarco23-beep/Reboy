@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Icon
@@ -49,10 +51,15 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -60,6 +67,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
@@ -82,15 +90,17 @@ import com.reboy.pad.PadScreen
 import com.reboy.pad.PadState
 import com.reboy.ui.components.findActivity
 import com.reboy.ui.game.VirtualGamepad
+import com.reboy.ui.game.computeLayout
 import com.reboy.ui.game.virtualPadBottomHeight
 import com.reboy.ui.game.virtualPadTopHeight
 import com.reboy.ui.navigation.rememberApp
 import com.reboy.ui.sync.PairDialog
 import com.reboy.ui.theme.ReBoyColors
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /**
- * Mode ReboyRemote : manette personnalisable de ReBoy PC, avec au milieu tout le jeu, ou l'écran tactile de la NDS.
+ * Mode ReboyRemote : tout le jeu du PC, affiché comme un jeu du téléphone, ou manette avec l'écran tactile de la NDS.
  * Dans les menus du PC : croix = se déplacer, A = valider, B = revenir.
  */
 @Composable
@@ -119,8 +129,11 @@ fun PadModeScreen() {
     // Tout le jeu est ici : image, son et menus de ReBoy PC
     val full = connected && state.status.canPlayHere && general.padPlayHere
     val window = state.view == PadScreen.View.WINDOW
-    // Couché, l'image du jeu prend toute la hauteur et les boutons se posent dessus, comme pour un jeu du téléphone
-    val wide = full && !portrait && !window
+    val gameHere = full && state.view == PadScreen.View.GAME && inGame != null
+    // Couché, l'image prend toute la hauteur et les boutons se posent dessus, comme pour un jeu du téléphone
+    val wide = full && !portrait
+    // Pendant un jeu, la barre du PC est repliée : l'image garde toute sa place
+    var barOpen by remember(gameHere) { mutableStateOf(!gameHere) }
     LaunchedEffect(loaded?.padPlayHere) { loaded?.let { mode.playHere(it.padPlayHere) } }
 
     if (sync.pc == null) PairDialog { if (app.sync.status.value.pc == null) mode.stop() }
@@ -176,27 +189,27 @@ fun PadModeScreen() {
     // Le fond reçoit les touchers : rien ne passe à l'écran caché derrière
     Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) { awaitEachGesture { awaitFirstDown() } }) {
         val padTop = if (portrait) virtualPadTopHeight(platform, console.padSize) else 0.dp
+        val padBottom = if (portrait) virtualPadBottomHeight(platform, console.padSize) else 56.dp
         Box(
-            if (wide) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding().padding(
-                top = 58.dp + padTop,
-                bottom = if (portrait) virtualPadBottomHeight(platform, console.padSize) else 56.dp,
-                start = if (portrait) 8.dp else 190.dp * (console.padSize / 100f),
-                end = if (portrait) 8.dp else 190.dp * (console.padSize / 100f),
-            ),
+            when {
+                wide || gameHere && console.padOverlay -> Modifier.fillMaxSize()
+                gameHere -> Modifier.fillMaxSize().safeDrawingPadding().padding(top = padTop, bottom = padBottom)
+                full -> Modifier.fillMaxSize().safeDrawingPadding().padding(top = 58.dp + padTop, bottom = padBottom)
+                else -> Modifier.fillMaxSize().safeDrawingPadding().padding(
+                    top = 58.dp + padTop,
+                    bottom = padBottom,
+                    start = if (portrait) 8.dp else 190.dp * (console.padSize / 100f),
+                    end = if (portrait) 8.dp else 190.dp * (console.padSize / 100f),
+                )
+            },
             contentAlignment = Alignment.Center,
         ) {
             when {
-                full && state.view != null && state.view != PadScreen.View.BOTTOM -> {
-                    val key = (if (portrait) "p:" else "l:") + "game"
-                    val send: (Float, Float, Boolean) -> Unit = when {
-                        window || inGame == Platform.RPGM -> mode::touch
-                        // Deux écrans l'un sur l'autre : seul celui du bas est tactile
-                        inGame == Platform.NDS -> { x, y, down -> if (!down) mode.touch(0f, 0f, false) else if (y >= 0.5f) mode.touch(x, (y - 0.5f) * 2, true) }
-                        else -> { _, _, _ -> }
-                    }
-                    val editing = draft != null && !window
-                    PcScreen(if (window) PadPlacement() else layout[key] ?: PadPlacement(), state.aspect, editing, send) { draft = layout + (key to it) }
+                gameHere && inGame != null -> {
+                    val key = (if (portrait) "p:" else "l:") + "image"
+                    PcGame(inGame, console, portrait, layout[key] ?: PadPlacement(), draft != null, mode::touch) { draft = layout + (key to it) }
                 }
+                full && window -> PcScreen(PadPlacement(), state.aspect, editing = false, mode::touch) {}
                 connected && !full && inGame == Platform.NDS -> {
                     val key = (if (portrait) "p:" else "l:") + "screen"
                     PcScreen(layout[key] ?: PadPlacement(), 4f / 3f, editing = draft != null, mode::touch) { draft = layout + (key to it) }
@@ -221,7 +234,7 @@ fun PadModeScreen() {
 
         VirtualGamepad(
             platform = platform,
-            opacity = if (wide) console.padOpacity / 100f else 1f,
+            opacity = if (wide || gameHere) console.padOpacity / 100f else 1f,
             sizePercent = console.padSize,
             vibration = general.vibration,
             fastForward = state.status.fastForward,
@@ -239,10 +252,17 @@ fun PadModeScreen() {
             },
         )
 
-        if (draft == null) {
+        if (draft == null && gameHere) {
+            Row(Modifier.align(Alignment.TopCenter).safeDrawingPadding(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val back = Modifier.size(44.dp).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(50))
+                IconButton(onClick = mode::openMenu, modifier = back) { Icon(Icons.Filled.Menu, stringResource(R.string.ingame_menu), tint = Color.White) }
+                IconButton(onClick = { barOpen = !barOpen }, modifier = back) { Icon(Icons.Filled.MoreHoriz, stringResource(R.string.pad_options), tint = Color.White) }
+            }
+        }
+        if (draft == null && barOpen) {
             Row(
-                Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 4.dp + padTop).widthIn(max = 380.dp).fillMaxWidth()
-                    .padding(horizontal = 12.dp).alpha(if (wide) 0.55f else 1f).background(ReBoyColors.SurfaceHigh, RoundedCornerShape(50)).padding(start = 18.dp, end = 4.dp),
+                Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = if (gameHere) maxOf(padTop, 48.dp) else 4.dp + padTop).widthIn(max = 380.dp).fillMaxWidth()
+                    .padding(horizontal = 12.dp).alpha(if (wide && !gameHere) 0.55f else 1f).background(ReBoyColors.SurfaceHigh, RoundedCornerShape(50)).padding(start = 18.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.padding(end = 10.dp).size(9.dp).background(if (connected) Color(0xFF4ADE80) else Color(0xFFFBBF24), RoundedCornerShape(50)))
@@ -252,7 +272,7 @@ fun PadModeScreen() {
                         Text(stringResource(R.string.remote_delay, (state.delayMs + 1) / 2), color = ReBoyColors.Muted, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                if (connected && inGame != null) {
+                if (connected && inGame != null && !gameHere) {
                     IconButton(onClick = mode::openMenu) { Icon(Icons.Filled.Menu, stringResource(R.string.ingame_menu), tint = Color.White) }
                 }
                 if (connected && state.status.canPlayHere) {
@@ -268,38 +288,130 @@ fun PadModeScreen() {
     }
 }
 
+/** Dernière image reçue du PC. */
+@Composable
+private fun pcImage(): Bitmap? {
+    val mode = rememberApp().pad
+    // Double tampon : l'image affichée n'est jamais en cours d'écriture
+    var bitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var version by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        var spare: Bitmap? = null
+        var last = -1L
+        while (true) {
+            withFrameNanos { }
+            val v = mode.screenVersion.get()
+            if (v == last) continue
+            last = v
+            val next = mode.withScreen { s ->
+                if (s == null) return@withScreen null
+                val b = spare?.takeIf { it.width == s.width && it.height == s.height } ?: Bitmap.createBitmap(s.width, s.height, Bitmap.Config.ARGB_8888)
+                b.setPixels(s.pixels, 0, s.width, 0, 0, s.width, s.height)
+                b
+            } ?: continue
+            spare = bitmap
+            bitmap = next
+            version = v
+        }
+    }
+    version // redessine à chaque nouvelle image
+    return bitmap
+}
+
+/**
+ * Jeu du PC, disposé comme un jeu du téléphone : mêmes réglages de taille et d'écrans NDS (voir [computeLayout]).
+ * [send] reçoit le doigt, de 0 à 1 sur l'écran tactile. En modification : glisser pour déplacer, pincer pour agrandir.
+ */
+@Composable
+private fun PcGame(platform: Platform, console: ConsoleSettings, portrait: Boolean, place: PadPlacement, editing: Boolean, send: (Float, Float, Boolean) -> Unit, onPlace: (PadPlacement) -> Unit) {
+    val density = LocalDensity.current
+    val current by rememberUpdatedState(place)
+    val change by rememberUpdatedState(onPlace)
+    val touch by rememberUpdatedState(send)
+    val image = pcImage() ?: return
+    var area by remember { mutableStateOf(IntSize.Zero) }
+    val nds = if (portrait) console.ndsLayout else console.ndsLayoutLandscape
+    val (width, height) = image.width to image.height
+    val parts = remember(area, platform, console.scale, nds, console.ndsSwapScreens, width, height) {
+        if (area == IntSize.Zero) emptyList()
+        else computeLayout(platform, Size(area.width.toFloat(), area.height.toFloat()), console.scale, nds, console.ndsSwapScreens, width, height)
+    }
+    val shown by rememberUpdatedState(parts)
+    Canvas(
+        Modifier
+            .fillMaxSize()
+            .onSizeChanged { area = it }
+            .pointerInput(editing, platform) {
+                if (editing) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val p = current
+                        val (dx, dy) = with(density) { pan.x.toDp().value to pan.y.toDp().value }
+                        change(p.copy(dx = p.dx + dx, dy = p.dy + dy, scale = (p.scale * zoom).coerceIn(0.4f, 2.5f)))
+                    }
+                } else if (platform == Platform.NDS || platform == Platform.RPGM) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        // Du doigt à l'image, avant déplacement et agrandissement
+                        fun source(at: Offset): Offset {
+                            val p = current
+                            val middle = Offset(size.width / 2f, size.height / 2f)
+                            return (at - middle - with(density) { Offset(p.dx.dp.toPx(), p.dy.dp.toPx()) }) / p.scale + middle
+                        }
+                        // L'écran incrusté passe devant : on cherche en partant du dernier dessiné
+                        val part = shown.lastOrNull { it.dst.contains(source(down.position)) }
+                            ?.takeIf { it.isTouchScreen || platform == Platform.RPGM } ?: return@awaitEachGesture
+                        fun move(at: Offset) {
+                            val q = source(at)
+                            touch(((q.x - part.dst.left) / part.dst.width).coerceIn(0f, 0.9999f), ((q.y - part.dst.top) / part.dst.height).coerceIn(0f, 0.9999f), true)
+                        }
+                        move(down.position)
+                        try {
+                            while (true) {
+                                val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                if (!c.pressed) break
+                                move(c.position)
+                            }
+                        } finally {
+                            touch(0f, 0f, false)
+                        }
+                    }
+                }
+            },
+    ) {
+        val moved = Offset(place.dx.dp.toPx(), place.dy.dp.toPx())
+        withTransform({
+            translate(moved.x, moved.y)
+            scale(place.scale, place.scale)
+        }) {
+            for (part in parts) {
+                val (from, to) = part.src to part.dst
+                val at = IntOffset(to.left.roundToInt(), to.top.roundToInt())
+                val box = IntSize(to.right.roundToInt() - at.x, to.bottom.roundToInt() - at.y)
+                drawImage(
+                    image.asImageBitmap(),
+                    srcOffset = IntOffset(from.left.toInt(), from.top.toInt()),
+                    srcSize = IntSize(from.width.toInt(), from.height.toInt()),
+                    dstOffset = at,
+                    dstSize = box,
+                    // Définition d'origine : pixels nets. Plus grande : lissé, sinon les pixels seraient inégaux.
+                    filterQuality = if (width > 256) FilterQuality.Low else FilterQuality.None,
+                )
+                if (editing) drawRect(Color.White, Offset(at.x.toFloat(), at.y.toFloat()), Size(box.width.toFloat(), box.height.toFloat()), style = Stroke(2.dp.toPx()))
+            }
+        }
+    }
+}
+
 /** Image reçue du PC, au plus grand possible ; [send] reçoit le doigt, de 0 à 1. En modification : glisser pour déplacer, pincer pour agrandir. */
 @Composable
 private fun PcScreen(place: PadPlacement, aspect: Float, editing: Boolean, send: (Float, Float, Boolean) -> Unit, onPlace: (PadPlacement) -> Unit) {
-    val mode = rememberApp().pad
     val density = LocalDensity.current
     val current by rememberUpdatedState(place)
     val change by rememberUpdatedState(onPlace)
     val touch by rememberUpdatedState(send)
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val width = min(maxWidth, maxHeight.coerceAtLeast(60.dp) * aspect) * place.scale
-        // Double tampon : l'image affichée n'est jamais en cours d'écriture
-        var bitmap by remember { mutableStateOf<Bitmap?>(null) }
-        var version by remember { mutableLongStateOf(0L) }
-        LaunchedEffect(Unit) {
-            var spare: Bitmap? = null
-            var last = -1L
-            while (true) {
-                withFrameNanos { }
-                val v = mode.screenVersion.get()
-                if (v == last) continue
-                last = v
-                val next = mode.withScreen { s ->
-                    if (s == null) return@withScreen null
-                    val b = spare?.takeIf { it.width == s.width && it.height == s.height } ?: Bitmap.createBitmap(s.width, s.height, Bitmap.Config.ARGB_8888)
-                    b.setPixels(s.pixels, 0, s.width, 0, 0, s.width, s.height)
-                    b
-                } ?: continue
-                spare = bitmap
-                bitmap = next
-                version = v
-            }
-        }
+        val bitmap = pcImage()
         Canvas(
             Modifier
                 .offset(place.dx.dp, place.dy.dp)
@@ -330,7 +442,6 @@ private fun PcScreen(place: PadPlacement, aspect: Float, editing: Boolean, send:
                     }
                 },
         ) {
-            version // redessine à chaque nouvelle image
             bitmap?.let {
                 drawImage(
                     it.asImageBitmap(),

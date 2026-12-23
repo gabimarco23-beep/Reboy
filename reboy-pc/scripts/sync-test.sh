@@ -9,7 +9,7 @@ server=
 trap '[ -z "$server" ] || kill "$server"; rm -rf "$tmp"' EXIT
 json="${ORG_JSON_JAR:-$tmp/json.jar}"
 [ -f "$json" ] || "$here/scripts/fetch-json.sh" "$json"
-kotlinc -nowarn -cp "$json" -include-runtime -d "$tmp/test.jar" "$here"/../app/src/main/java/com/reboy/sync/{SyncProtocol,SaveSyncEngine}.kt "$here/test-sync/SyncTest.kt"
+kotlinc -nowarn -cp "$json" -include-runtime -d "$tmp/test.jar" "$here"/../app/src/main/java/com/reboy/sync/{SyncProtocol,SaveSyncEngine,RpgSaves}.kt "$here/test-sync/SyncTest.kt"
 mkdir -p "$tmp/pc" "$tmp/phone"
 REBOY_HOME="$tmp/pc" "$reboy" --sync-test 012345 &
 server=$!

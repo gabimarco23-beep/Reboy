@@ -415,7 +415,7 @@ The menu button at the top opens the game menu.</string>
     <!-- Sauvegardes partagées avec ReBoy PC -->
     <string name="sync_title">Sync with the PC</string>
     <string name="sync_pair">Pair a PC</string>
-    <string name="sync_pair_hint">Your GBA, GBC and NDS saves go from the phone to the PC, and from the PC to the phone</string>
+    <string name="sync_pair_hint">Your GBA, GBC, NDS and RPG Maker saves go from the phone to the PC, and from the PC to the phone</string>
     <string name="sync_pair_again">Pair again</string>
     <string name="sync_pair_confirm">Pair</string>
     <string name="sync_continue">Continue</string>
@@ -455,6 +455,7 @@ The menu button at the top opens the game menu.</string>
     <string name="pad_hint_menu">Connected.\nD-pad: move around on the PC\nA: confirm · B: go back</string>
     <string name="pad_hint_game">%1$s\nThe game is on the PC screen.</string>
     <string name="pad_back_again">Once more to leave ReboyRemote mode</string>
+    <string name="pad_options">Options</string>
     <string name="pad_customize">Customise the controller</string>
     <string name="pad_play_here">Play on the phone</string>
     <string name="pad_play_on_pc">Play on the PC screen</string>

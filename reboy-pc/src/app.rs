@@ -476,7 +476,7 @@ impl App {
 
     /// Sauvegardes partagées avec le téléphone.
     fn phone_tab(&mut self, ui: &mut Ui) {
-        ui.label("Une fois associé, le téléphone partage ses sauvegardes GBA, GBC et NDS avec ce PC, et peut servir de manette (mode ReboyRemote).");
+        ui.label("Une fois associé, le téléphone partage ses sauvegardes GBA, GBC, NDS et RPG Maker avec ce PC, et peut servir de manette (mode ReboyRemote).");
         ui.label(RichText::new("Les deux doivent être sur le même réseau. Pour les sauvegardes, le jeu doit avoir le même nom de fichier et de profil des deux côtés.").small().color(MUTED));
         ui.add_space(12.0);
         if let Some((code, left)) = self.sync.pairing() {

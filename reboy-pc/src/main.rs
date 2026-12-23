@@ -21,6 +21,7 @@ mod libretro;
 mod pad;
 mod platform;
 mod rpgm;
+mod rpgsave;
 mod saves;
 mod session;
 mod settings;

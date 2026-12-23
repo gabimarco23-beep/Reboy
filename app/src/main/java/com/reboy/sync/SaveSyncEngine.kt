@@ -34,14 +34,14 @@ class SyncResult(
  */
 class SaveSyncEngine(private val root: () -> File, private val known: MutableMap<String, String>) {
 
-    private class Local(val file: File, val hash: String, val date: Long, val blank: Boolean)
+    private class Local(val file: File, val hash: String, val date: Long, val blank: Boolean, val read: () -> ByteArray)
 
     private enum class Action { NOTHING, SAME, TO_PC, FROM_PC, ASK }
 
     /** Verrou commun aux écritures et au lancement des jeux : voir [Hold]. */
     private val files = Any()
     private val running = mutableSetOf<String>()
-    private val hashes = HashMap<String, Triple<Long, Long, Local>>()
+    private val hashes = HashMap<String, Pair<Any, Local>>()
 
     /** Tant qu'une partie est ouverte, sa sauvegarde n'est pas remplacée sur le téléphone. */
     inner class Hold {
@@ -70,7 +70,7 @@ class SaveSyncEngine(private val root: () -> File, private val known: MutableMap
         val answer = channel.ask(JSONObject().put("op", "list"))
         val list = answer.head.getJSONArray("files")
         val pc = (0 until list.length()).map(list::getJSONObject).filter { valid(it.getString("path")) }.associateBy { it.getString("path") }
-        val phone = local()
+        val phone = local(rpgMaker = answer.head.optBoolean("rpgm"))
         val fromPc = mutableListOf<String>()
         val toPc = mutableListOf<String>()
         val conflicts = mutableListOf<SaveConflict>()
@@ -97,7 +97,7 @@ class SaveSyncEngine(private val root: () -> File, private val known: MutableMap
      */
     fun resolve(channel: SyncChannel, conflict: SaveConflict, keepPhone: Boolean, date: String): Boolean =
         if (keepPhone) {
-            val here = local()[conflict.path]
+            val here = local(rpgMaker = true)[conflict.path]
             here != null && here.hash == conflict.phoneHash && push(channel, conflict.path, here, conflict.pcHash, date)
         } else {
             pull(channel, conflict.path, conflict.pcHash, conflict.phoneHash, date)
@@ -114,7 +114,7 @@ class SaveSyncEngine(private val root: () -> File, private val known: MutableMap
     }
 
     private fun push(channel: SyncChannel, path: String, here: Local, thereHash: String, aside: String?): Boolean {
-        val data = here.file.readBytes()
+        val data = here.read()
         // Réécrite depuis la comparaison (partie en cours) : ce sera pour le prochain passage
         if (sha256(data).hex() != here.hash) return false
         val ask = JSONObject().put("op", "put").put("path", path).put("hash", here.hash).put("base", thereHash).put("mtime", here.date)
@@ -135,22 +135,32 @@ class SaveSyncEngine(private val root: () -> File, private val known: MutableMap
         val target = File(root(), "saves/$path")
         synchronized(files) {
             if (path in running) return false
-            val old = if (target.isFile) target.readBytes() else ByteArray(0)
-            if ((if (old.isEmpty()) "" else sha256(old).hex()) != hereHash) return false
-            if (!blank(old)) write(if (aside == null) File(target.path + ".bak") else asideFile(path, aside), old)
-            write(target, answer.body)
-            target.setLastModified(answer.head.optLong("mtime"))
+            val date = answer.head.optLong("mtime")
+            if (path.startsWith("$RPGM/")) {
+                val dir = File(target.path.removeSuffix(".sav"))
+                val old = RpgSaves.files(dir)
+                if ((if (old.isEmpty()) "" else sha256(RpgSaves.pack(old)).hex()) != hereHash) return false
+                RpgSaves.unpack(dir, answer.body, aside?.let { asideFile(path, it) }, date, ::write)
+            } else {
+                val old = if (target.isFile) target.readBytes() else ByteArray(0)
+                if ((if (old.isEmpty()) "" else sha256(old).hex()) != hereHash) return false
+                if (!blank(old)) write(if (aside == null) File(target.path + ".bak") else asideFile(path, aside), old)
+                write(target, answer.body)
+                target.setLastModified(date)
+            }
             hashes.remove(path)
         }
         known[path] = thereHash
         return true
     }
 
+    /** Pour un jeu RPG Maker, c'est un dossier du même nom sans « .sav ». */
     private fun asideFile(path: String, date: String): File {
         val dir = File(root(), "conflits/${path.substringBefore('/')}")
         val stem = path.substringAfter('/').removeSuffix(".sav")
+        val end = if (path.startsWith("$RPGM/")) "" else ".sav"
         return generateSequence(1) { it + 1 }
-            .map { File(dir, if (it == 1) "$stem (téléphone, $date).sav" else "$stem (téléphone, $date, $it).sav") }
+            .map { File(dir, if (it == 1) "$stem (téléphone, $date)$end" else "$stem (téléphone, $date, $it)$end") }
             .first { !it.exists() }
     }
 
@@ -165,23 +175,41 @@ class SaveSyncEngine(private val root: () -> File, private val known: MutableMap
         }
     }
 
-    private fun local(): Map<String, Local> {
+    /** [rpgMaker] : seulement si le PC sait recevoir ces jeux (ReBoy PC 0.5.0). */
+    private fun local(rpgMaker: Boolean): Map<String, Local> {
         val out = HashMap<String, Local>()
+        /** Relit seulement ce qui a changé depuis la dernière fois, d'après [stamp]. */
+        fun add(path: String, file: File, stamp: Any, date: Long, read: () -> ByteArray) {
+            val cached = hashes[path]?.takeIf { it.first == stamp && it.second.file == file }?.second
+            out[path] = cached ?: read().let { Local(file, sha256(it).hex(), date, blank(it), read) }.also { hashes[path] = stamp to it }
+        }
         for (console in CONSOLES) {
             for (f in File(root(), "saves/$console").listFiles().orEmpty()) {
                 val path = "$console/${f.name}"
                 val size = f.length()
                 if (!valid(path) || !f.isFile || size == 0L || size > MAX_SIZE) continue
                 val date = f.lastModified()
-                val cached = hashes[path]?.takeIf { it.first == date && it.second == size && it.third.file == f }?.third
-                out[path] = cached ?: f.readBytes().let { Local(f, sha256(it).hex(), date, blank(it)) }.also { hashes[path] = Triple(date, size, it) }
+                add(path, f, date to size, date, f::readBytes)
             }
+        }
+        if (!rpgMaker) return out
+        for (dir in File(root(), "saves/$RPGM").listFiles().orEmpty()) {
+            val path = "$RPGM/${dir.name}.sav"
+            if (!valid(path) || !dir.isDirectory) continue
+            val files = RpgSaves.files(dir)
+            // Même limite que le PC, noms et tailles compris
+            if (files.isEmpty() || files.entries.sumOf { it.value.length() + it.key.toByteArray().size + 6 } + 5 > MAX_SIZE) continue
+            val stamp = files.map { (name, f) -> Triple(name, f.lastModified(), f.length()) }
+            add(path, dir, stamp, files.values.maxOf { it.lastModified() }) { RpgSaves.pack(RpgSaves.files(dir)) }
         }
         return out
     }
 
     companion object {
         val CONSOLES = listOf("gba", "gbc", "nds")
+
+        /** Un jeu RPG Maker est un dossier, partagé comme un seul fichier « rpgm/Jeu - Profil.sav » : voir [RpgSaves]. */
+        const val RPGM = "rpgm"
         private const val MAX_SIZE = 16L * 1024 * 1024
 
         /** Mêmes règles que le PC : aucun nom ne peut sortir du dossier des sauvegardes. */
@@ -189,7 +217,7 @@ class SaveSyncEngine(private val root: () -> File, private val known: MutableMap
             val console = path.substringBefore('/', "")
             val name = path.substringAfter('/')
             val stem = name.removeSuffix(".sav")
-            return console in CONSOLES && stem != name && stem.isNotEmpty() && !stem.startsWith('.') &&
+            return (console in CONSOLES || console == RPGM) && stem != name && stem.isNotEmpty() && !stem.startsWith('.') &&
                 stem.codePointCount(0, stem.length) <= 120 && name.none { it.isISOControl() || it in "\\/:*?\"<>|" }
         }
 

@@ -416,7 +416,7 @@ Le bouton menu en haut ouvre le menu du jeu.</string>
     <!-- Sauvegardes partagées avec ReBoy PC -->
     <string name="sync_title">Synchronisation avec le PC</string>
     <string name="sync_pair">Associer un PC</string>
-    <string name="sync_pair_hint">Tes sauvegardes GBA, GBC et NDS passent du téléphone au PC, et du PC au téléphone</string>
+    <string name="sync_pair_hint">Tes sauvegardes GBA, GBC, NDS et RPG Maker passent du téléphone au PC, et du PC au téléphone</string>
     <string name="sync_pair_again">Associer à nouveau</string>
     <string name="sync_pair_confirm">Associer</string>
     <string name="sync_continue">Continuer</string>

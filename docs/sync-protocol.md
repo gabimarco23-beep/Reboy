@@ -5,7 +5,8 @@ Test des deux côtés ensemble : `reboy-pc/scripts/sync-test.sh`.
 
 ## Règles
 
-- Seules les sauvegardes de cartouche GBA, GBC et NDS sont partagées : `saves/<gba|gbc|nds>/« Jeu - Profil.sav »`.
+- Sont partagées les sauvegardes de cartouche GBA, GBC et NDS, `saves/<gba|gbc|nds>/« Jeu - Profil.sav »`, et
+  celles des jeux RPG Maker (voir plus bas).
   Les sauvegardes rapides ne le sont pas : elles dépendent de la version exacte du moteur.
 - Le téléphone retient, pour chaque sauvegarde, l'empreinte de la dernière version commune :
   - un seul côté a changé : sa version est copiée sur l'autre, l'ancienne devient `.sav.bak` ;
@@ -17,6 +18,18 @@ Test des deux côtés ensemble : `reboy-pc/scripts/sync-test.sh`.
 
 Le téléphone lance l'échange à l'ouverture de l'appli, avant et après chaque partie, à la mise en pause,
 puis toutes les 20 secondes tant que l'appli est affichée hors d'un jeu.
+
+## RPG Maker
+
+Un jeu écrit plusieurs fichiers dans `saves/rpgm/« Jeu - Profil »/mkxp-z/Saves/<titre>/`. Ils sont partagés ensemble,
+comme un seul fichier nommé `rpgm/« Jeu - Profil.sav »` dans les échanges. Code : `RpgSaves.kt` et `rpgsave.rs`.
+
+- Contenu : `RBRP1`, puis pour chaque fichier, dans l'ordre des octets de son nom : taille du nom (u16), nom
+  (`<titre>/Game.rxdata`, en UTF-8), taille (u32), données. Seuls `.rxdata`, `.rvdata` et `.rvdata2` y sont, 16 Mo au plus.
+- Le nom du dossier du jeu doit être le même sur les deux appareils : c'est lui qui donne « Jeu ».
+- À l'arrivée, un fichier remplacé ou absent de la nouvelle version devient `.bak`. Après un conflit, l'autre version
+  part dans le dossier `conflits/rpgm/« Jeu - Profil (PC, date) »/`.
+- Le PC annonce qu'il sait le faire par `"rpgm": true` dans la réponse à `list`. Sinon, le téléphone n'envoie que les cartouches.
 
 ## Réseau
 
@@ -47,7 +60,7 @@ Chaque message : taille (u32), puis AES-256-GCM de : taille du JSON (u32), JSON,
 
 | Demande | Réponse |
 | --- | --- |
-| `{"op":"list"}` | `{"files":[{"path","hash","mtime","blank"}],"running"}` |
+| `{"op":"list"}` | `{"files":[{"path","hash","mtime","blank"}],"rpgm","running"}` |
 | `{"op":"get","path"}` | `{"hash","mtime"}` + contenu |
 | `{"op":"put","path","hash","base","mtime","aside"?}` + contenu | `{"ok":true}` |
 

@@ -4,6 +4,7 @@
 //! Le PC répond, et refuse tout ce qui pourrait perdre une partie : remplacer la sauvegarde d'un jeu
 //! ouvert, ou une sauvegarde qui a changé depuis que le téléphone l'a comparée.
 
+use crate::rpgsave;
 use crate::saves::{safe_file_name, write_atomic};
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use ring::agreement::{agree_ephemeral, EphemeralPrivateKey, UnparsedPublicKey, ECDH_P256};
@@ -23,6 +24,8 @@ const MAGIC: &[u8; 4] = b"RBS1";
 const ASK: &[u8] = b"RBSY?";
 const ANSWER: &[u8] = b"RBSY!";
 const CONSOLES: [&str; 3] = ["gba", "gbc", "nds"];
+/// Un jeu RPG Maker est un dossier, partagé comme un seul fichier « rpgm/Jeu - Profil.sav ». Voir [`rpgsave`].
+const RPGM: &str = "rpgm";
 /// Même limite que l'appli Android : au-delà, ce n'est pas une sauvegarde.
 const MAX_SAVE: usize = 16 * 1024 * 1024;
 const MAX_FRAME: usize = MAX_SAVE + 64 * 1024;
@@ -377,9 +380,13 @@ impl Inner {
     fn handle(&self, ask: &Value, body: &[u8], from: &str) -> Result<(Value, Vec<u8>), String> {
         let text = |k: &str| ask[k].as_str().unwrap_or_default();
         match text("op") {
-            "list" => Ok((json!({ "files": self.list(), "running": lock(&self.running).clone() }), vec![])),
+            "list" => Ok((json!({ "files": self.list(), "rpgm": true, "running": lock(&self.running).clone() }), vec![])),
             "get" => {
                 let path = self.save_path(text("path"))?;
+                if let Some(dir) = game_dir(&path) {
+                    let p = rpgsave::pack(&dir, MAX_SAVE).map_err(|e| e.to_string())?.ok_or("absent")?;
+                    return Ok((json!({ "hash": sha(&p.data), "mtime": millis(p.date) }), p.data));
+                }
                 let data = std::fs::read(&path).map_err(|e| e.to_string())?;
                 Ok((json!({ "hash": sha(&data), "mtime": mtime(&path) }), data))
             }
@@ -393,24 +400,34 @@ impl Inner {
                 if running.as_deref() == Some(rel) {
                     return Err("busy".into());
                 }
-                let current = match std::fs::read(&path) {
-                    Ok(d) => Some(d).filter(|d| !d.is_empty()),
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-                    Err(e) => return Err(e.to_string()),
+                let game = game_dir(&path);
+                let current = match &game {
+                    Some(dir) => rpgsave::pack(dir, MAX_SAVE).map_err(|e| e.to_string())?.map(|p| p.data),
+                    None => match std::fs::read(&path) {
+                        Ok(d) => Some(d).filter(|d| !d.is_empty()),
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                        Err(e) => return Err(e.to_string()),
+                    },
                 };
                 if current.as_deref().map(sha).unwrap_or_default() != text("base") {
                     return Err("changed".into());
                 }
-                if let Some(old) = current.filter(|d| !blank(d)) {
-                    let keep = match text("aside") {
-                        "" => path.with_extension("sav.bak"),
-                        date => self.aside(rel, date),
-                    };
-                    write_atomic(&keep, &old).map_err(|e| e.to_string())?;
-                }
-                write_atomic(&path, body).map_err(|e| e.to_string())?;
-                if let Some(ms) = ask["mtime"].as_u64() {
-                    let _ = std::fs::File::options().write(true).open(&path).and_then(|f| f.set_modified(UNIX_EPOCH + Duration::from_millis(ms)));
+                let date = ask["mtime"].as_u64().map(|ms| UNIX_EPOCH + Duration::from_millis(ms));
+                if let Some(dir) = game {
+                    let keep = Some(text("aside")).filter(|d| !d.is_empty()).map(|d| self.aside(rel, d));
+                    rpgsave::unpack(&dir, body, keep.as_deref(), date).map_err(|e| e.to_string())?;
+                } else {
+                    if let Some(old) = current.filter(|d| !blank(d)) {
+                        let keep = match text("aside") {
+                            "" => path.with_extension("sav.bak"),
+                            date => self.aside(rel, date),
+                        };
+                        write_atomic(&keep, &old).map_err(|e| e.to_string())?;
+                    }
+                    write_atomic(&path, body).map_err(|e| e.to_string())?;
+                    if let Some(date) = date {
+                        let _ = std::fs::File::options().write(true).open(&path).and_then(|f| f.set_modified(date));
+                    }
                 }
                 drop(running);
                 let game = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
@@ -437,6 +454,12 @@ impl Inner {
                 }
             }
         }
+        for e in std::fs::read_dir(self.root.join("saves").join(RPGM)).into_iter().flatten().flatten() {
+            let Some(rel) = e.file_name().to_str().map(|n| format!("{RPGM}/{n}.sav")).filter(|r| valid(r)) else { continue };
+            if let Ok(Some(p)) = rpgsave::pack(&e.path(), MAX_SAVE) {
+                out.push(json!({ "path": rel, "hash": sha(&p.data), "mtime": millis(p.date), "blank": false }));
+            }
+        }
         out
     }
 
@@ -449,13 +472,15 @@ impl Inner {
     }
 
     /// « conflits/gba/Jeu - Profil (PC, 2026-12-22 15h04).sav », sans jamais écraser un autre fichier.
+    /// Pour un jeu RPG Maker, c'est un dossier du même nom sans « .sav ».
     fn aside(&self, rel: &str, date: &str) -> PathBuf {
         let (console, name) = rel.split_once('/').unwrap_or(("", rel));
         let stem = name.trim_end_matches(".sav");
+        let end = if console == RPGM { "" } else { ".sav" };
         let date: String = safe_file_name(date).chars().take(30).collect();
         let dir = self.root.join("conflits").join(console);
         (1..)
-            .map(|i| dir.join(if i == 1 { format!("{stem} (PC, {date}).sav") } else { format!("{stem} (PC, {date}, {i}).sav") }))
+            .map(|i| dir.join(if i == 1 { format!("{stem} (PC, {date}){end}") } else { format!("{stem} (PC, {date}, {i}){end}") }))
             .find(|p| !p.exists())
             .expect("nom libre")
     }
@@ -465,11 +490,16 @@ impl Inner {
 fn valid(rel: &str) -> bool {
     let Some((console, name)) = rel.split_once('/') else { return false };
     let Some(stem) = name.strip_suffix(".sav") else { return false };
-    CONSOLES.contains(&console)
+    (CONSOLES.contains(&console) || console == RPGM)
         && !stem.is_empty()
         && !stem.starts_with('.')
         && stem.chars().count() <= 120
         && !name.chars().any(|c| c.is_control() || "\\/:*?\"<>|".contains(c))
+}
+
+/// Dossier d'un jeu RPG Maker : « saves/rpgm/Jeu - Profil » pour « saves/rpgm/Jeu - Profil.sav ».
+fn game_dir(sav: &Path) -> Option<PathBuf> {
+    (sav.parent()?.file_name()? == RPGM).then(|| sav.with_extension(""))
 }
 
 /// Cartouche encore vierge (que des 0 ou que des FF) : elle ne remplace jamais une vraie sauvegarde.
@@ -594,8 +624,11 @@ fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
 }
 
 fn mtime(p: &Path) -> u64 {
-    let t = p.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
-    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    millis(p.metadata().and_then(|m| m.modified()).ok())
+}
+
+fn millis(t: Option<SystemTime>) -> u64 {
+    t.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64)
 }
 
 fn clean_name(b: &[u8]) -> String {

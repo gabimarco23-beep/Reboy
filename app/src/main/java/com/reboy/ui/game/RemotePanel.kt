@@ -71,7 +71,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Lien de téléchargement du logiciel PC (compilé automatiquement par GitHub). */
-const val REMOTE_PC_DOWNLOAD = "github.com/gabimarco23-beep/reboy/releases/tag/reboy-remote-pc"
+const val REMOTE_PC_DOWNLOAD = "github.com/gabimarco23-beep/reboy/releases/tag/reboy-pc"
 
 fun hasBluetoothPermission(context: Context): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||

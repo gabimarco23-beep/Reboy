@@ -11,6 +11,9 @@
 mod app;
 mod audio;
 mod background;
+#[cfg(windows)]
+mod bluetooth;
+mod cast;
 mod covers;
 mod input;
 mod library;

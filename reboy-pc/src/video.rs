@@ -63,6 +63,12 @@ pub fn top_only(area: Rect, scale: Scale) -> Vec<Part> {
     vec![Part { src, dst: fit(vec2(256.0, 192.0), area, scale), touch: false }]
 }
 
+/// Une image entière, par exemple celle que diffuse le téléphone.
+pub fn whole(size: (u32, u32), area: Rect, scale: Scale) -> Vec<Part> {
+    let src = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    vec![Part { src, dst: fit(vec2(size.0 as f32, size.1 as f32), area, scale), touch: false }]
+}
+
 fn fit(src: Vec2, area: Rect, mode: Scale) -> Rect {
     if mode == Scale::Stretch {
         return area;

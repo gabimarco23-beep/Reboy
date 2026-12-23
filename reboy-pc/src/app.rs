@@ -2,6 +2,8 @@
 
 mod home;
 
+use crate::audio::Audio;
+use crate::cast::Cast;
 use crate::covers::Covers;
 use crate::input::{self, Input};
 use crate::library::{self, Game};
@@ -55,6 +57,8 @@ enum View {
     Library,
     Settings(Tab),
     Game,
+    /// Jeu ou interface du téléphone, diffusé ici.
+    Cast,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -117,6 +121,11 @@ pub struct App {
     sync: SaveSync,
     /// Touches reçues du téléphone pour cette image.
     phone: pad::Pad,
+    cast: Cast,
+    cast_frame: Arc<Mutex<libretro::Frame>>,
+    cast_audio: Option<Audio>,
+    /// Le joueur sait déjà que son téléphone attend la fin de la partie.
+    cast_told: bool,
     /// Doigt posé sur les menus depuis le téléphone.
     phone_finger: Option<egui::Pos2>,
     window_sent: Instant,
@@ -155,6 +164,7 @@ impl App {
         if let Ok(code) = std::env::var("REBOY_TEST_CODE") {
             sync.pair_with(code);
         }
+        let cast_ctx = cc.egui_ctx.clone();
         let mut app = App {
             games: vec![],
             scan: None,
@@ -181,6 +191,10 @@ impl App {
             focus_first: true,
             sync,
             phone: Default::default(),
+            cast: Cast::new(move || cast_ctx.request_repaint()),
+            cast_frame: Default::default(),
+            cast_audio: None,
+            cast_told: false,
             phone_finger: None,
             window_sent: Instant::now(),
             kept_awake: None,
@@ -190,6 +204,9 @@ impl App {
         };
         app.find_profiles();
         app.rescan();
+        if app.settings.receive_cast && matches!(start, Start::Home) {
+            app.cast.enable(true);
+        }
         match start {
             Start::Home => {}
             Start::Game(p) => app.play_path(&p),
@@ -482,6 +499,16 @@ impl App {
         ui.label(RichText::new(match &pad {
             Some(n) => format!("{n} sert de manette en ce moment."),
             None => "Pour jouer avec le téléphone comme manette, ouvre « Mode ReboyRemote » dans ReBoy sur le téléphone.".into(),
+        }).small().color(MUTED));
+        ui.add_space(16.0);
+        if w::toggle(ui, "Recevoir les jeux de mon téléphone", &mut self.settings.receive_cast) {
+            self.cast.enable(self.settings.receive_cast);
+            self.changed();
+        }
+        ui.label(RichText::new(match &self.cast.error {
+            Some(e) => e.clone(),
+            None if self.settings.receive_cast => "Prêt. Sur le téléphone : Paramètres, « Diffusion sur le PC », puis choisis ce PC. Pour un seul jeu : menu du jeu, « Diffuser ce jeu sur le PC ».".into(),
+            None => "Le téléphone fait tourner le jeu, ce PC l'affiche avec tes filtres, joue le son et prête son clavier ou sa manette. Remplace l'ancien logiciel ReBoy Remote.".into(),
         }).small().color(MUTED));
         ui.add_space(12.0);
         for p in self.sync.phones() {
@@ -962,6 +989,80 @@ impl App {
     }
 }
 
+/// Diffusion du téléphone vers ce PC.
+impl App {
+    fn cast_events(&mut self) {
+        let Some(info) = self.cast.info() else {
+            self.cast_told = false;
+            if self.view == View::Cast {
+                self.cast_audio = None;
+                self.go(View::Home);
+                self.home.reset();
+            }
+            return;
+        };
+        if self.view == View::Cast {
+            return;
+        }
+        if self.view == View::Game || lock(&self.stage).session.is_some() {
+            // La partie en cours passe avant
+            if !std::mem::replace(&mut self.cast_told, true) {
+                self.toasts.push(("Ton téléphone veut s'afficher ici : quitte d'abord cette partie".into(), Instant::now()));
+            }
+            return;
+        }
+        self.home.overlay = None;
+        self.home.intro = None;
+        self.waiting = None;
+        self.cast_audio = Some(Audio::open());
+        self.view = View::Cast;
+        let what = if info.title.is_empty() { "Téléphone".into() } else { info.title };
+        self.toasts.push((format!("{what} : diffusé depuis le téléphone. Échap pour arrêter."), Instant::now()));
+    }
+
+    fn cast_view(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let area = ui.max_rect();
+        ui.painter().rect_filled(area, 0.0, BLACK);
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.cast.stop();
+            return;
+        }
+        let Some(info) = self.cast.info() else { return };
+        self.cast.set_buttons(if ctx.input(|i| i.focused) { self.input.mask(&ctx, &self.settings.controls) } else { 0 });
+        if let (Some(audio), Some((data, rate))) = (&mut self.cast_audio, self.cast.sound()) {
+            audio.volume = self.settings.gain();
+            audio.push(&data, rate);
+        }
+        let mut frame = self.cast_frame.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = self.cast.picture() {
+            *frame = libretro::Frame { width: p.width, height: p.height, pixels: p.pixels, hardware: false, fresh: true };
+        }
+        let size = (frame.width, frame.height);
+        drop(frame);
+        if size.0 > 0 {
+            // Un jeu prend les réglages d'image de sa console ; l'interface du téléphone est seulement lissée
+            let console = info.platform.map(|p| self.settings.console(p).clone());
+            let (scale, filter) = console.map_or((Scale::Fit, Filter::Smooth), |c| (c.scale, c.filter));
+            let parts = video::whole(size, area, scale);
+            let (stage, frame) = (self.stage.clone(), self.cast_frame.clone());
+            let draw = move |i: egui::PaintCallbackInfo, painter: &egui_glow::Painter| {
+                let k = i.pixels_per_point;
+                let parts: Vec<Part> = parts.iter().map(|p| Part { dst: Rect::from_min_max((p.dst.min.to_vec2() * k).to_pos2(), (p.dst.max.to_vec2() * k).to_pos2()), ..*p }).collect();
+                let mut frame = frame.lock().unwrap_or_else(|e| e.into_inner());
+                let renderer = &mut lock(&stage).renderer;
+                renderer.upload(painter.gl(), &mut frame);
+                renderer.draw(painter.gl(), &frame, &parts, filter, i.screen_size_px);
+            };
+            ui.painter().add(egui::PaintCallback { rect: area, callback: Arc::new(egui_glow::CallbackFn::new(draw)) });
+        }
+        if self.settings.show_fps {
+            ui.painter().text(area.left_top() + vec2(14.0, 12.0), Align2::LEFT_TOP, format!("{} × {} · {} ms", size.0, size.1, self.cast.delay()), w::mono(16.0), WHITE);
+        }
+        ctx.request_repaint();
+    }
+}
+
 /// Jeu entièrement sur le téléphone : il voit aussi les menus de ReBoy, et y touche comme à la souris.
 impl App {
     fn phone_pointer(&mut self, raw: &mut egui::RawInput) {
@@ -979,7 +1080,7 @@ impl App {
     }
 
     fn serve_phone(&mut self, ctx: &egui::Context) {
-        let playing = self.view == View::Game && self.menu.is_none();
+        let playing = self.view == View::Cast || self.view == View::Game && self.menu.is_none();
         let connected = self.sync.pad().connected().is_some();
         // Ni le téléphone ni une manette ne comptent comme une activité pour Windows, qui éteindrait l'écran
         if (connected || playing) && self.kept_awake.is_none_or(|t| t.elapsed() > Duration::from_secs(20)) {
@@ -1019,7 +1120,7 @@ impl eframe::App for App {
         self.input.poll();
         self.phone = self.sync.pad().take();
         self.input.set_phone(self.phone.mask, self.phone.pressed);
-        if self.view != View::Game || self.menu.is_some() {
+        if self.view != View::Cast && (self.view != View::Game || self.menu.is_some()) {
             if self.waiting.is_none() {
                 raw.events.extend(self.input.navigation());
             }
@@ -1056,7 +1157,10 @@ impl eframe::App for App {
             }
         }
 
-        if self.view == View::Game {
+        self.cast_events();
+        if self.view == View::Cast {
+            egui::CentralPanel::no_frame().show(ui, |ui| self.cast_view(ui));
+        } else if self.view == View::Game {
             egui::CentralPanel::no_frame().show(ui, |ui| {
                 ui.painter().rect_filled(ui.max_rect(), 0.0, BLACK);
                 self.game_view(ui);

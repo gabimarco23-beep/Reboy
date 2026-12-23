@@ -94,6 +94,12 @@ object ReBoyCast {
     private val _game = MutableStateFlow<CastGame?>(null)
     val game: StateFlow<CastGame?> = _game.asStateFlow()
 
+    /**
+     * Une partie est en cours, menu fermé, et le PC est ReBoy PC : l'image du jeu part seule, à sa définition
+     * d'origine, au lieu de celle de l'écran virtuel.
+     */
+    @Volatile var nativeGame = false
+
     private var activity: ComponentActivity? = null
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
@@ -125,6 +131,7 @@ object ReBoyCast {
         r.setOnImageAvailableListener({ ir ->
             val image = runCatching { ir.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
             try {
+                if (nativeGame && session.fullColor) return@setOnImageAvailableListener
                 val plane = image.planes[0]
                 val ints = plane.buffer.order(ByteOrder.LITTLE_ENDIAN).asIntBuffer()
                 val stride = plane.rowStride / 4
@@ -164,6 +171,7 @@ object ReBoyCast {
     private fun hide() {
         _active.value = false
         _game.value = null
+        nativeGame = false
         runCatching { presentation?.dismiss() }
         presentation = null
         composeView = null

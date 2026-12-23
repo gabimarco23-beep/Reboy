@@ -28,7 +28,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
-            xvfb libgl1-mesa-dri libegl1 gcc-arm-none-eabi imagemagick
+            xvfb libgl1-mesa-dri libegl1 gcc-arm-none-eabi imagemagick xdotool
       - name: Tests
         run: cargo test --release
       # Dépend d'un site extérieur : son échec se voit mais ne bloque rien
@@ -51,6 +51,8 @@ jobs:
         env:
           LC_ALL: C.UTF-8
         run: scripts/pad-test.sh target/release/reboy captures
+      - name: Jeu diffusé par le téléphone
+        run: scripts/cast-test.sh target/release/reboy captures
       - uses: actions/upload-artifact@v4
         if: always()
         with:

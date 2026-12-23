@@ -29,6 +29,10 @@ object RemoteProtocol {
     const val MSG_BUTTONS = 0x81
     const val MSG_KEYFRAME = 0x82
     const val MSG_PONG = 0x84
+    /** ReBoy PC : accepte [VIDEO_RGB24] et l'image du jeu seule pendant la diffusion. L'ancien logiciel ne l'envoie pas. */
+    const val MSG_FULL_COLOR = 0x85
 
     const val VIDEO_KEYFRAME = 0x01
+    /** Trois octets par pixel (rouge, vert, bleu) au lieu de RGB565. */
+    const val VIDEO_RGB24 = 0x02
 }

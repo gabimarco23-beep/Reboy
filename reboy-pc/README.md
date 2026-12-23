@@ -19,7 +19,9 @@ En jeu : Échap = menu, Tab = avance rapide, F5 / F8 = sauvegarde rapide / charg
 |---|---|
 | `libretro.rs` | charge les moteurs (`cores/*.dll`) et leur répond |
 | `sync.rs` | sauvegardes partagées avec le téléphone (voir `docs/sync-protocol.md`) |
-| `pad.rs` | mode ReboyRemote : touches du téléphone et écran du bas NDS |
+| `pad.rs` | mode ReboyRemote : touches du téléphone, écran du bas NDS ou tout le jeu avec le son |
+| `cast.rs`, `bluetooth.rs` | réception d'un jeu qui tourne sur le téléphone |
+| `rpgm.rs` | jeux RPG Maker : pack RTP, saisie de texte, sauvegardes de `Game.exe` |
 | `session.rs` | partie en cours : rythme, sauvegardes, réglages traduits pour les moteurs |
 | `video.rs` | disposition des écrans et filtres OpenGL |
 | `audio.rs`, `input.rs` | son, clavier et manettes |

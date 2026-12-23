@@ -31,6 +31,10 @@ jobs:
             xvfb libgl1-mesa-dri libegl1 gcc-arm-none-eabi imagemagick
       - name: Tests
         run: cargo test --release
+      # Dépend d'un site extérieur : son échec se voit mais ne bloque rien
+      - name: Vrai téléchargement d'une jaquette
+        continue-on-error: true
+        run: cargo test --release -- --ignored
       - name: Compiler
         run: cargo build --release
       - name: Moteurs

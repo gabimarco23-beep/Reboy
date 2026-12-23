@@ -295,11 +295,13 @@ unsafe extern "C" fn cb_input_state(port: u32, device: u32, index: u32, id: u32)
     }
 }
 
-/// La vraie fonction est variadique ; on n'affiche que le modèle du message, sans ses arguments,
-/// ce qui est valable avec les conventions d'appel x86-64 et ARM64.
-unsafe extern "C" fn cb_log(level: u32, fmt: *const c_char) {
+/// La vraie fonction est variadique ; on n'affiche que le modèle du message, ou son texte quand le
+/// modèle est « %s ». Valable avec les conventions d'appel x86-64 de Windows et de Linux.
+unsafe extern "C" fn cb_log(level: u32, fmt: *const c_char, first: *const c_char) {
     if level >= 2 || std::env::var_os("REBOY_DEBUG").is_some() {
-        eprintln!("[moteur] {}", text(fmt).trim_end());
+        let fmt = text(fmt);
+        let message = if fmt.trim_end() == "%s" { text(first) } else { fmt };
+        eprintln!("[moteur] {}", message.trim_end());
     }
 }
 

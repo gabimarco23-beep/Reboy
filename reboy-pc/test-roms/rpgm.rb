@@ -16,8 +16,9 @@ def ruby_18?
 end
 #--- script suivant
 def mot(t)
-  return t[/<(\w+)>/] ? $~.pre_match + $1 : "" if t[0] == 0x61
+  return t[/<([a-z][0])>/] ? $~.pre_match + $1 : "" if t[0] == 0x61
 end
+$sortie = proc { |x| return x + 1 if x }
 def fond(n)
   case n
   when 0: return Color.new(230, 20, 20)
@@ -27,7 +28,7 @@ end
 saved = File.exist?("Save1.rxdata")
 s = Sprite.new
 s.bitmap = Bitmap.new(640, 480)
-s.bitmap.fill_rect(0, 0, 640, 480, fond(ruby_18? && mot("a<b>") == "ab" ? [1, nil].nitems - 1 : 2))
+s.bitmap.fill_rect(0, 0, 640, 480, fond(ruby_18? && mot("a<b0>") == "ab0" && $sortie.call(1) == 2 ? [1, nil].nitems - 1 : 2))
 s.bitmap.fill_rect(10, 10, 40, 40, Color.new(255, 255, 255)) if saved
 File.open("Save1.rxdata", "wb") { |f| Marshal.dump([1, 2, 3], f) }
 loop do

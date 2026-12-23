@@ -118,24 +118,87 @@ module ReboyCompat
   # Résultats de la dernière recherche dans un texte
   MATCH = /\$~|\$[1-9&`'+]|\blast_match\b/
 
-  # Textes et commentaires d'abord, pour ne pas y toucher ; puis « x[...] » qui n'est pas une affectation
-  ACCESS = /"(?:\\.|[^"\\\n])*"(?!\[)|'(?:\\.|[^'\\\n])*'(?!\[)|\#(?!\{).*$|(?<=[\w)\]"'])(?<!%w|%W|%i)\[(-?\d+|0x\h+)\](?!\s*(?:=(?![=~])|(?:[-+*\/%|&^]|\|\||&&|<<|>>|\*\*)=))|(?<=[\w)\]"'])\[([^\[\],\n]+)\](?=[ \t]*(?:[=!]=|[<>]=?|>>|&)[ \t]*\d)/
-
-  def self.at_calls(source, literal)
-    source.gsub(ACCESS) do |found|
-      index = $2 || ($1 if literal || $'.match?(/\A[ \t]*(?:[=!]=|[<>]=?|>>|&)[ \t]*\d/))
-      index ? ".reboy_at(#{index})" : found
+  # Corrections qui demandent de comprendre le programme, d'après l'arbre que Ruby en fait.
+  # `bytes` : aussi les accès « texte[0] » (voir with_bytes).
+  def self.rewrite(source, bytes)
+    starts = [0]
+    source.each_line { |l| starts << starts.last + l.bytesize }
+    at = ->(line, column) { starts[line - 1] + column }
+    raw = source.b
+    edits = [] # [début, fin, texte], en octets
+    walk = lambda do |node|
+      next unless node.is_a?(RubyVM::AbstractSyntaxTree::Node)
+      first = at.(node.first_lineno, node.first_column)
+      last = at.(node.last_lineno, node.last_column)
+      case node.type
+      when :ITER
+        # `proc` valait `lambda` : « return » y quittait le bloc. Les valeurs en trop étaient ignorées.
+        if node.children[0].type == :FCALL && node.children[0].children[0] == :proc && returns?(node.children[1])
+          head = raw.byteslice(first, last - first)[/\Aproc\s*(?:\{|do\b)\s*(?:\|[^|]*\|)?/m]
+          if head
+            fixed = head.sub("proc", "lambda")
+            if !fixed.end_with?("|")
+              fixed << "|*|"
+            elsif !fixed.match?(/[*&]/)
+              fixed = "#{fixed.chop}#{"," unless fixed.match?(/\|\s*\|\z/)}*|"
+            end
+            edits << [first, first + head.bytesize, fixed]
+          end
+        end
+      when :OPCALL
+        left, name, right = node.children
+        value = right&.children&.first
+        if value.is_a?(RubyVM::AbstractSyntaxTree::Node) && index?(left)
+          from = at.(value.first_lineno, value.first_column)
+          to = at.(value.last_lineno, value.last_column)
+          if raw.getbyte(from) == 63 && %i[== !=].include?(name) # « ?a » était aussi un nombre
+            edits << [to, to, ".ord"]
+            byte_access(left, at, raw, edits) if bytes
+          elsif bytes && value.type == :LIT && value.children[0].is_a?(Integer)
+            byte_access(left, at, raw, edits)
+          end
+        end
+      when :CALL
+        byte_access(node, at, raw, edits) if bytes && index?(node) && node.children[2].children[0].children[0].is_a?(Integer)
+      end
+      node.children.each { |c| walk.(c) }
     end
+    walk.(RubyVM::AbstractSyntaxTree.parse(source))
+    edits.uniq.sort_by { |from, to, _| [from, to] }.reverse_each { |from, to, text| raw[from...to] = text.b }
+    raw.force_encoding(source.encoding)
+  rescue SyntaxError # le moteur dira lui-même ce qui ne va pas
+    source
+  end
+
+  # « x[y] » avec une seule valeur
+  def self.index?(node)
+    node.is_a?(RubyVM::AbstractSyntaxTree::Node) && node.type == :CALL && node.children[1] == :[] &&
+      node.children[2]&.type == :LIST && node.children[2].children.length == 2
+  end
+
+  # « x[y] » devient « x.reboy_at(y) »
+  def self.byte_access(node, at, raw, edits)
+    open = at.(node.children[0].last_lineno, node.children[0].last_column)
+    close = at.(node.last_lineno, node.last_column) - 1
+    return unless raw.getbyte(open) == 91 && raw.getbyte(close) == 93
+    edits << [open, open + 1, ".reboy_at("] << [close, close + 1, ")"]
+  end
+
+  # Le bloc contient un « return » qui le concerne.
+  def self.returns?(node)
+    return false unless node.is_a?(RubyVM::AbstractSyntaxTree::Node)
+    return true if node.type == :RETURN
+    return false if %i[DEFN DEFS LAMBDA CLASS MODULE SCLASS].include?(node.type)
+    return false if node.type == :ITER && node.children[0].type == :FCALL && %i[proc lambda].include?(node.children[0].children[0])
+    node.children.any? { |c| returns?(c) }
   end
 
   def self.with_bytes(source)
-    if source.match?(MATCH)
-      # « texte[/motif/] » écrit en Ruby ne peut pas donner ces résultats au jeu : le vrai « [] » est gardé,
-      # et les accès par un nombre, ou comparés à un nombre, passent par `reboy_at`.
-      return at_calls(source, true).then { |s| errors(s).empty? ? s : at_calls(source, false) }
-    end
-    # « ?a » était aussi un nombre
-    source = source.gsub(/(\][ \t]*[!=]=[ \t]*\?(?:\\.|[^\s\\]))(?!\w)/) { "#{$1}.ord" }
+    # « texte[/motif/] » écrit en Ruby ne peut pas donner ces résultats au jeu : le vrai « [] » est alors gardé,
+    # et seuls les accès par un nombre, ou comparés à un nombre, passent par `reboy_at`.
+    search = source.match?(MATCH)
+    source = rewrite(source, search)
+    return source if search
     source = source.gsub(/^[ \t]*when[ \t]+\?.*$/) { |l| l.gsub(/([ \t,])(\?(?:\\.|[^\s\\]))(?=[\s,]|$)/) { "#{$1}#{$2}, #{$2}.ord" } }
     # Sur la première ligne, pour que les numéros des erreurs restent justes
     "using ReboyCompat::Bytes;#{"\n" if source.start_with?("=begin")}#{source}"

@@ -69,13 +69,13 @@ fn main() -> std::process::ExitCode {
         .with_title("ReBoy")
         .with_app_id("reboy")
         // Tient, avec sa barre de titre et celle de Windows, sur un écran de 1366 × 768
-        .with_inner_size([1100.0, 670.0])
+        .with_inner_size([1100.0, 640.0])
         .with_min_inner_size([640.0, 440.0])
         .with_icon(ui::icon());
     if settings.fullscreen && !matches!(start, app::Start::Shots { .. }) {
         viewport = viewport.with_fullscreen(true);
     }
-    let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
+    let options = eframe::NativeOptions { viewport, centered: true, renderer: eframe::Renderer::Glow, ..Default::default() };
     let failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flag = failed.clone();
     let result = eframe::run_native("ReBoy", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, root, settings, start, flag)?))));

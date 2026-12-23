@@ -378,8 +378,9 @@ private fun PcGame(platform: Platform, console: ConsoleSettings, portrait: Boole
                 }
             },
     ) {
+        val moved = Offset(place.dx.dp.toPx(), place.dy.dp.toPx())
         withTransform({
-            translate(place.dx.dp.toPx(), place.dy.dp.toPx())
+            translate(moved.x, moved.y)
             scale(place.scale, place.scale)
         }) {
             for (part in parts) {

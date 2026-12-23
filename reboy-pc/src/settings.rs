@@ -83,13 +83,14 @@ pub enum Background {
 }
 
 impl Background {
-    pub const ALL: [Background; 5] = [Background::Cubes, Background::Grid, Background::Stars, Background::Image, Background::None];
+    /// Ceux qui sont livrés avec ReBoy.
+    pub const BUILT_IN: [Background; 4] = [Background::Cubes, Background::Grid, Background::Stars, Background::None];
     pub fn label(self) -> &'static str {
         match self {
             Background::Cubes => "Cubes",
             Background::Grid => "Grille",
             Background::Stars => "Étoiles",
-            Background::Image => "Mon image",
+            Background::Image => "Mon fond",
             Background::None => "Aucun",
         }
     }
@@ -218,7 +219,10 @@ pub struct Settings {
     /// Jeux ajoutés un par un.
     pub files: Vec<PathBuf>,
     pub background: Background,
+    /// Fond personnel choisi : image, GIF ou vidéo.
     pub background_image: Option<PathBuf>,
+    /// Tous les fonds personnels ajoutés.
+    pub wallpapers: Vec<PathBuf>,
     pub show_fps: bool,
     pub muted: bool,
     pub volume: u32,
@@ -242,6 +246,7 @@ impl Default for Settings {
             files: vec![],
             background: Background::default(),
             background_image: None,
+            wallpapers: vec![],
             show_fps: false,
             muted: false,
             volume: 100,
@@ -275,6 +280,10 @@ impl Settings {
     }
 
     fn migrate(&mut self) {
+        // Avant la liste des fonds, il n'y en avait qu'un
+        if let Some(f) = self.background_image.clone().filter(|f| !self.wallpapers.contains(f)) {
+            self.wallpapers.push(f);
+        }
         for p in Platform::ALL {
             for dir in std::mem::take(&mut self.consoles.entry(p).or_default().folders) {
                 self.add_folder(dir);
@@ -333,6 +342,14 @@ mod tests {
         let again: Settings = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
         assert_eq!(again.folders.len(), 3);
         assert!(again.console(Platform::Gbc).folders.is_empty());
+    }
+
+    #[test]
+    fn single_wallpaper_joins_the_list() {
+        let mut r: Settings = serde_json::from_str(r#"{"background":"Image","background_image":"/a.png"}"#).unwrap();
+        r.migrate();
+        r.migrate();
+        assert_eq!(r.wallpapers, [PathBuf::from("/a.png")]);
     }
 
     #[test]

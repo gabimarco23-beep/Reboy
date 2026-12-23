@@ -4,7 +4,7 @@
 
 **Télécharger** : [ReBoyPC-Installer.exe](https://github.com/gabimarco23-beep/reboy/releases/tag/reboy-pc) (sans droits administrateur).
 
-- **Mode ReBoy**, comme sur le téléphone : carrousel de cartouches, dock, menu principal (F1 / Start), menu rapide (F2 / Select), fonds animés ou image perso, favoris, jaquettes et profils. Souris, clavier, manette ou téléphone.
+- **Mode ReBoy**, comme sur le téléphone : carrousel de cartouches, dock, menu principal (F1 / Start), menu rapide (F2 / Select), fonds animés, image, GIF ou vidéo perso, favoris, jaquettes et profils. Souris, clavier, manette ou téléphone.
 - **Jeux** : ajoute un dossier, ReBoy range chaque jeu dans sa console et relit la liste quand tu reviens sur la fenêtre.
 - **Image** : filtres (pixels nets, lissé, Anime4K léger, HQ, LCD, CRT) calculés à la taille de l'écran ; 3D de la NDS jusqu'à 8× la définition d'origine.
 - **Écrans NDS** : quatre dispositions, inversion, stylet à la souris.
@@ -23,7 +23,7 @@ En jeu : Échap = menu, Tab = avance rapide, F5 / F8 = sauvegarde rapide / charg
 | `session.rs` | partie en cours : rythme, sauvegardes, réglages traduits pour les moteurs |
 | `video.rs` | disposition des écrans et filtres OpenGL |
 | `audio.rs`, `input.rs` | son, clavier et manettes |
-| `app.rs`, `app/home.rs`, `background.rs`, `ui.rs` | interface (egui) : paramètres et jeu, mode ReBoy, fonds animés, éléments |
+| `app.rs`, `app/home.rs`, `background.rs`, `wallpaper.rs`, `ui.rs` | interface (egui) : paramètres et jeu, mode ReBoy, fonds animés, fonds GIF et vidéo, éléments |
 | `library.rs`, `covers.rs`, `saves.rs`, `settings.rs` | jeux, jaquettes, fichiers, réglages |
 
 Les moteurs restent en C/C++ : mGBA, SameBoy et melonDS DS (voir `MOTEURS.txt`).

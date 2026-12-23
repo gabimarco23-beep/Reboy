@@ -23,6 +23,7 @@ mod settings;
 mod sync;
 mod ui;
 mod video;
+mod wallpaper;
 
 use eframe::egui;
 use std::path::PathBuf;

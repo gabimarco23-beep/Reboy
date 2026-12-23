@@ -5,6 +5,7 @@ use super::*;
 use crate::background;
 use crate::saves;
 use crate::settings::{Background, Profile};
+use crate::wallpaper::{self, Player, Thumbs};
 use eframe::egui::{Id, Modal, Painter, Shape};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -37,7 +38,8 @@ pub(super) struct Home {
     pub intro: Option<Instant>,
     platform: Platform,
     sort: Sort,
-    image: Option<(PathBuf, Option<egui::TextureHandle>)>,
+    wallpaper: Option<Player>,
+    thumbs: Thumbs,
     new_profile: String,
 }
 
@@ -51,7 +53,8 @@ impl Home {
             intro: intro.then(Instant::now),
             platform: Platform::Gba,
             sort: Sort::Name,
-            image: None,
+            wallpaper: None,
+            thumbs: Thumbs::default(),
             new_profile: String::new(),
         }
     }
@@ -117,17 +120,19 @@ impl App {
     }
 
     pub(super) fn paint_background(&mut self, ui: &Ui, rect: Rect) {
-        let path = self.settings.background_image.clone().filter(|_| self.settings.background == Background::Image);
-        if let Some(path) = path {
-            if self.home.image.as_ref().is_none_or(|(p, _)| *p != path) {
-                let t = crate::covers::load_image(&path, 1920).map(|i| ui.ctx().load_texture("fond", i, egui::TextureOptions::LINEAR));
-                if t.is_none() {
-                    self.toasts.push(("Cette image de fond est illisible".into(), Instant::now()));
+        if self.settings.background == Background::Image {
+            if let Some(path) = self.settings.background_image.clone() {
+                if self.home.wallpaper.as_ref().is_none_or(|p| p.path != path) {
+                    self.home.wallpaper = Some(Player::new(path));
                 }
-                self.home.image = Some((path, t));
             }
+            if let Some(e) = self.home.wallpaper.as_mut().and_then(|p| p.update(ui.ctx())) {
+                self.toasts.push((format!("Fond illisible : {e}"), Instant::now()));
+            }
+        } else {
+            self.home.wallpaper = None;
         }
-        let image = self.home.image.as_ref().and_then(|(_, t)| t.as_ref());
+        let image = self.home.wallpaper.as_ref().and_then(|p| Some((p.texture.as_ref()?, p.is_still())));
         background::paint(ui.painter(), rect, self.settings.background, image, ui.input(|i| i.time));
     }
 
@@ -556,7 +561,7 @@ impl App {
             ("☰", "Bibliothèque", library, View::Library),
             ("⚙", "Paramètres", false, View::Settings(Tab::General)),
             ("👤", "Profils", false, View::Settings(Tab::Profiles)),
-            ("🎨", "Apparence", false, View::Settings(Tab::Look)),
+            ("🎨", "Fonds et apparence", false, View::Settings(Tab::Look)),
             ("📱", "Téléphone (ReboyRemote)", false, View::Settings(Tab::Phone)),
         ] {
             if self.item(ui, icon, text, on) {
@@ -604,23 +609,40 @@ impl App {
         }
     }
 
+    /// Vignettes des fonds, animées comme en grand pour ceux de ReBoy.
     fn background_choice(&mut self, ui: &mut Ui) -> bool {
         let old = (self.settings.background, self.settings.background_image.clone());
+        let time = ui.input(|i| i.time);
         ui.horizontal_wrapped(|ui| {
-            for b in Background::ALL {
-                let on = self.settings.background == b;
-                let r = ui.add(egui::Button::new(RichText::new(b.label()).color(if on { BLACK } else { WHITE })).fill(if on { WHITE } else { SURFACE_HIGH }));
-                w::focus_ring(ui, &r);
+            ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
+            for b in Background::BUILT_IN {
+                let (r, art) = tile(ui, b.label(), self.settings.background == b);
+                background::paint(&ui.painter().with_clip_rect(art.intersect(ui.clip_rect())), art, b, None, time);
                 if r.clicked() {
-                    // « Mon image » déjà choisie : un nouvel appui en choisit une autre
-                    if b == Background::Image && (on || self.settings.background_image.is_none()) {
-                        if let Some(f) = pick_image() {
-                            self.settings.background_image = Some(f);
-                            self.settings.background = b;
-                        }
-                    } else {
-                        self.settings.background = b;
+                    self.settings.background = b;
+                }
+            }
+            for path in self.settings.wallpapers.clone() {
+                let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let on = self.settings.background == Background::Image && self.settings.background_image.as_ref() == Some(&path);
+                let (r, art) = tile(ui, &name, on);
+                if let Some(t) = self.home.thumbs.get(ui.ctx(), &path) {
+                    background::cover(ui.painter(), art, &t, 1.0);
+                }
+                if r.clicked() {
+                    self.settings.background = Background::Image;
+                    self.settings.background_image = Some(path);
+                }
+            }
+            let (r, art) = tile(ui, "Ajouter…", false);
+            ui.painter().text(art.center(), Align2::CENTER_CENTER, "+", FontId::proportional(34.0), WHITE);
+            if r.on_hover_text("Image, GIF animé ou vidéo").clicked() {
+                if let Some(f) = pick_wallpaper() {
+                    if !self.settings.wallpapers.contains(&f) {
+                        self.settings.wallpapers.push(f.clone());
                     }
+                    self.settings.background = Background::Image;
+                    self.settings.background_image = Some(f);
                 }
             }
         });
@@ -628,9 +650,20 @@ impl App {
     }
 
     pub(super) fn look_tab(&mut self, ui: &mut Ui) {
-        ui.label(RichText::new("Fond de l'accueil").color(MUTED));
+        ui.label(RichText::new("Fond d'écran").color(MUTED));
         let mut changed = self.background_choice(ui);
-        ui.label(RichText::new("Pour changer d'image, appuie à nouveau sur « Mon image » (PNG ou JPEG).").small().color(MUTED));
+        ui.label(RichText::new("« Ajouter » accepte une image, un GIF animé ou une vidéo (elle tourne en boucle, sans le son).").small().color(MUTED));
+        if self.settings.background == Background::Image {
+            let r = ui.button("Retirer ce fond de la liste");
+            w::focus_ring(ui, &r);
+            if r.on_hover_text("Le fichier reste sur ton PC").clicked() {
+                if let Some(f) = self.settings.background_image.take() {
+                    self.settings.wallpapers.retain(|p| *p != f);
+                }
+                self.settings.background = Background::default();
+                changed = true;
+            }
+        }
         ui.add_space(10.0);
         changed |= w::toggle(ui, "Jaquettes en ligne", &mut self.settings.online_covers);
         ui.label(RichText::new("Pour mettre ta propre jaquette, ouvre les options d'un jeu (E, Y ou clic droit).").small().color(MUTED));
@@ -818,6 +851,25 @@ fn glow(p: &Painter, center: egui::Pos2, radius: f32, alpha: f32) {
         m.add_triangle(0, i + 1, (i + 1) % N + 1);
     }
     p.add(Shape::mesh(m));
+}
+
+/// Case du choix d'un fond : la réponse au clic et la place de l'image.
+fn tile(ui: &mut Ui, name: &str, on: bool) -> (egui::Response, Rect) {
+    let (rect, r) = ui.allocate_exact_size(vec2(140.0, 100.0), Sense::click());
+    let art = Rect::from_min_size(rect.min, vec2(140.0, 79.0));
+    let p = ui.painter();
+    p.rect_filled(art, 0.0, SURFACE_HIGH);
+    let edge = if on { egui::Stroke::new(3.0, WHITE) } else { egui::Stroke::new(1.0, Color32::from_gray(if r.hovered() { 200 } else { 80 })) };
+    p.rect_stroke(art, 0.0, edge, egui::StrokeKind::Outside);
+    let text = w::one_line(p, name, FontId::proportional(13.0), if on { WHITE } else { MUTED }, 136.0);
+    p.galley(pos2(rect.center().x - text.size().x / 2.0, art.bottom() + 5.0), text, WHITE);
+    w::focus_ring(ui, &r);
+    (r.on_hover_cursor(egui::CursorIcon::PointingHand), art)
+}
+
+fn pick_wallpaper() -> Option<PathBuf> {
+    let all = [&wallpaper::IMAGES[..], &wallpaper::VIDEOS[..]].concat();
+    rfd::FileDialog::new().set_title("Choisir un fond d'écran").add_filter("Images, GIF et vidéos", &all).pick_file()
 }
 
 fn pick_image() -> Option<PathBuf> {

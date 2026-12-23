@@ -66,7 +66,7 @@ module ReboyCompat
 
   # Lignes refusées par Ruby, avec la raison ; vide si tout va bien.
   def self.errors(source)
-    RubyVM::InstructionSequence.compile(source)
+    without_gc(source.bytesize) { RubyVM::InstructionSequence.compile(source) }
     []
   rescue SyntaxError => e
     found = e.message.scan(/^[^\n]*?:(\d+): ([^\n]*)/).map { |line, why| [line.to_i, why] }
@@ -128,7 +128,7 @@ module ReboyCompat
     edits = [] # [début, fin, texte], en octets
     # Une liste plutôt que des appels imbriqués : la pile du moteur est petite, et de longues suites de
     # « elsif » le faisaient planter.
-    todo = [RubyVM::AbstractSyntaxTree.parse(source)]
+    todo = [without_gc(source.bytesize) { RubyVM::AbstractSyntaxTree.parse(source) }]
     while (node = todo.pop)
       first = at.(node.first_lineno, node.first_column)
       last = at.(node.last_lineno, node.last_column)
@@ -260,17 +260,31 @@ module ReboyCompat
     @old = @changed = true
     scripts.each do |s|
       source = with_bytes(s[3])
-      next if source == s[3]
-      next unless errors(source).empty?
-      unless source.start_with?("using ")
-        s[3] = source
-        next
-      end
-      # « using » n'est permis que dans un programme principal, où le moteur ne lance pas les scripts.
-      # Chacun a le sien : la conversion ne déborde pas sur les suivants.
+      source = s[3] unless errors(source).empty?
       s[4] = source
-      s[3] = "RubyVM::InstructionSequence.compile($RGSS_SCRIPTS[#{$RGSS_SCRIPTS.index { |x| x.equal?(s) }}][4], __FILE__, __FILE__).eval"
+      s[3] = "ReboyCompat.launch(#{$RGSS_SCRIPTS.index { |x| x.equal?(s) }}, __FILE__)"
     end
+  end
+
+  # Lance un script converti. « using » n'est permis que dans un programme principal, ce que n'est pas l'endroit où
+  # le moteur lance les scripts. Chacun a le sien : la conversion ne déborde pas sur les suivants.
+  def self.launch(index, name)
+    source = $RGSS_SCRIPTS[index][4]
+    without_gc(source.bytesize) { RubyVM::InstructionSequence.compile(source, name, name) }.eval
+  end
+
+  # Nettoyer la mémoire au milieu d'un programme très imbriqué déborde la petite pile du moteur, qui plante.
+  # Elle est donc nettoyée avant, de temps en temps (`size` : longueur du programme).
+  def self.without_gc(size)
+    @unclean = (@unclean || 0) + size
+    if @unclean > 500_000
+      GC.start
+      @unclean = size
+    end
+    GC.disable
+    yield
+  ensure
+    GC.enable
   end
 end
 

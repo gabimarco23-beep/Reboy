@@ -169,13 +169,19 @@ impl Input {
 const GAME_Y: u32 = 1 << 14;
 const GAME_Z: u32 = 1 << 15;
 
-/// Touches de RPG Maker, celles que les jeux annoncent (« S : lancer une Ball »), tant que le joueur
-/// n'a pas changé leur rôle dans ReBoy. A, X, C et Z ont déjà une touche.
+/// Touches de RPG Maker, celles que les jeux annoncent (« X : Quitter », « S : lancer une Ball »), tant que
+/// le joueur n'a pas changé leur rôle dans ReBoy. Le bouton A de RPG Maker est le X des consoles, son X leur Y,
+/// et C, qui valide, leur A.
 fn original_key(k: Key, controls: &Controls) -> Option<u32> {
     let (button, bit) = match k {
+        Key::Z => (Button::B, Button::X.bit()),
+        Key::X => (Button::A, Button::B.bit()),
+        Key::C => (Button::R, Button::A.bit()),
+        Key::A => (Button::Y, Button::Y.bit()),
         Key::S => (Button::X, GAME_Y),
         Key::D => (Button::L, GAME_Z),
         Key::Q => (Button::Y, Button::L.bit()),
+        Key::W => (Button::B, Button::R.bit()),
         _ => return None,
     };
     controls.keys.get(&button).is_some_and(|keys| keys.contains(&k)).then_some(bit)
@@ -338,7 +344,8 @@ mod tests {
         let c = Controls::default();
         let keys = |k: &[Key], shift, typing| rpg_maker_keys(k.iter().copied(), shift, false, &c, typing);
         assert_eq!(keys(&[Key::Enter], false, false), (Button::A.bit(), vec![]));
-        assert_eq!(keys(&[Key::X, Key::F, Key::F5], true, false), (Button::A.bit() | Button::X.bit() | 1 << 13, vec![102, 304]));
+        assert_eq!(keys(&[Key::X, Key::F, Key::F5], true, false), (Button::B.bit() | Button::X.bit() | 1 << 13, vec![102, 304]));
+        assert_eq!(keys(&[Key::C], false, false), (Button::A.bit(), vec![]));
         assert_eq!(keys(&[Key::S], false, false), (GAME_Y, vec![]));
         assert_eq!(keys(&[Key::D, Key::Q, Key::A], false, false), (GAME_Z | Button::L.bit() | Button::Y.bit(), vec![]));
         assert_eq!(keys(&[Key::S], false, true), (0, vec![115]));

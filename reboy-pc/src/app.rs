@@ -581,7 +581,7 @@ impl App {
             self.settings.controls = Default::default();
             self.changed();
         }
-        ui.label(RichText::new("En jeu : Échap ou bouton central = menu, Tab ou RT = avance rapide, F5 = sauvegarde rapide, F8 = la charger, F12 = capture. Dans les jeux RPG Maker, S, D et Q gardent leur rôle d'origine (Y, Z et L) et Maj sert à courir.").small().color(MUTED));
+        ui.label(RichText::new("En jeu : Échap ou bouton central = menu, Tab ou RT = avance rapide, F5 = sauvegarde rapide, F8 = la charger, F12 = capture. Dans les jeux RPG Maker, les lettres gardent leur rôle d'origine : C ou Entrée valide, X annule.").small().color(MUTED));
     }
 
     /// Une touche attendue par l'écran « Touches ».

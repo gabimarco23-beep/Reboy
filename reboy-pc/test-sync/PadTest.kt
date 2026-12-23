@@ -1,5 +1,7 @@
 // Le mode ReboyRemote : la manette de l'appli Android joue à un vrai jeu NDS sur ReBoy PC. Lancé par scripts/pad-test.sh.
 import com.reboy.pad.PadLink
+import com.reboy.pad.PadScreen
+import com.reboy.pad.SoundBuffer
 import com.reboy.pad.PadStatus
 import com.reboy.sync.SyncProtocol
 import java.io.File
@@ -18,17 +20,41 @@ fun expect(what: String, seconds: Int = 10, ok: () -> Boolean) {
     println("✓ $what")
 }
 
+fun readJpeg(data: ByteArray, at: Int): PadScreen {
+    val b = javax.imageio.ImageIO.read(java.io.ByteArrayInputStream(data, at, data.size - at))
+    return PadScreen(b.width, b.height, IntArray(b.width * b.height).also { b.getRGB(0, 0, b.width, b.height, it, 0, b.width) })
+}
+
+/** Le PC et le téléphone n'ont pas exactement la même horloge : aucun trou, et un retard qui reste petit. */
+fun testSound() {
+    for (perPush in listOf(796, 800, 804)) {
+        val sound = SoundBuffer()
+        val out = ShortArray(800 * 2)
+        var holes = 0
+        repeat(3_000) { n ->
+            sound.push(ShortArray(perPush * 2) { 1000 })
+            sound.pull(out)
+            if (n > 10) holes += out.count { it.toInt() == 0 }
+        }
+        expect("son sans trou, $perPush échantillons pour 800") { holes == 0 }
+    }
+}
+
 /** args : code d'association, dossier où écrire l'image reçue, facteur attendu (1 ou 2). */
 fun main(args: Array<String>) {
+    testSound()
     val pc = SyncProtocol.pair("127.0.0.1", SyncProtocol.PORT, PHONE, "Téléphone de test", args[0])
     var status = PadStatus()
     var delay = -1
     val frames = AtomicInteger()
     var size = 0 to 0
     var last = IntArray(0)
+    var view = PadScreen.View.BOTTOM
+    val sound = AtomicInteger()
     fun connect() = PadLink(
         SyncProtocol.connectPad(pc, PHONE), { status = it },
-        { synchronized(frames) { size = it.width to it.height; last = it.pixels.copyOf() }; frames.incrementAndGet() }, { delay = it },
+        { synchronized(frames) { size = it.width to it.height; last = it.pixels.copyOf(); view = it.view }; frames.incrementAndGet() }, { delay = it },
+        { sound.addAndGet(it.size / 2) }, ::readJpeg,
     )
     // Couleur au point (x, y), de 0 à 1
     fun at(x: Float, y: Float) = synchronized(frames) {
@@ -57,6 +83,38 @@ fun main(args: Array<String>) {
     expect("avance rapide") { status.fastForward }
     pad.toggleFastForward()
     expect("vitesse normale") { !status.fastForward }
+
+    expect("aucun son avant de l'avoir demandé") { sound.get() == 0 }
+
+    // Tout le jeu sur le téléphone, comme la manette de la Wii U
+    fun save(name: String) = synchronized(frames) {
+        val img = java.awt.image.BufferedImage(size.first, size.second, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        img.setRGB(0, 0, size.first, size.second, last, 0, size.first)
+        javax.imageio.ImageIO.write(img, "png", File(args[1].replace(".png", "-$name.png")))
+    }
+    expect("le PC sait envoyer tout le jeu") { status.canPlayHere }
+    pad.playHere(true)
+    expect("les deux écrans arrivent") { view == PadScreen.View.GAME && size == 256 * k to 384 * k }
+    expect("l'écran du haut est à sa place") { at(0.14f, 0.42f).let { (it shr 16) > 150 && (it and 0xff) < 100 } }
+    save("jeu")
+    val s0 = sound.get()
+    Thread.sleep(2_000)
+    val rate = (sound.get() - s0) / 2
+    println("  son : $rate échantillons par seconde")
+    // En 4×, une machine de test sans carte graphique fait tourner le jeu au ralenti, et son son avec
+    expect("le son arrive") { if (k == 1) rate in 40_000..60_000 else sound.get() > s0 }
+    pad.openMenu()
+    expect("le menu du PC s'affiche sur le téléphone") { view == PadScreen.View.WINDOW && status.menuOpen && size.first == 1024 }
+    Thread.sleep(500)
+    save("menu")
+    // Toucher « Reprendre » avec le doigt
+    val (tx, ty) = args[3].split(',').map { it.toFloat() }
+    pad.touch(tx, ty, true)
+    pad.touch(0f, 0f, false)
+    expect("toucher un bouton du menu le presse") { !status.menuOpen }
+    expect("et le jeu revient") { view == PadScreen.View.GAME }
+    pad.playHere(false)
+    expect("retour à l'écran du bas seul") { view == PadScreen.View.BOTTOM && size == 256 * k to 192 * k }
 
     // Un autre branchement prend la place, sans bloquer
     val n = frames.get()

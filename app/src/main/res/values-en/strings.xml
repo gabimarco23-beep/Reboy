@@ -187,7 +187,7 @@
     <string name="pad_overlay_hint">In portrait, the picture uses the whole screen and the buttons sit on top</string>
 
     <!-- ReBoy Remote -->
-    <string name="remote_title">ReBoy Remote (screen on PC)</string>
+    <string name="remote_title">Cast this game to the PC</string>
     <string name="remote_menu_subtitle">The game shows on your PC, the phone becomes the controller</string>
     <string name="remote_intro">The game runs on the phone; its picture and sound go to the PC. The phone keeps the touch controls.</string>
     <string name="remote_intro_nds">The game runs on the phone. The top screen shows on the PC; the bottom touch screen stays on the phone with the buttons.</string>
@@ -201,7 +201,7 @@
     <string name="remote_section_network">Wi-Fi and USB cable</string>
     <string name="remote_via_wifi">Wi-Fi</string>
     <string name="remote_via_usb_tethering">USB cable</string>
-    <string name="remote_none_found">No PC found. Open ReBoy Remote on the PC on the same Wi-Fi, or plug in the cable and turn on USB tethering.</string>
+    <string name="remote_none_found">No PC found. In ReBoy PC: Settings, Phone, turn on “Receive games from my phone”, on the same Wi-Fi. With a cable, turn on USB tethering.</string>
     <string name="remote_scanning">Looking for PCs…</string>
     <string name="remote_scan_again">Search again</string>
     <string name="remote_usb_adb">USB cable (adb)</string>
@@ -213,7 +213,7 @@
     <string name="remote_bt_none">No paired devices.</string>
     <string name="remote_bt_hint">Pair the PC in the phone\'s Bluetooth settings first. Bluetooth is slower: the picture may be less smooth than over Wi-Fi or cable. Windows PCs only for now.</string>
     <string name="remote_section_pc">PC software</string>
-    <string name="remote_pc_download">Download ReBoy Remote for Windows or Linux: %1$s</string>
+    <string name="remote_pc_download">Download ReBoy PC for Windows: %1$s</string>
     <string name="remote_delay">delay ≈ %1$d ms</string>
     <string name="remote_on_pc">The game is showing on %1$s</string>
     <string name="never_played">Never played</string>
@@ -288,7 +288,7 @@
     <string name="update_installed_version">Installed version</string>
 
     <!-- ReBoy sur le PC (diffusion de toute l'interface) -->
-    <string name="cast_title">Cast to the PC (old mode)</string>
+    <string name="cast_title">Cast to the PC</string>
     <string name="cast_hint">The whole interface on the PC screen, the phone becomes the controller</string>
     <string name="cast_intro">All of ReBoy shows on the PC: home, library, settings and games. The phone becomes the controller to navigate (D-pad to move, A to confirm, B to go back), then to play. On DS, the bottom touch screen stays on the phone.</string>
     <string name="cast_on">ReBoy is showing on %1$s</string>
@@ -448,7 +448,7 @@ The menu button at the top opens the game menu.</string>
 
     <!-- Mode ReboyRemote : manette de ReBoy PC -->
     <string name="pad_mode_title">ReboyRemote mode</string>
-    <string name="pad_mode_hint">ReBoy PC runs the game, the phone is the controller and the DS bottom screen</string>
+    <string name="pad_mode_hint">ReBoy PC runs the game; play it here with picture and sound, or use the phone as a controller</string>
     <string name="pad_searching">Connecting to the PC…</string>
     <string name="pad_not_found">%1$s is not answering. Open ReBoy on it, on the same network as the phone. The connection will resume by itself.</string>
     <string name="pad_forgotten">This PC no longer recognises this phone.</string>
@@ -456,5 +456,7 @@ The menu button at the top opens the game menu.</string>
     <string name="pad_hint_game">%1$s\nThe game is on the PC screen.</string>
     <string name="pad_back_again">Once more to leave ReboyRemote mode</string>
     <string name="pad_customize">Customise the controller</string>
+    <string name="pad_play_here">Play on the phone</string>
+    <string name="pad_play_on_pc">Play on the PC screen</string>
     <string name="pad_quit">Leave ReboyRemote mode</string>
 </resources>

@@ -9,6 +9,8 @@ pub enum Platform {
     Gba,
     Gbc,
     Nds,
+    /// Fan games RPG Maker XP, VX et VX Ace. Un « jeu » est un dossier avec son `Game.ini`.
+    Rpgm,
 }
 
 /// Boutons, avec les numéros de libretro (RETRO_DEVICE_ID_JOYPAD_*).
@@ -57,13 +59,14 @@ impl Button {
 }
 
 impl Platform {
-    pub const ALL: [Platform; 3] = [Platform::Gba, Platform::Gbc, Platform::Nds];
+    pub const ALL: [Platform; 4] = [Platform::Gba, Platform::Gbc, Platform::Nds, Platform::Rpgm];
 
     pub fn id(self) -> &'static str {
         match self {
             Platform::Gba => "gba",
             Platform::Gbc => "gbc",
             Platform::Nds => "nds",
+            Platform::Rpgm => "rpgm",
         }
     }
 
@@ -72,6 +75,7 @@ impl Platform {
             Platform::Gba => "GBA",
             Platform::Gbc => "GBC",
             Platform::Nds => "NDS",
+            Platform::Rpgm => "RPG Maker",
         }
     }
 
@@ -80,6 +84,7 @@ impl Platform {
             Platform::Gba => &["gba"],
             Platform::Gbc => &["gb", "gbc"],
             Platform::Nds => &["nds"],
+            Platform::Rpgm => &[], // reconnus par leur dossier, voir library.rs
         }
     }
 
@@ -89,15 +94,17 @@ impl Platform {
             Platform::Gba => &["mgba"],
             Platform::Gbc => &["sameboy", "gambatte", "mgba"],
             Platform::Nds => &["melondsds", "melonds", "desmume"],
+            Platform::Rpgm => &["mkxp-z"],
         }
     }
 
-    /// Taille d'origine de l'image (NDS : les deux écrans l'un au-dessus de l'autre).
+    /// Taille d'origine de l'image (NDS : les deux écrans l'un au-dessus de l'autre ; RPG Maker : celle de XP, chaque jeu peut la changer).
     pub fn frame_size(self) -> (u32, u32) {
         match self {
             Platform::Gba => (240, 160),
             Platform::Gbc => (160, 144),
             Platform::Nds => (256, 384),
+            Platform::Rpgm => (640, 480),
         }
     }
 

@@ -66,12 +66,14 @@ attendre de réponse. Code : `pad/PadLink.kt` et `reboy-pc/src/pad.rs`. Test : `
 | `3` image reçue | |
 | `4` commande | `1` menu, `2` avance rapide |
 | `5` signe de vie | u32 renvoyé tel quel, chaque seconde |
+| `6` mode | `1` tout le jeu sur le téléphone, `0` seulement l'écran du bas ; seulement si le PC l'annonce |
 
 | PC vers téléphone | Contenu |
 | --- | --- |
-| `1` état | console (0 aucune, 1 GBA, 2 GBC, 3 NDS), bits menu ouvert et avance rapide, nom du jeu |
-| `2` écran du bas | différence (u8), largeur et hauteur (u16), RVB compressé par zlib, en XOR avec l'image d'avant si différence |
+| `1` état | console (0 aucune, 1 GBA, 2 GBC, 3 NDS, 4 RPG Maker), bits : menu ouvert, avance rapide, « je sais envoyer tout le jeu », puis nom du jeu |
+| `2` image | drapeaux (u8 : 1 différence, 2 jeu entier, 4 fenêtre de ReBoy, 8 JPEG ; ni 2 ni 4 = écran du bas), largeur et hauteur (u16), RVB compressé par zlib, en XOR avec l'image d'avant si différence |
 | `3` signe de vie | le u32 reçu |
+| `4` son | stéréo 16 bits, 48 kHz, en mode « tout le jeu » |
 
 L'écran est envoyé sans perte, en 512 × 384 si la 3D est calculée en 2× ou plus, sinon en 256 × 192. Deux images
 au plus sont en route. Si les accusés tardent (45 ms), le PC repasse en 256 × 192 pendant 15 secondes. Sans nouvelles

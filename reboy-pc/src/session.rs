@@ -4,15 +4,21 @@
 use crate::audio::Audio;
 use crate::libretro::{self, rule, Core, LoadRequest, Rule};
 use crate::library::Game;
+use crate::pad::{Hub, Shot, View};
 use crate::platform::Platform;
+use crate::rpgm;
 use crate::saves::{self, SavePaths};
 use crate::settings::{ConsoleSettings, Settings};
 use crate::video::{self, Part, Renderer};
 use eframe::glow;
+use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub const SLOTS: usize = 10;
+/// Taille maximale d'une sauvegarde rapide de RPG Maker, en Mio. Pokémon Z en demande déjà 175 au début du jeu.
+const STATE_MIB: usize = 512;
 
 pub enum Command {
     SaveState(usize),
@@ -122,8 +128,8 @@ fn core_options(p: Platform, s: &ConsoleSettings) -> Vec<Rule> {
             vec![
                 rule("render_mode", &[if gl { "opengl" } else { "software" }]),
                 rule("opengl_renderer", if gl { &["enabled"] } else { &["disabled"] }),
-                Rule { key: "opengl_resolution", values: vec![n.to_string(), format!("{n}x native ({w}x{h})")] },
-                Rule { key: "internal_resolution", values: vec![format!("{w}x{h}")] },
+                Rule { key: "opengl_resolution".into(), values: vec![n.to_string(), format!("{n}x native ({w}x{h})")] },
+                Rule { key: "internal_resolution".into(), values: vec![format!("{w}x{h}")] },
                 rule("screen_layout1", &["top-bottom", "top/bottom"]),
                 rule("screen_layout", &["top/bottom", "top-bottom"]),
                 rule("screens_layout", &["top/bottom"]),
@@ -140,7 +146,26 @@ fn core_options(p: Platform, s: &ConsoleSettings) -> Vec<Rule> {
                 rule("jit_enable", &["enabled"]),
             ]
         }
+        Platform::Rpgm => {
+            let scripts = rpgm::script_options().map(|key| Rule { key: key.into(), values: vec!["enabled".into()] });
+            scripts.chain([rule("mkxp-z_threadedAudio", &["disabled"]), rule("mkxp-z_saveStateSize", &[&STATE_MIB.to_string()])]).collect()
+        }
     }
+}
+
+/// Une sauvegarde rapide de RPG Maker contient toute la mémoire du jeu, surtout du vide.
+fn pack(data: &[u8]) -> Vec<u8> {
+    let used = data.iter().rposition(|b| *b != 0).map_or(0, |i| i + 1); // le reste, vide, est rendu par `unpack`
+    let mut z = ZlibEncoder::new(Vec::new(), Compression::fast());
+    z.write_all(&data[..used]).and_then(|_| z.finish()).unwrap_or_default() // en mémoire : ne peut pas échouer
+}
+
+fn unpack(data: Vec<u8>, size: usize) -> Vec<u8> {
+    let mut out = vec![];
+    // Abîmée : le moteur la refusera
+    let _ = ZlibDecoder::new(&data[..]).read_to_end(&mut out);
+    out.resize(size, 0);
+    out
 }
 
 impl Session {
@@ -155,15 +180,23 @@ impl Session {
 
         // DeSmuME (secours sous Linux) range ses propres fichiers et plante en voulant importer notre .sav
         let desmume = core_path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("desmume"));
-        let core_saves = if desmume { paths.save_dir.join("desmume") } else { paths.save_dir.clone() };
+        let folder = game.platform == Platform::Rpgm;
+        let core_saves = match () {
+            _ if desmume => paths.save_dir.join("desmume"),
+            _ if folder => paths.game_dir(),
+            _ => paths.save_dir.clone(),
+        };
+        let system_dir = root.join("system").join(game.platform.id());
+        let notices = if folder { rpgm::prepare(&system_dir, &game.path) } else { vec![] };
         let mut core = Core::load(&LoadRequest {
             core: &core_path,
             rom: &game.path,
             name: &paths.base,
-            system_dir: &root.join("system").join(game.platform.id()),
+            system_dir: &system_dir,
             save_dir: &core_saves,
             cache_dir: &root.join("cache"),
             options: &core_options(game.platform, settings.console(game.platform)),
+            folder,
         })?;
         let mut saved_ram = Vec::new();
         if let Some(ram) = core.save_ram() {
@@ -182,7 +215,7 @@ impl Session {
             paused: false,
             fast_forward: 1,
             commands: vec![],
-            notices: vec![],
+            notices,
             fatal: false,
             frames: 0,
             core,
@@ -199,22 +232,30 @@ impl Session {
     }
 
     /// Avance le jeu et dessine. Le contexte OpenGL de la fenêtre doit être actif.
-    pub fn frame(&mut self, gl: &glow::Context, r: &mut Renderer, parts: &[Part], console: &ConsoleSettings, screen: [u32; 2], phone: Option<&crate::pad::Hub>) {
+    pub fn frame(&mut self, gl: &glow::Context, r: &mut Renderer, parts: &[Part], console: &ConsoleSettings, screen: [u32; 2], phone: Option<&Hub>) {
         use glow::HasContext;
         let window = unsafe { gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING) };
-        self.advance(gl, r);
+        let on_phone = phone.filter(|h| h.full());
+        self.advance(gl, r, on_phone);
         unsafe { gl.bind_framebuffer(glow::FRAMEBUFFER, window) };
         let mut f = libretro::frame();
         r.upload(gl, &mut f);
         if let Some((hub, scale)) = phone.and_then(|h| Some((h, h.screen_scale()?))) {
-            if let Some((width, height, pixels)) = r.read_bottom(gl, &f, scale) {
-                hub.show(crate::pad::Shot { width, height, pixels });
+            let nds = self.game.platform == Platform::Nds;
+            // Menu ouvert : c'est la fenêtre entière qui part (voir App::show_window)
+            let view = match on_phone {
+                Some(_) if self.paused => None,
+                Some(_) => Some(View::Game),
+                None => nds.then_some(View::Bottom),
+            };
+            if let Some((view, (width, height, pixels))) = view.and_then(|v| Some((v, r.read_for_phone(gl, &f, nds, v == View::Game, scale)?))) {
+                hub.show(Shot { view, width, height, pixels });
             }
         }
         r.draw(gl, &f, parts, console.filter, screen);
     }
 
-    fn advance(&mut self, gl: &glow::Context, r: &mut Renderer) {
+    fn advance(&mut self, gl: &glow::Context, r: &mut Renderer, phone: Option<&Hub>) {
         if let Some(hw) = self.core.hw() {
             // Avant chaque image : le moteur peut avoir demandé une image plus grande.
             let g = self.core.av().geometry;
@@ -243,10 +284,15 @@ impl Session {
             self.frames += 1;
             let sound = self.core.take_audio();
             if self.fast_forward <= 1 {
-                self.audio.push(&sound, self.core.av().timing.sample_rate);
+                let rate = self.core.av().timing.sample_rate;
+                match phone {
+                    Some(hub) => hub.play(&sound, rate),
+                    None => self.audio.push(&sound, rate),
+                }
             }
         }
         libretro::skip_video(false);
+        self.notices.extend(libretro::take_messages());
         for c in std::mem::take(&mut self.commands) {
             self.execute(c, gl, r);
         }
@@ -259,7 +305,8 @@ impl Session {
     fn execute(&mut self, c: Command, gl: &glow::Context, r: &mut Renderer) {
         let msg = match c {
             Command::SaveState(slot) => {
-                let result = self.core.save_state().ok_or("ce moteur ne sait pas encore le faire".to_string()).and_then(|d| {
+                let result = self.core.save_state().ok_or("le moteur a refusé".to_string()).and_then(|d| {
+                    let d = if self.game.platform == Platform::Rpgm { pack(&d) } else { d };
                     saves::write_atomic(&self.paths.state(slot), &d).map_err(|e| e.to_string())
                 });
                 match result {
@@ -272,7 +319,7 @@ impl Session {
                     Err(e) => format!("Sauvegarde rapide impossible : {e}"),
                 }
             }
-            Command::LoadState(slot) => match std::fs::read(self.paths.state(slot)) {
+            Command::LoadState(slot) => match std::fs::read(self.paths.state(slot)).map(|d| if self.game.platform == Platform::Rpgm { unpack(d, STATE_MIB << 20) } else { d }) {
                 Ok(d) if self.core.load_state(&d) => {
                     self.audio.clear();
                     format!("Sauvegarde rapide {} chargée", slot + 1)

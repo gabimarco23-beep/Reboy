@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! ReBoy pour PC : l'ordinateur fait tourner les jeux GBA, GBC et NDS.
+//! ReBoy pour PC : l'ordinateur fait tourner les jeux GBA, GBC, NDS et RPG Maker.
 //!
 //! Usage : `reboy [jeu]`
 //!         `reboy --shot <jeu> <image.png> [images]` : lance le jeu, enregistre son image et quitte
@@ -11,12 +11,16 @@
 mod app;
 mod audio;
 mod background;
+#[cfg(windows)]
+mod bluetooth;
+mod cast;
 mod covers;
 mod input;
 mod library;
 mod libretro;
 mod pad;
 mod platform;
+mod rpgm;
 mod saves;
 mod session;
 mod settings;
@@ -32,6 +36,10 @@ fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--check") {
         return check_cores();
+    }
+    if args.first().is_some_and(|a| a == "--help" || a == "-h") {
+        println!("reboy [jeu]\nreboy --shot <jeu> <image.png> [images]\nreboy --tour <dossier> <images> <jeu>…\nreboy --check");
+        return 0.into();
     }
     if let [flag, code] = &args[..] {
         if flag == "--sync-test" {
@@ -64,13 +72,14 @@ fn main() -> std::process::ExitCode {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("ReBoy")
         .with_app_id("reboy")
-        .with_inner_size([1180.0, 760.0])
+        // Tient, avec sa barre de titre et celle de Windows, sur un écran de 1366 × 768
+        .with_inner_size([1100.0, 640.0])
         .with_min_inner_size([640.0, 440.0])
         .with_icon(ui::icon());
     if settings.fullscreen && !matches!(start, app::Start::Shots { .. }) {
         viewport = viewport.with_fullscreen(true);
     }
-    let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
+    let options = eframe::NativeOptions { viewport, centered: true, renderer: eframe::Renderer::Glow, ..Default::default() };
     let failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flag = failed.clone();
     let result = eframe::run_native("ReBoy", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, root, settings, start, flag)?))));

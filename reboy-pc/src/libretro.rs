@@ -123,6 +123,18 @@ pub struct HwRender {
     debug_context: bool,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct KeyboardCallback {
+    callback: Option<unsafe extern "C" fn(bool, u32, u32, u16)>,
+}
+
+/// `retro_message_ext`. `retro_message` commence aussi par le texte ; le reste n'est pas lu.
+#[repr(C)]
+struct Message {
+    msg: *const c_char,
+}
+
 const HW_OPENGL: u32 = 1;
 const HW_OPENGL_CORE: u32 = 3;
 
@@ -174,6 +186,18 @@ static TOUCH: AtomicBool = AtomicBool::new(false);
 static TOUCH_X: AtomicI16 = AtomicI16::new(0);
 static TOUCH_Y: AtomicI16 = AtomicI16::new(0);
 static MUTED: AtomicBool = AtomicBool::new(false);
+static KEYBOARD: Mutex<Option<KeyboardCallback>> = Mutex::new(None);
+/// Touches du clavier à donner au moteur (codes RETROK), et celles qu'il croit enfoncées.
+static KEYS: Mutex<(Vec<u32>, Vec<u32>)> = Mutex::new((Vec::new(), Vec::new()));
+/// Le jeu attend du texte (script assets/reboy_text_input.rb).
+static TEXT_MODE: AtomicBool = AtomicBool::new(false);
+/// Le jeu s'est terminé de lui-même.
+static ENDED: AtomicBool = AtomicBool::new(false);
+/// Première erreur du script d'un jeu RPG Maker, et si le moteur a abandonné la partie à cause d'elle.
+static CRASH: Mutex<(Option<String>, bool)> = Mutex::new((None, false));
+static MESSAGES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Les messages du moteur viennent du jeu et sont à montrer (RPG Maker).
+static SHOW_MESSAGES: AtomicBool = AtomicBool::new(false);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -198,6 +222,29 @@ pub fn frame() -> MutexGuard<'static, Frame> {
 
 pub fn set_buttons(mask: u32) {
     BUTTONS.store(mask, Relaxed);
+}
+
+/// Touches du clavier enfoncées (codes RETROK), pour les jeux qui le lisent directement.
+pub fn set_keys(codes: Vec<u32>) {
+    lock(&KEYS).0 = codes;
+}
+
+pub fn text_mode() -> bool {
+    TEXT_MODE.load(Relaxed)
+}
+
+/// Erreur qui a arrêté le jeu : le moteur ne donne plus d'image.
+pub fn crashed() -> Option<String> {
+    let crash = lock(&CRASH);
+    crash.1.then(|| crash.0.clone().unwrap_or_default())
+}
+
+pub fn ended() -> bool {
+    ENDED.load(Relaxed)
+}
+
+pub fn take_messages() -> Vec<String> {
+    std::mem::take(&mut *lock(&MESSAGES))
 }
 
 /// Position du stylet dans l'image complète, de 0 à 1.
@@ -295,12 +342,66 @@ unsafe extern "C" fn cb_input_state(port: u32, device: u32, index: u32, id: u32)
     }
 }
 
-/// La vraie fonction est variadique ; on n'affiche que le modèle du message, ou son texte quand le
-/// modèle est « %s ». Valable avec les conventions d'appel x86-64 de Windows et de Linux.
-unsafe extern "C" fn cb_log(level: u32, fmt: *const c_char, first: *const c_char) {
-    if level >= 2 || std::env::var_os("REBOY_DEBUG").is_some() {
-        let fmt = text(fmt);
-        let message = if fmt.trim_end() == "%s" { text(first) } else { fmt };
+/// Remplace les valeurs dans le modèle d'un message (`%s`, `%.*s`, `%d`, `%u`, `%llu`…). S'arrête à la
+/// première forme inconnue ou quand il n'y a plus de valeur : la suite du modèle est gardée telle quelle.
+unsafe fn format_log(model: &str, args: &[usize]) -> String {
+    let mut out = String::new();
+    let mut args = args.iter().copied();
+    let mut rest = model;
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let spec = &rest[1..];
+        let body = spec.trim_start_matches(['l', 'z']);
+        let long = body.len() < spec.len();
+        let (value, used) = if spec.starts_with('%') {
+            (Some("%".into()), 2)
+        } else if spec.starts_with('s') {
+            (args.next().map(|p| if p == 0 { String::new() } else { text(p as *const c_char) }), 2)
+        } else if spec.starts_with(".*s") {
+            let value = args.next().zip(args.next()).filter(|(_, p)| *p != 0).map(|(len, p)| {
+                // Longueur annoncée, sans dépasser la fin du texte
+                let p = p as *const u8;
+                let len = (0..len as u32 as usize).take_while(|i| *p.add(*i) != 0).count();
+                String::from_utf8_lossy(std::slice::from_raw_parts(p, len)).into_owned()
+            });
+            (value, 4)
+        } else if body.starts_with(['d', 'i', 'u']) {
+            let signed = !body.starts_with('u');
+            let value = args.next().map(|n| match (signed, long) {
+                (true, true) => (n as i64).to_string(),
+                (true, false) => (n as i32).to_string(),
+                (false, true) => n.to_string(),
+                (false, false) => (n as u32).to_string(),
+            });
+            (value, rest.len() - body.len() + 1)
+        } else {
+            (None, 0)
+        };
+        let Some(value) = value else { break };
+        out.push_str(&value);
+        rest = &rest[used..];
+    }
+    out + rest
+}
+
+/// La vraie fonction est variadique ; seules ses quatre premières valeurs sont lues. Valable avec les
+/// conventions d'appel x86-64 de Windows et de Linux.
+unsafe extern "C" fn cb_log(level: u32, fmt: *const c_char, a: usize, b: usize, c: usize, d: usize) {
+    // Windows ne donne que les deux premières dans des registres, et Linux les quatre
+    let message = format_log(&text(fmt), &[a, b, c, d]);
+    if let Some((_, on)) = message.split_once("reboy:texte:") {
+        TEXT_MODE.store(on.starts_with('1'), Relaxed);
+        return;
+    }
+    if let Some((_, error)) = message.split_once("[mkxp-z exception] ") {
+        lock(&CRASH).0.get_or_insert_with(|| error.trim_end().into());
+    } else if message.contains("Game threw an exception; terminating") {
+        lock(&CRASH).1 = true;
+    }
+    // Chaque lecture de fichier de mkxp-z : des dizaines de milliers de lignes, qui figent le jeu
+    let file_access = level < 2 && message.contains("wasi.cpp");
+    if level >= 2 || (!file_access && std::env::var_os("REBOY_DEBUG").is_some()) {
         eprintln!("[moteur] {}", message.trim_end());
     }
 }
@@ -369,6 +470,16 @@ const EXPERIMENTAL: u32 = 0x10000;
 unsafe extern "C" fn cb_environment(cmd: u32, data: *mut c_void) -> bool {
     match cmd {
         3 => *(data as *mut bool) = true, // GET_CAN_DUPE
+        6 | 60 if SHOW_MESSAGES.load(Relaxed) => {
+            // SET_MESSAGE, SET_MESSAGE_EXT : le texte est au même endroit
+            let m = text((*(data as *const Message)).msg);
+            // Déjà dit en français par rpgm::prepare
+            if !m.is_empty() && !m.contains("run time package") {
+                lock(&MESSAGES).push(m);
+            }
+        }
+        7 => ENDED.store(true, Relaxed), // SHUTDOWN
+        12 => *lock(&KEYBOARD) = Some(*(data as *const KeyboardCallback)),
         9 | 31 => {
             // GET_SYSTEM_DIRECTORY, GET_SAVE_DIRECTORY : les CString vivent jusqu'au prochain chargement
             let dirs = lock(&DIRS);
@@ -491,6 +602,8 @@ pub struct LoadRequest<'a> {
     pub save_dir: &'a Path,
     pub cache_dir: &'a Path,
     pub options: &'a [Rule],
+    /// Le jeu est un dossier (RPG Maker) : le moteur reçoit son vrai chemin et ses messages sont montrés.
+    pub folder: bool,
 }
 
 pub struct Core {
@@ -516,12 +629,12 @@ pub fn core_version(path: &Path) -> Result<String, String> {
 /// préférée que le moteur connaît. Marche ainsi avec les différents moteurs d'une même console.
 #[derive(Clone)]
 pub struct Rule {
-    pub key: &'static str,
+    pub key: std::borrow::Cow<'static, str>,
     pub values: Vec<String>,
 }
 
 pub fn rule(key: &'static str, values: &[&str]) -> Rule {
-    Rule { key, values: values.iter().map(|s| s.to_string()).collect() }
+    Rule { key: key.into(), values: values.iter().map(|s| s.to_string()).collect() }
 }
 
 pub fn apply_options(rules: &[Rule]) {
@@ -532,7 +645,7 @@ pub fn apply_options(rules: &[Rule]) {
 fn apply_rules() {
     let mut options = lock(&OPTIONS);
     for r in lock(&RULES).iter() {
-        for (key, o) in options.iter_mut().filter(|(k, _)| k.ends_with(r.key)) {
+        for (key, o) in options.iter_mut().filter(|(k, _)| k.ends_with(&*r.key)) {
             let found = r.values.iter().find_map(|want| o.values.iter().find(|v| v.eq_ignore_ascii_case(want)));
             if let Some(v) = found {
                 let v = cstring(v);
@@ -564,6 +677,13 @@ impl Core {
         MUTED.store(false, Relaxed);
         set_buttons(0);
         set_touch(None);
+        *lock(&KEYBOARD) = None;
+        *lock(&KEYS) = Default::default();
+        TEXT_MODE.store(false, Relaxed);
+        ENDED.store(false, Relaxed);
+        *lock(&CRASH) = (None, false);
+        SHOW_MESSAGES.store(req.folder, Relaxed);
+        lock(&MESSAGES).clear();
         *lock(&DIRS) = Some(Dirs { system: cstring(&req.system_dir.to_string_lossy()), save: cstring(&req.save_dir.to_string_lossy()) });
 
         unsafe {
@@ -580,9 +700,11 @@ impl Core {
             let name = format!("{} {}", text(info.library_name), text(info.library_version));
 
             let ext = req.rom.extension().unwrap_or_default().to_string_lossy();
-            let named: PathBuf = req.cache_dir.join(format!("{}.{ext}", req.name));
+            let named: PathBuf = if req.folder { req.rom.to_path_buf() } else { req.cache_dir.join(format!("{}.{ext}", req.name)) };
             let mut rom = Vec::new();
-            if info.need_fullpath {
+            if req.folder {
+                // Rien à copier
+            } else if info.need_fullpath {
                 if let Err(e) = link_rom(req.rom, &named) {
                     (api.deinit)();
                     return Err(format!("Jeu illisible : {e}"));
@@ -605,7 +727,8 @@ impl Core {
             };
             if !(api.load_game)(&game) {
                 (api.deinit)();
-                return Err(format!("{name} n'a pas pu ouvrir ce jeu."));
+                let why = take_messages().join(" ");
+                return Err(format!("{name} n'a pas pu ouvrir ce jeu. {why}").trim_end().to_string());
             }
             let mut av = AvInfo::default();
             (api.av_info)(&mut av);
@@ -640,6 +763,7 @@ impl Core {
     }
 
     pub fn run(&mut self) {
+        send_keys();
         unsafe { (self.api.run)() }
     }
 
@@ -685,6 +809,23 @@ impl Drop for Core {
             (self.api.deinit)();
         }
         *lock(&HW) = None;
+        *lock(&KEYBOARD) = None;
+    }
+}
+
+/// Prévient le moteur des touches qui ont changé depuis l'image précédente.
+fn send_keys() {
+    let Some(KeyboardCallback { callback: Some(send) }) = *lock(&KEYBOARD) else { return };
+    let changes: Vec<(bool, u32)> = {
+        let mut keys = lock(&KEYS);
+        let (now, before) = &mut *keys;
+        let up = before.iter().filter(|k| !now.contains(k)).map(|k| (false, *k));
+        let changes = up.chain(now.iter().filter(|k| !before.contains(k)).map(|k| (true, *k))).collect();
+        *before = now.clone();
+        changes
+    };
+    for (down, code) in changes {
+        unsafe { send(down, code, 0, 0) };
     }
 }
 
@@ -726,6 +867,14 @@ fn link_rom(rom: &Path, named: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_messages() {
+        let (a, b) = (c"a.rb:5", c"erreur\nsuite");
+        let args = [a.as_ptr() as usize, 6, b.as_ptr() as usize, a.as_ptr() as usize];
+        assert_eq!(unsafe { format_log("%s: %.*s (%s) %s", &args) }, "a.rb:5: erreur (a.rb:5) %s");
+        assert_eq!(unsafe { format_log("%d %%, %llu, %f %s", &[-3isize as usize, 5, 1, 1]) }, "-3 %, 5, %f %s");
+    }
 
     #[test]
     fn colors() {

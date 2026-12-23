@@ -1,6 +1,7 @@
-//! Bibliothèque : les dossiers choisis pour chaque console, parcourus par extension.
+//! Bibliothèque : les dossiers choisis, parcourus par extension. Un jeu RPG Maker est un dossier entier.
 
 use crate::platform::Platform;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -12,6 +13,10 @@ pub struct Game {
 
 impl Game {
     pub fn from_path(path: &Path) -> Option<Game> {
+        if is_rpg_maker(path) {
+            let dir = path.parent()?.file_name()?.to_string_lossy();
+            return Some(Game { path: path.to_path_buf(), title: pretty_title(&format!("{dir}.dir")), platform: Platform::Rpgm });
+        }
         let platform = Platform::from_extension(path.extension()?.to_str()?)?;
         let name = path.file_name()?.to_string_lossy();
         Some(Game { path: path.to_path_buf(), title: pretty_title(&name), platform })
@@ -26,6 +31,18 @@ impl Game {
     pub fn key(&self) -> String {
         self.path.to_string_lossy().into_owned()
     }
+}
+
+/// `Game.ini` d'un jeu RPG Maker XP, VX ou VX Ace : d'autres programmes ont un fichier du même nom.
+fn is_rpg_maker(path: &Path) -> bool {
+    if !path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Game.ini")) {
+        return false;
+    }
+    let mut start = vec![];
+    let read = std::fs::File::open(path).and_then(|f| f.take(4096).read_to_end(&mut start));
+    // Certains jeux l'écrivent en UTF-16
+    let text = String::from_utf8_lossy(&start).replace('\0', "").to_lowercase();
+    read.is_ok() && (text.contains("rgss") || text.contains("scripts="))
 }
 
 /// « Pokemon - Emeraude (France).gba » → « Pokemon - Emeraude ». Même règle que sur Android.
@@ -79,7 +96,13 @@ const MAX_DEPTH: u32 = 8;
 
 fn walk(dir: &Path, depth: u32, out: &mut Vec<Game>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for e in entries.flatten() {
+    let entries: Vec<_> = entries.flatten().collect();
+    // Jeu RPG Maker : ses milliers d'images et ses outils ne sont pas à parcourir
+    if let Some(ini) = entries.iter().map(|e| e.path()).find(|p| is_rpg_maker(p)) {
+        out.extend(Game::from_path(&ini));
+        return;
+    }
+    for e in entries {
         let path = e.path();
         let is_dir = match e.file_type() {
             Ok(t) if t.is_symlink() => path.is_dir(),
@@ -116,6 +139,21 @@ mod tests {
         assert_eq!(without_number("3784 - Pokemon - Version Platine"), "Pokemon - Version Platine");
         assert_eq!(without_number("1942 - "), "1942 - ");
         assert_eq!(without_number("Pokemon - Or"), "Pokemon - Or");
+    }
+
+    #[test]
+    fn rpg_maker_games_are_folders() {
+        let dir = std::env::temp_dir().join(format!("reboy-rpgm-{}", std::process::id()));
+        for (f, text) in [("Pokémon Z V2.12 - Français/Game.ini", "[Game]\r\nLibrary=RGSS102E.dll\r\nScripts=Data\\Scripts.rxdata"), ("Pokémon Z V2.12 - Français/Data/roms/a.gba", "x"), ("autre/game.ini", "[Video]")] {
+            let f = dir.join(f);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, text).unwrap();
+        }
+        let games = scan(std::slice::from_ref(&dir), &[]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(games.len(), 1);
+        assert_eq!((games[0].platform, games[0].title.as_str()), (Platform::Rpgm, "Pokémon Z V2.12 - Français"));
+        assert!(games[0].path.ends_with("Game.ini"));
     }
 
     #[test]

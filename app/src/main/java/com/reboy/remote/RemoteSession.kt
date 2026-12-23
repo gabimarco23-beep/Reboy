@@ -43,7 +43,7 @@ class RemoteSession(
 ) {
     /** En jeu : tout l'écran (GBA, GBC) ou l'écran du haut (NDS, l'écran tactile reste sur le téléphone). */
     constructor(platform: Platform, gameTitle: String, onPcButton: (EmuButton, Boolean) -> Unit) : this(
-        kind = when (platform) { Platform.GBA -> 0; Platform.GBC -> 1; Platform.NDS, Platform.N3DS -> 2; Platform.RPGM -> 0 },
+        kind = platform.remoteKind,
         width = platform.frameWidth,
         height = if (platform.isDualScreen) platform.frameHeight / 2 else platform.frameHeight,
         gameTitle = gameTitle,
@@ -63,8 +63,16 @@ class RemoteSession(
 
     val isConnected get() = _state.value is State.Connected
 
+    /** Ce que contient [pending], annoncé au PC par un message SESSION à chaque changement. */
+    private data class Format(val kind: Int, val width: Int, val height: Int, val title: String)
+
+    /** Le PC est ReBoy PC : couleurs complètes, et image du jeu seule pendant la diffusion. */
+    @Volatile var fullColor = false
+        private set
+
     private val lock = Object()
-    private val pending = IntArray(width * height)
+    private var pending = IntArray(width * height)
+    private var format = Format(kind, width, height, gameTitle)
     private var hasFrame = false
     private val audioQueue = ArrayBlockingQueue<ShortArray>(48)
     @Volatile private var needKeyframe = true
@@ -104,6 +112,7 @@ class RemoteSession(
         if (gen != generation) { runCatching { conn.socket.close() }; return }
         connection = conn
         needKeyframe = true
+        fullColor = false
         audioQueue.clear()
         synchronized(lock) { hasFrame = false }
         _state.value = State.Connected(target, pcName)
@@ -159,19 +168,22 @@ class RemoteSession(
     // ---- Appelé par la boucle d'émulation ----
 
     /** Nouvelle image complète de la console (ARGB). On ne garde que la dernière. */
-    fun submitFrame(argb: IntArray) {
-        if (connection == null) return
-        synchronized(lock) {
-            System.arraycopy(argb, 0, pending, 0, pending.size) // NDS : l'écran du haut = première moitié
-            hasFrame = true
-            lock.notify()
-        }
+    fun submitFrame(argb: IntArray) = submit(Format(kind, width, height, gameTitle)) {
+        System.arraycopy(argb, 0, it, 0, width * height) // NDS : l'écran du haut = première moitié
     }
 
+    /** Image d'un jeu à la place de l'interface, à sa définition d'origine : le PC l'agrandit avec ses filtres. */
+    fun submitGame(platform: Platform, title: String, argb: IntArray, w: Int, h: Int) =
+        submit(Format(platform.remoteKind, w, h, title)) { System.arraycopy(argb, 0, it, 0, w * h) }
+
     /** Variante sans copie intermédiaire : [fill] écrit l'image (ARGB, width × height) directement. */
-    fun submitFrame(fill: (IntArray) -> Unit) {
+    fun submitFrame(fill: (IntArray) -> Unit) = submit(Format(kind, width, height, gameTitle), fill)
+
+    private fun submit(f: Format, fill: (IntArray) -> Unit) {
         if (connection == null) return
         synchronized(lock) {
+            if (pending.size != f.width * f.height) pending = IntArray(f.width * f.height)
+            format = f
             fill(pending)
             hasFrame = true
             lock.notify()
@@ -191,24 +203,29 @@ class RemoteSession(
 
     private fun sendLoop(conn: Connection, gen: Int) {
         val deflater = Deflater(1)
-        val work = IntArray(width * height)
-        val cur = ByteArray(width * height * 2)
-        val prev = ByteArray(width * height * 2)
-        val delta = ByteArray(width * height * 2)
+        var shown = Format(kind, width, height, gameTitle)
+        var rgb24 = false
+        var work = IntArray(0)
+        var cur = ByteArray(0)
+        var prev = ByteArray(0)
+        var delta = ByteArray(0)
         var packed = ByteArray(64 * 1024)
         var seq = 0
         var lastPing = 0L
         var frames = 0
         var second = System.nanoTime()
         try {
-            writeMessage(conn.output, RemoteProtocol.MSG_SESSION, sessionPayload(conn.lowBandwidth))
+            writeMessage(conn.output, RemoteProtocol.MSG_SESSION, sessionPayload(shown, conn.lowBandwidth))
             conn.output.flush()
             while (gen == generation) {
                 var frameReady: Boolean
+                var next = shown
                 synchronized(lock) {
                     if (!hasFrame && audioQueue.isEmpty()) lock.wait(100)
                     frameReady = hasFrame
                     if (frameReady) {
+                        next = format
+                        if (work.size != pending.size) work = IntArray(pending.size)
                         System.arraycopy(pending, 0, work, 0, work.size)
                         hasFrame = false
                     }
@@ -231,11 +248,34 @@ class RemoteSession(
                         writeMessage(conn.output, RemoteProtocol.MSG_PING, p)
                     }
                     if (frameReady) {
-                        for (i in work.indices) {
-                            val c = work[i]
-                            val v = ((c shr 8) and 0xF800) or ((c shr 5) and 0x07E0) or ((c shr 3) and 0x001F)
-                            cur[2 * i] = v.toByte()
-                            cur[2 * i + 1] = (v shr 8).toByte()
+                        // Seuls les jeux ont peu de pixels : l'interface reste en RGB565, comme le Bluetooth
+                        val colors = fullColor && next.kind != KIND_INTERFACE && !conn.lowBandwidth
+                        if (next != shown || colors != rgb24 || cur.isEmpty()) {
+                            if (next != shown) writeMessage(conn.output, RemoteProtocol.MSG_SESSION, sessionPayload(next, conn.lowBandwidth))
+                            shown = next
+                            rgb24 = colors
+                            val size = work.size * if (colors) 3 else 2
+                            if (cur.size != size) {
+                                cur = ByteArray(size)
+                                prev = ByteArray(size)
+                                delta = ByteArray(size)
+                            }
+                            needKeyframe = true
+                        }
+                        if (colors) {
+                            for (i in work.indices) {
+                                val c = work[i]
+                                cur[3 * i] = (c shr 16).toByte()
+                                cur[3 * i + 1] = (c shr 8).toByte()
+                                cur[3 * i + 2] = c.toByte()
+                            }
+                        } else {
+                            for (i in work.indices) {
+                                val c = work[i]
+                                val v = ((c shr 8) and 0xF800) or ((c shr 5) and 0x07E0) or ((c shr 3) and 0x001F)
+                                cur[2 * i] = v.toByte()
+                                cur[2 * i + 1] = (v shr 8).toByte()
+                            }
                         }
                         val key = needKeyframe || seq % 300 == 0
                         val input = if (key) cur else {
@@ -252,7 +292,7 @@ class RemoteSession(
                             if (n == packed.size) packed = packed.copyOf(packed.size * 2)
                             n += deflater.deflate(packed, n, packed.size - n)
                         }
-                        packed[0] = if (key) RemoteProtocol.VIDEO_KEYFRAME.toByte() else 0
+                        packed[0] = ((if (key) RemoteProtocol.VIDEO_KEYFRAME else 0) or (if (colors) RemoteProtocol.VIDEO_RGB24 else 0)).toByte()
                         putInt(packed, 1, seq++)
                         writeMessage(conn.output, RemoteProtocol.MSG_VIDEO, packed, n)
                         frames++
@@ -275,12 +315,12 @@ class RemoteSession(
         }
     }
 
-    private fun sessionPayload(lowBandwidth: Boolean): ByteArray {
-        val title = gameTitle.toByteArray(Charsets.UTF_8).let { if (it.size > 1000) it.copyOf(1000) else it }
+    private fun sessionPayload(f: Format, lowBandwidth: Boolean): ByteArray {
+        val title = f.title.toByteArray(Charsets.UTF_8).let { if (it.size > 1000) it.copyOf(1000) else it }
         val p = ByteArray(12 + title.size)
-        p[0] = kind.toByte()
-        putShort(p, 1, width)
-        putShort(p, 3, height)
+        p[0] = f.kind.toByte()
+        putShort(p, 1, f.width)
+        putShort(p, 3, f.height)
         putInt(p, 5, if (lowBandwidth) 24_000 else 48_000)
         p[9] = if (lowBandwidth) 1 else 2
         putShort(p, 10, title.size)
@@ -334,6 +374,7 @@ class RemoteSession(
                         }
                     }
                     RemoteProtocol.MSG_KEYFRAME -> needKeyframe = true
+                    RemoteProtocol.MSG_FULL_COLOR -> fullColor = true
                 }
             }
         } catch (e: Exception) {
@@ -367,6 +408,10 @@ class RemoteSession(
 
     private companion object {
         const val TAG = "ReBoyRemote"
+        const val KIND_INTERFACE = 3
+
+        val Platform.remoteKind: Int
+            get() = when (this) { Platform.GBA -> 0; Platform.GBC -> 1; Platform.NDS, Platform.N3DS -> 2; Platform.RPGM -> 4 }
 
         fun writeMessage(out: OutputStream, kind: Int, payload: ByteArray, length: Int = payload.size) {
             val head = ByteArray(5)

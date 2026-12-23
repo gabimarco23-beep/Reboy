@@ -192,6 +192,14 @@ private fun GameSession(
                 downsample(pixels, fw, 0, scaledTop, remote.width, remote.height, curScale)
                 remote.submitFrame(scaledTop)
             }
+            if (casting && ReBoyCast.nativeGame && ReBoyCast.session.fullColor) {
+                if (curScale == 1) {
+                    ReBoyCast.session.submitGame(platform, game.title, pixels, remote.width, remote.height)
+                } else {
+                    downsample(pixels, fw, 0, scaledTop, remote.width, remote.height, curScale)
+                    ReBoyCast.session.submitGame(platform, game.title, scaledTop, remote.width, remote.height)
+                }
+            }
             if (castBottom != null) {
                 synchronized(castBottom) {
                     if (curScale == 1) {
@@ -373,6 +381,7 @@ private fun GameSession(
     if (casting) {
         DisposableEffect(core, menuOpen, editingPad, loaded) {
             if (loaded && !menuOpen && !editingPad) {
+                ReBoyCast.nativeGame = true
                 ReBoyCast.setGame(
                     CastGame(
                         platform = platform,
@@ -389,7 +398,10 @@ private fun GameSession(
                     ),
                 )
             }
-            onDispose { ReBoyCast.setGame(null) }
+            onDispose {
+                ReBoyCast.nativeGame = false
+                ReBoyCast.setGame(null)
+            }
         }
     }
 

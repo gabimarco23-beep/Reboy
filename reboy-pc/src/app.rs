@@ -2,6 +2,8 @@
 
 mod home;
 
+use crate::audio::Audio;
+use crate::cast::Cast;
 use crate::covers::Covers;
 use crate::input::{self, Input};
 use crate::library::{self, Game};
@@ -55,6 +57,8 @@ enum View {
     Library,
     Settings(Tab),
     Game,
+    /// Jeu ou interface du téléphone, diffusé ici.
+    Cast,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -95,6 +99,8 @@ pub struct App {
     home: Home,
     /// Jeu demandé pendant que le précédent se ferme.
     pending: Option<Game>,
+    /// Images d'annonce encore à montrer avant de lancer `pending`, dont le chargement fige la fenêtre.
+    announce: u8,
     /// Images par seconde : dernière mesure, compteur à ce moment, résultat.
     fps: (Instant, u64, u64),
     covers: Covers,
@@ -105,6 +111,8 @@ pub struct App {
     slot: usize,
     thumbs: Vec<Option<egui::TextureHandle>>,
     turbo: bool,
+    /// RPG Maker : le clavier sert à écrire, choisi à la main dans le menu.
+    typing: bool,
     waiting: Option<Waiting>,
     toasts: Vec<(String, Instant)>,
     error: Option<String>,
@@ -115,6 +123,15 @@ pub struct App {
     sync: SaveSync,
     /// Touches reçues du téléphone pour cette image.
     phone: pad::Pad,
+    cast: Cast,
+    cast_frame: Arc<Mutex<libretro::Frame>>,
+    cast_audio: Option<Audio>,
+    /// Le joueur sait déjà que son téléphone attend la fin de la partie.
+    cast_told: bool,
+    /// Doigt posé sur les menus depuis le téléphone.
+    phone_finger: Option<egui::Pos2>,
+    window_sent: Instant,
+    kept_awake: Option<Instant>,
 }
 
 fn lock(s: &Mutex<Stage>) -> MutexGuard<'_, Stage> {
@@ -149,6 +166,7 @@ impl App {
         if let Ok(code) = std::env::var("REBOY_TEST_CODE") {
             sync.pair_with(code);
         }
+        let cast_ctx = cc.egui_ctx.clone();
         let mut app = App {
             games: vec![],
             scan: None,
@@ -156,6 +174,7 @@ impl App {
             scanned_once: false,
             home: Home::new(matches!(start, Start::Home) && std::env::var_os("REBOY_NO_INTRO").is_none()),
             pending: None,
+            announce: 0,
             fps: (Instant::now(), 0, 0),
             covers: Covers::new(&root, &cc.egui_ctx),
             input: Input::new(),
@@ -165,6 +184,7 @@ impl App {
             slot: 0,
             thumbs: vec![],
             turbo: false,
+            typing: false,
             waiting: None,
             toasts: vec![],
             error: None,
@@ -174,12 +194,22 @@ impl App {
             focus_first: true,
             sync,
             phone: Default::default(),
+            cast: Cast::new(move || cast_ctx.request_repaint()),
+            cast_frame: Default::default(),
+            cast_audio: None,
+            cast_told: false,
+            phone_finger: None,
+            window_sent: Instant::now(),
+            kept_awake: None,
             ctx: cc.egui_ctx.clone(),
             root,
             settings,
         };
         app.find_profiles();
         app.rescan();
+        if app.settings.receive_cast && matches!(start, Start::Home) {
+            app.cast.enable(true);
+        }
         match start {
             Start::Home => {}
             Start::Game(p) => app.play_path(&p),
@@ -202,7 +232,7 @@ impl App {
 
     fn play(&mut self, game: &Game) {
         let paths = SavePaths::new(&self.root, game, &self.settings.profile);
-        if self.shot.is_none() && !paths.sav().exists() {
+        if self.shot.is_none() && paths.saved_at().is_none() {
             let names = paths.other_profiles(game, &self.settings.profile);
             if !names.is_empty() {
                 self.view = View::Home;
@@ -210,6 +240,11 @@ impl App {
                 self.focus_first = true;
                 return;
             }
+        }
+        if game.platform == Platform::Rpgm {
+            self.pending = Some(game.clone());
+            self.announce = 15;
+            return;
         }
         self.start(game);
     }
@@ -236,6 +271,7 @@ impl App {
                 self.fps = (Instant::now(), 0, 0);
                 self.menu = None;
                 self.turbo = false;
+                self.typing = false;
                 self.slot = 0;
                 self.started = Instant::now();
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -343,7 +379,7 @@ impl App {
     }
 
     fn pick_folder(&mut self) {
-        if let Some(dir) = rfd::FileDialog::new().set_title("Dossier des jeux GBA, GBC et NDS").pick_folder() {
+        if let Some(dir) = rfd::FileDialog::new().set_title("Dossier des jeux GBA, GBC, NDS et RPG Maker").pick_folder() {
             self.settings.add_folder(dir);
             self.folders_changed();
         }
@@ -470,7 +506,17 @@ impl App {
         let pad = self.sync.pad().connected();
         ui.label(RichText::new(match &pad {
             Some(n) => format!("{n} sert de manette en ce moment."),
-            None => "Pour jouer avec le téléphone comme manette, ouvre « Mode ReboyRemote » dans ReBoy sur le téléphone.".into(),
+            None => "Pour jouer aux jeux de ce PC sur le téléphone, avec l'image et le son, ou l'utiliser comme manette, ouvre « Mode ReboyRemote » dans ReBoy sur le téléphone.".into(),
+        }).small().color(MUTED));
+        ui.add_space(16.0);
+        if w::toggle(ui, "Recevoir les jeux de mon téléphone", &mut self.settings.receive_cast) {
+            self.cast.enable(self.settings.receive_cast);
+            self.changed();
+        }
+        ui.label(RichText::new(match &self.cast.error {
+            Some(e) => e.clone(),
+            None if self.settings.receive_cast => "Prêt. Sur le téléphone : Paramètres, « Diffusion sur le PC », puis choisis ce PC. Pour un seul jeu : menu du jeu, « Diffuser ce jeu sur le PC ».".into(),
+            None => "Le téléphone fait tourner le jeu, ce PC l'affiche avec tes filtres, joue le son et prête son clavier ou sa manette. Remplace l'ancien logiciel ReBoy Remote.".into(),
         }).small().color(MUTED));
         ui.add_space(12.0);
         for p in self.sync.phones() {
@@ -535,7 +581,7 @@ impl App {
             self.settings.controls = Default::default();
             self.changed();
         }
-        ui.label(RichText::new("En jeu : Échap ou bouton central = menu, Tab ou RT = avance rapide, F5 = sauvegarde rapide, F8 = la charger, F12 = capture.").small().color(MUTED));
+        ui.label(RichText::new("En jeu : Échap ou bouton central = menu, Tab ou RT = avance rapide, F5 = sauvegarde rapide, F8 = la charger, F12 = capture. Dans les jeux RPG Maker, les lettres gardent leur rôle d'origine : C ou Entrée valide, X annule.").small().color(MUTED));
     }
 
     /// Une touche attendue par l'écran « Touches ».
@@ -630,7 +676,7 @@ impl App {
             ui.label(RichText::new("Selon le moteur, ce réglage peut n'agir qu'au prochain lancement du jeu.").small().color(MUTED));
             changed |= w::choice(ui, "Écrans", &mut c.layout, &NdsLayout::ALL.map(|l| (l, l.label().to_string())));
             changed |= w::toggle(ui, "Inverser les écrans", &mut c.swap_screens);
-        } else {
+        } else if p != Platform::Rpgm {
             changed |= w::toggle(ui, "Couleurs d'origine", &mut c.color_correction);
             changed |= w::toggle(ui, "Anti-scintillement", &mut c.frame_blending);
         }
@@ -647,13 +693,21 @@ impl App {
             return;
         };
         let console = self.settings.console(platform).clone();
-        let on_phone = platform == Platform::Nds && self.settings.phone_screen && self.sync.pad().connected().is_some();
-        let parts = if on_phone { video::top_only(area, console.scale) } else { video::layout(platform, area, &console) };
+        let full = self.sync.pad().full();
+        // Seulement l'écran du bas sur le téléphone : celui du haut prend toute la fenêtre
+        let on_phone = platform == Platform::Nds && self.settings.phone_screen && !full && self.sync.pad().connected().is_some();
+        let parts = if on_phone { video::top_only(area, console.scale) } else {
+            // Un jeu RPG Maker choisit la taille de son image
+            let f = libretro::frame();
+            let size = if platform == Platform::Rpgm && f.width > 0 && f.height > 0 { (f.width, f.height) } else { platform.frame_size() };
+            drop(f);
+            video::layout(platform, size, area, &console)
+        };
         self.game_input(&ctx, platform, &parts);
         if self.view != View::Game {
             return;
         }
-        self.draw_stage(ui, area, parts, console, on_phone);
+        self.draw_stage(ui, area, parts, console, on_phone || full);
         if self.turbo_on(&ctx) && self.menu.is_none() {
             ui.painter().text(area.right_top() + vec2(-14.0, 12.0), Align2::RIGHT_TOP, format!("{}×", self.settings.fast_forward), w::mono(18.0), WHITE);
         }
@@ -699,10 +753,20 @@ impl App {
             self.screenshot();
         }
         let playing = self.menu.is_none();
-        libretro::set_buttons(if playing { self.input.mask(ctx, &self.settings.controls) } else { 0 });
+        let (buttons, keys) = match platform {
+            _ if !playing => (0, vec![]),
+            Platform::Rpgm => self.input.rpg_maker(ctx, &self.settings.controls, self.typing || libretro::text_mode()),
+            _ => (self.input.mask(ctx, &self.settings.controls), vec![]),
+        };
+        libretro::set_buttons(buttons);
+        libretro::set_keys(keys);
         let touch = ctx.input(|i| i.pointer.primary_down().then(|| i.pointer.interact_pos()).flatten()).filter(|_| playing);
         // Écran du bas touché sur le téléphone, sinon à la souris
-        let phone = self.phone.touch.filter(|_| playing && platform == Platform::Nds).map(|(x, y)| (x, 0.5 + y * 0.5));
+        let phone = self.phone.touch.filter(|_| playing).and_then(|(x, y)| match platform {
+            Platform::Nds => Some((x, 0.5 + y * 0.5)),
+            Platform::Rpgm => Some((x, y)),
+            _ => None,
+        });
         libretro::set_touch(phone.or_else(|| touch.and_then(|pos| {
             // L'écran incrusté passe devant : on cherche en partant du dernier dessiné.
             let p = parts.iter().rev().find(|p| p.dst.contains(pos))?;
@@ -727,7 +791,14 @@ impl App {
             }
         }
         drop(stage);
-        if fatal {
+        if let Some(why) = libretro::crashed().filter(|_| !fatal && self.view == View::Game) {
+            self.failed.store(true, Ordering::Relaxed);
+            self.error = Some(format!("Ce jeu s'est arrêté sur une erreur de son programme : {why}"));
+            self.quit_game();
+        } else if libretro::ended() && !fatal {
+            // « Quitter » choisi dans le jeu
+            self.quit_game();
+        } else if fatal {
             self.failed.store(true, Ordering::Relaxed);
             self.quit_game();
         }
@@ -769,7 +840,7 @@ impl App {
                     ui.label(RichText::new(format!("{} · {engine}", platform.name())).small().color(MUTED));
                     ui.add_space(8.0);
                     match page {
-                        MenuPage::Main => self.menu_main(ui, &paths, width),
+                        MenuPage::Main => self.menu_main(ui, &paths, platform == Platform::Rpgm, width),
                         MenuPage::Settings => {
                             let mut changed = self.console_settings(ui, platform);
                             changed |= w::slider(ui, "Volume", &mut self.settings.volume, 0..=100, " %");
@@ -788,7 +859,7 @@ impl App {
         });
     }
 
-    fn menu_main(&mut self, ui: &mut Ui, paths: &SavePaths, width: f32) {
+    fn menu_main(&mut self, ui: &mut Ui, paths: &SavePaths, rpgm: bool, width: f32) {
         let ctx = ui.ctx().clone();
         ui.horizontal_wrapped(|ui| {
             let r = w::primary(ui, "Reprendre");
@@ -809,6 +880,10 @@ impl App {
             }
             if button(if self.turbo { "Vitesse normale" } else { "Avance rapide" }) {
                 self.turbo = !self.turbo;
+                self.menu = None;
+            }
+            if rpgm && button(if self.typing { "Clavier : jouer" } else { "Clavier : écrire du texte" }) {
+                self.typing = !self.typing;
                 self.menu = None;
             }
             if button("Capture") {
@@ -891,6 +966,13 @@ impl App {
             });
             ctx.request_repaint_after(Duration::from_millis(200));
         }
+        if let Some(g) = self.pending.as_ref().filter(|g| g.platform == Platform::Rpgm) {
+            egui::Modal::new(egui::Id::unique("chargement")).show(ctx, |ui| {
+                ui.set_max_width(460.0);
+                ui.label(RichText::new(format!("Chargement de {}…", g.title)).size(20.0).color(WHITE));
+                ui.label("Un gros jeu RPG Maker peut demander une trentaine de secondes. La fenêtre ne répond pas pendant ce temps.");
+            });
+        }
         if let Some(e) = &self.error {
             let mut close = false;
             let r = egui::Modal::new(egui::Id::unique("erreur")).show(ctx, |ui| {
@@ -926,13 +1008,142 @@ impl App {
     }
 }
 
+/// Diffusion du téléphone vers ce PC.
+impl App {
+    fn cast_events(&mut self) {
+        let Some(info) = self.cast.info() else {
+            self.cast_told = false;
+            if self.view == View::Cast {
+                self.cast_audio = None;
+                self.go(View::Home);
+                self.home.reset();
+            }
+            return;
+        };
+        if self.view == View::Cast {
+            return;
+        }
+        if self.view == View::Game || lock(&self.stage).session.is_some() {
+            // La partie en cours passe avant
+            if !std::mem::replace(&mut self.cast_told, true) {
+                self.toasts.push(("Ton téléphone veut s'afficher ici : quitte d'abord cette partie".into(), Instant::now()));
+            }
+            return;
+        }
+        self.home.overlay = None;
+        self.home.intro = None;
+        self.waiting = None;
+        self.cast_audio = Some(Audio::open());
+        self.view = View::Cast;
+        let what = if info.title.is_empty() { "Téléphone".into() } else { info.title };
+        self.toasts.push((format!("{what} : diffusé depuis le téléphone. Échap pour arrêter."), Instant::now()));
+    }
+
+    fn cast_view(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let area = ui.max_rect();
+        ui.painter().rect_filled(area, 0.0, BLACK);
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.cast.stop();
+            return;
+        }
+        let Some(info) = self.cast.info() else { return };
+        self.cast.set_buttons(if ctx.input(|i| i.focused) { self.input.mask(&ctx, &self.settings.controls) } else { 0 });
+        if let (Some(audio), Some((data, rate))) = (&mut self.cast_audio, self.cast.sound()) {
+            audio.volume = self.settings.gain();
+            audio.push(&data, rate);
+        }
+        let mut frame = self.cast_frame.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = self.cast.picture() {
+            *frame = libretro::Frame { width: p.width, height: p.height, pixels: p.pixels, hardware: false, fresh: true };
+        }
+        let size = (frame.width, frame.height);
+        drop(frame);
+        if size.0 > 0 {
+            // Un jeu prend les réglages d'image de sa console ; l'interface du téléphone est seulement lissée
+            let console = info.platform.map(|p| self.settings.console(p).clone());
+            let (scale, filter) = console.map_or((Scale::Fit, Filter::Smooth), |c| (c.scale, c.filter));
+            let parts = video::whole(size, area, scale);
+            let (stage, frame) = (self.stage.clone(), self.cast_frame.clone());
+            let draw = move |i: egui::PaintCallbackInfo, painter: &egui_glow::Painter| {
+                let k = i.pixels_per_point;
+                let parts: Vec<Part> = parts.iter().map(|p| Part { dst: Rect::from_min_max((p.dst.min.to_vec2() * k).to_pos2(), (p.dst.max.to_vec2() * k).to_pos2()), ..*p }).collect();
+                let mut frame = frame.lock().unwrap_or_else(|e| e.into_inner());
+                let renderer = &mut lock(&stage).renderer;
+                renderer.upload(painter.gl(), &mut frame);
+                renderer.draw(painter.gl(), &frame, &parts, filter, i.screen_size_px);
+            };
+            ui.painter().add(egui::PaintCallback { rect: area, callback: Arc::new(egui_glow::CallbackFn::new(draw)) });
+        }
+        if self.settings.show_fps {
+            ui.painter().text(area.left_top() + vec2(14.0, 12.0), Align2::LEFT_TOP, format!("{} × {} · {} ms", size.0, size.1, self.cast.delay()), w::mono(16.0), WHITE);
+        }
+        ctx.request_repaint();
+    }
+}
+
+/// Jeu entièrement sur le téléphone : il voit aussi les menus de ReBoy, et y touche comme à la souris.
+impl App {
+    fn phone_pointer(&mut self, raw: &mut egui::RawInput) {
+        let touch = if self.sync.pad().full() { self.phone.touch } else { None };
+        let size = raw.screen_rect.unwrap_or_else(|| self.ctx.content_rect()).size();
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let now = touch.map(|(x, y)| egui::pos2(x * size.x, y * size.y));
+        match (self.phone_finger, now) {
+            (None, Some(p)) => raw.events.extend([egui::Event::PointerMoved(p), button(p, true)]),
+            (Some(old), Some(p)) if old != p => raw.events.push(egui::Event::PointerMoved(p)),
+            (Some(old), None) => raw.events.extend([button(old, false), egui::Event::PointerGone]),
+            _ => {}
+        }
+        self.phone_finger = now;
+    }
+
+    fn serve_phone(&mut self, ctx: &egui::Context) {
+        let playing = self.view == View::Cast || self.view == View::Game && self.menu.is_none();
+        let connected = self.sync.pad().connected().is_some();
+        // Ni le téléphone ni une manette ne comptent comme une activité pour Windows, qui éteindrait l'écran
+        if (connected || playing) && self.kept_awake.is_none_or(|t| t.elapsed() > Duration::from_secs(20)) {
+            self.kept_awake = Some(Instant::now());
+            #[cfg(windows)]
+            unsafe {
+                use windows::Win32::System::Power::{SetThreadExecutionState, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
+                SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+            }
+        }
+        if !self.sync.pad().full() {
+            return;
+        }
+        // Une fenêtre réduite ne dessine plus rien
+        if ctx.input(|i| i.viewport().minimized) == Some(true) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        }
+        if playing || self.window_sent.elapsed() < Duration::from_millis(30) {
+            return;
+        }
+        self.window_sent = Instant::now();
+        let (stage, sync) = (self.stage.clone(), self.sync.clone());
+        let draw = move |info: egui::PaintCallbackInfo, painter: &egui_glow::Painter| {
+            if let Some((width, height, pixels)) = lock(&stage).renderer.read_window(painter.gl(), info.screen_size_px) {
+                sync.pad().show(pad::Shot { view: pad::View::Window, width, height, pixels });
+            }
+        };
+        let rect = ctx.content_rect();
+        // Tout au-dessus : dessiné en dernier
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("téléphone")))
+            .add(egui::PaintCallback { rect, callback: Arc::new(egui_glow::CallbackFn::new(draw)) });
+    }
+}
+
 impl eframe::App for App {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.input.poll();
         self.phone = self.sync.pad().take();
         self.input.set_phone(self.phone.mask, self.phone.pressed);
-        if (self.view != View::Game || self.menu.is_some()) && self.waiting.is_none() {
-            raw.events.extend(self.input.navigation());
+        if self.view != View::Cast && (self.view != View::Game || self.menu.is_some()) {
+            if self.waiting.is_none() {
+                raw.events.extend(self.input.navigation());
+            }
+            self.phone_pointer(raw);
         }
     }
 
@@ -946,7 +1157,10 @@ impl eframe::App for App {
             self.rescan();
         }
         self.scan_result();
-        if self.pending.is_some() && lock(&self.stage).session.is_none() {
+        if self.announce > 0 {
+            self.announce -= 1;
+            ctx.request_repaint();
+        } else if self.pending.is_some() && lock(&self.stage).session.is_none() {
             if let Some(g) = self.pending.take() {
                 self.start(&g);
             }
@@ -965,7 +1179,10 @@ impl eframe::App for App {
             }
         }
 
-        if self.view == View::Game {
+        self.cast_events();
+        if self.view == View::Cast {
+            egui::CentralPanel::no_frame().show(ui, |ui| self.cast_view(ui));
+        } else if self.view == View::Game {
             egui::CentralPanel::no_frame().show(ui, |ui| {
                 ui.painter().rect_filled(ui.max_rect(), 0.0, BLACK);
                 self.game_view(ui);
@@ -996,6 +1213,7 @@ impl eframe::App for App {
         }
         self.sync_events();
         self.overlays(&ctx);
+        self.serve_phone(&ctx);
         self.sync.pad().set_status(match &lock(&self.stage).session {
             Some(s) if self.view == View::Game => pad::Status { platform: Some(s.game.platform), menu: self.menu.is_some(), turbo: self.turbo, title: s.game.title.clone() },
             _ => Default::default(),

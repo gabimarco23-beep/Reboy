@@ -18,7 +18,7 @@ $CC -mcpu=arm7tdmi $FLAGS -T "$tmp/nds7.ld" "$here/nds7.c" -lgcc -o "$tmp/nds7.e
 for f in gba nds9 nds7; do arm-none-eabi-objcopy -O binary "$tmp/$f.elf" "$tmp/$f.bin"; done
 python3 -I - "$tmp" "$out" <<'P'
 import struct, sys
-tmp, out = sys.argv[1:]
+tmp, out = sys.argv[1:3]
 rd = lambda n: open(f"{tmp}/{n}.bin", "rb").read()
 
 gba = bytearray(rd("gba").ljust(0x8000, b"\0"))
@@ -61,4 +61,5 @@ code = bytes([0x3E,0x80,0xE0,0x68, 0x3E,0x1F,0xE0,0x69, 0x3E,0x00,0xE0,0x69, 0x1
 gb[0x150:0x150 + len(code)] = code
 open(f"{out}/Test GBC.gbc", "wb").write(gb)
 P
+python3 -I "$here/rpgm.py" "$out"
 ls -l "$out"

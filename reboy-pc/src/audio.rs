@@ -16,11 +16,39 @@ struct Ring {
     primed: bool,
 }
 
+/// Change la fréquence d'un son reçu par morceaux.
+#[derive(Default)]
+pub struct Resampler {
+    /// ∈ [-1, longueur - 1) : -1 = dernier échantillon du morceau précédent
+    pos: f64,
+    last: [f32; 2],
+}
+
+impl Resampler {
+    /// `data` : stéréo entrelacée ; `step` : échantillons lus pour un échantillon écrit.
+    pub fn run(&mut self, data: &[i16], step: f64, mut out: impl FnMut([f32; 2])) {
+        let frames = data.len() / 2;
+        if frames == 0 {
+            return;
+        }
+        let at = |i: usize| [data[i * 2] as f32 / 32768.0, data[i * 2 + 1] as f32 / 32768.0];
+        while self.pos < frames as f64 - 1.0 {
+            let i = self.pos.floor();
+            let t = (self.pos - i) as f32;
+            let a = if i < 0.0 { self.last } else { at(i as usize) };
+            let b = at((i + 1.0) as usize);
+            out([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            self.pos += step;
+        }
+        self.last = at(frames - 1);
+        self.pos = (self.pos - frames as f64).max(-1.0);
+    }
+}
+
 pub struct Audio {
     ring: Arc<Mutex<Ring>>,
     rate: f64,
-    pos: f64,
-    last: [f32; 2],
+    resampler: Resampler,
     pub volume: f32,
     stream: Option<cpal::Stream>,
 }
@@ -28,7 +56,7 @@ pub struct Audio {
 impl Audio {
     pub fn open() -> Audio {
         let ring = Arc::new(Mutex::new(Ring { samples: VecDeque::new(), primed: false }));
-        let mut audio = Audio { ring: ring.clone(), rate: 48_000.0, pos: 0.0, last: [0.0; 2], volume: 1.0, stream: None };
+        let mut audio = Audio { ring: ring.clone(), rate: 48_000.0, resampler: Resampler::default(), volume: 1.0, stream: None };
         let Some(device) = cpal::default_host().default_output_device() else { return audio };
         let Ok(config) = device.default_output_config() else { return audio };
         let format = config.sample_format();
@@ -47,8 +75,7 @@ impl Audio {
 
     /// Ajoute du son stéréo entrelacé, à la fréquence `src_rate` du moteur.
     pub fn push(&mut self, data: &[i16], src_rate: f64) {
-        let frames = data.len() / 2;
-        if frames == 0 || src_rate <= 0.0 {
+        if data.len() < 2 || src_rate <= 0.0 {
             return;
         }
         let mut ring = self.ring.lock().unwrap();
@@ -56,18 +83,7 @@ impl Audio {
         let adjust = ((fill - TARGET) / TARGET * 0.01).clamp(-0.01, 0.01);
         let step = src_rate / self.rate * (1.0 + adjust);
         let vol = self.volume;
-        let at = |i: usize| [data[i * 2] as f32 / 32768.0, data[i * 2 + 1] as f32 / 32768.0];
-        // pos ∈ [-1, frames - 1) : -1 = dernier échantillon du morceau précédent
-        while self.pos < frames as f64 - 1.0 {
-            let i = self.pos.floor();
-            let t = (self.pos - i) as f32;
-            let a = if i < 0.0 { self.last } else { at(i as usize) };
-            let b = at((i + 1.0) as usize);
-            ring.samples.push_back([(a[0] + (b[0] - a[0]) * t) * vol, (a[1] + (b[1] - a[1]) * t) * vol]);
-            self.pos += step;
-        }
-        self.last = at(frames - 1);
-        self.pos = (self.pos - frames as f64).max(-1.0);
+        self.resampler.run(data, step, |s| ring.samples.push_back(s.map(|v| v * vol)));
         let max = (self.rate * MAX) as usize;
         if ring.samples.len() > max {
             let drop = ring.samples.len() - (self.rate * TARGET) as usize;
@@ -79,8 +95,7 @@ impl Audio {
         let mut ring = self.ring.lock().unwrap();
         ring.samples.clear();
         ring.primed = false;
-        self.pos = 0.0;
-        self.last = [0.0; 2];
+        self.resampler = Resampler::default();
     }
 }
 
@@ -121,7 +136,7 @@ mod tests {
     use super::*;
 
     fn silent(rate: f64) -> Audio {
-        Audio { ring: Arc::new(Mutex::new(Ring { samples: VecDeque::new(), primed: false })), rate, pos: 0.0, last: [0.0; 2], volume: 1.0, stream: None }
+        Audio { ring: Arc::new(Mutex::new(Ring { samples: VecDeque::new(), primed: false })), rate, resampler: Resampler::default(), volume: 1.0, stream: None }
     }
 
     #[test]

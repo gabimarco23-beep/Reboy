@@ -28,7 +28,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
-            xvfb libgl1-mesa-dri libegl1 gcc-arm-none-eabi imagemagick
+            xvfb libgl1-mesa-dri libegl1 gcc-arm-none-eabi imagemagick xdotool
       - name: Tests
         run: cargo test --release
       # Dépend d'un site extérieur : son échec se voit mais ne bloque rien
@@ -51,6 +51,8 @@ jobs:
         env:
           LC_ALL: C.UTF-8
         run: scripts/pad-test.sh target/release/reboy captures
+      - name: Jeu diffusé par le téléphone
+        run: scripts/cast-test.sh target/release/reboy captures
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -76,6 +78,11 @@ jobs:
           cp MOTEURS.txt ../LICENSE dist/ReBoy/
           scripts/fetch-cores.sh windows dist/ReBoy/cores
           dist/ReBoy/reboy.exe --check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ReBoyPC-Windows-dossier
+          path: reboy-pc/dist/ReBoy
+          retention-days: 3
       - name: Installateur
         shell: pwsh
         run: |
@@ -89,8 +96,44 @@ jobs:
           name: ReBoyPC-Windows
           path: reboy-pc/dist/ReBoyPC-Installer.exe
 
+  # Un vrai jeu sous Windows. À part, car la carte graphique est remplacée par un programme venu d'ailleurs (Mesa)
+  # qui ne doit pas pouvoir toucher à l'installateur.
+  windows-jeu:
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ReBoyPC-Windows-dossier
+          path: reboy-pc/ReBoy
+      - name: Carte graphique logicielle
+        run: |
+          curl -fsSL --retry 3 -o mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/24.3.4/mesa3d-24.3.4-release-msvc.7z
+          7z e -y -oReBoy mesa.7z x64/opengl32.dll x64/libgallium_wgl.dll x64/libglapi.dll x64/dxil.dll >/dev/null
+          ls -l ReBoy
+      - name: Lancer le jeu de test RPG Maker
+        run: |
+          python test-roms/rpgm.py jeux
+          export REBOY_HOME="$(cygpath -w "$PWD/home")" REBOY_DEBUG=1 GALLIUM_DRIVER=llvmpipe
+          for n in 1 2; do
+            timeout 180 ReBoy/reboy.exe --shot "jeux/Test RPG/Game.ini" "image-$n.png" 90
+          done
+          python -m pip install --quiet pillow
+          python - <<'P'
+          from PIL import Image
+          for n in 1, 2:
+              i = Image.open(f"image-{n}.png").convert("RGB")
+              r, g, b = i.getpixel((i.width // 2, i.height // 2))
+              carre = i.getpixel((i.width * 25 // 640, i.height * 25 // 480))
+              print(i.size, (r, g, b), carre)
+              assert r > 180 and g < 80 and b < 80, "l'image du jeu n'est pas la bonne"
+              assert (min(carre) > 220) == (n == 2), "la sauvegarde n'est pas relue"
+          P
+
   release:
-    needs: [linux, windows]
+    needs: [linux, windows, windows-jeu]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -111,4 +154,4 @@ jobs:
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "ReBoy pour PC (${GITHUB_REF_NAME})" \
-            --notes "Émulateur GBA, GBC et NDS pour Windows, compilé depuis ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::7}). Télécharge ReBoyPC-Installer.exe et lance-le. Si Windows affiche « Windows a protégé votre ordinateur », clique sur Informations complémentaires puis Exécuter quand même."
+            --notes "Émulateur GBA, GBC, NDS et RPG Maker pour Windows, compilé depuis ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::7}). Télécharge ReBoyPC-Installer.exe et lance-le. Si Windows affiche « Windows a protégé votre ordinateur », clique sur Informations complémentaires puis Exécuter quand même."

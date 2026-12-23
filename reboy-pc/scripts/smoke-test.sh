@@ -46,6 +46,14 @@ test "$(identify -format '%w' "$out/nds-4x.png")" = 1024
 # Deuxième lancement : la sauvegarde du premier est relue (deux carrés blancs)
 shot gba-2 "Test GBA.gba"
 convert "$out/gba-2.png" -crop 1x1+25+13 -format '%[fx:mean>0.9]' info: | grep -qx 1
+# RPG Maker : fond rouge, touches et texte lus, sauvegarde relue (carré blanc) ; le dossier du jeu ne change pas
+(cd "$tmp/roms/Test RPG" && find . -type f -exec sha256sum {} + | sort) >"$tmp/rpg-avant"
+shot rpgm "Test RPG/Game.ini"
+expect rpgm 50 50 r
+test -n "$(find "$REBOY_HOME/saves/rpgm" -name 'Save1.rxdata')"
+shot rpgm-2 "Test RPG/Game.ini"
+convert "$out/rpgm-2.png" -crop 1x1+25+25 -format '%[fx:mean>0.9]' info: | grep -qx 1
+(cd "$tmp/roms/Test RPG" && find . -type f -exec sha256sum {} + | sort) | cmp - "$tmp/rpg-avant"
 # Jeu NDS qui a déjà une sauvegarde, comme celle reçue du téléphone : elle doit rester intacte
 sav="$REBOY_HOME/saves/nds/Test NDS - Joueur 1.sav"
 mkdir -p "$(dirname "$sav")"

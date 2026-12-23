@@ -603,7 +603,7 @@ fn clean_name(b: &[u8]) -> String {
     if s.trim().is_empty() { "Téléphone".into() } else { s.trim().into() }
 }
 
-fn computer_name() -> String {
+pub(crate) fn computer_name() -> String {
     let name = std::env::var(if cfg!(windows) { "COMPUTERNAME" } else { "HOSTNAME" }).ok();
     let name = name.or_else(|| std::fs::read_to_string("/etc/hostname").ok()).unwrap_or_default();
     let name: String = name.trim().chars().take(40).collect();

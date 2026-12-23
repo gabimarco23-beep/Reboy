@@ -13,13 +13,25 @@ data class PadStatus(
     val menuOpen: Boolean = false,
     val fastForward: Boolean = false,
     val title: String = "",
+    /** Ce PC sait envoyer tout le jeu, avec le son. */
+    val canPlayHere: Boolean = false,
 )
 
-/** Écran du bas de la NDS reçu du PC, une couleur ARGB par pixel. */
-class PadScreen(val width: Int, val height: Int, val pixels: IntArray)
+/** Image reçue du PC, une couleur ARGB par pixel. */
+class PadScreen(val width: Int, val height: Int, val pixels: IntArray, val view: View = View.BOTTOM) {
+    enum class View {
+        /** Écran du bas de la NDS. */
+        BOTTOM,
+        /** Tout l'écran du jeu. */
+        GAME,
+        /** La fenêtre de ReBoy PC : choix d'un jeu, menus. */
+        WINDOW,
+    }
+}
 
 /**
- * Mode ReboyRemote, côté téléphone (voir reboy-pc/src/pad.rs) : envoie les touches, reçoit l'écran du bas.
+ * Mode ReboyRemote, côté téléphone (voir reboy-pc/src/pad.rs) : envoie les touches, reçoit l'écran du bas,
+ * ou tout le jeu avec le son ([playHere]).
  * Sans rien d'Android, pour être testé contre le vrai programme du PC.
  */
 class PadLink(
@@ -29,13 +41,21 @@ class PadLink(
     private val onScreen: (PadScreen) -> Unit,
     /** Temps d'aller-retour, en millisecondes. */
     private val onDelay: (Int) -> Unit = {},
+    /** Son du jeu : stéréo entrelacé, 48 kHz. */
+    private val onSound: (ShortArray) -> Unit = {},
+    /** Lit le JPEG placé dans le tableau à partir de la position donnée ; couleurs ARGB, ou null s'il est abîmé. */
+    private val readJpeg: (ByteArray, Int) -> PadScreen? = { _, _ -> null },
 ) {
     // L'envoi a son propre fil : une touche ne bloque jamais l'interface
     private val outbox = LinkedBlockingQueue<ByteArray>()
     @Volatile private var open = true
     private var mask = 0
     private var rgb = ByteArray(0)
+    private var spare = ByteArray(0)
     private var screen: PadScreen? = null
+    @Volatile private var wanted = false
+    @Volatile private var able = false
+    private var asked = false
 
     /** Tient la liaison jusqu'à ce qu'elle se coupe ou que [close] soit appelé. Bloquant. */
     fun run() {
@@ -76,6 +96,16 @@ class PadLink(
 
     fun toggleFastForward() { outbox += byteArrayOf(COMMAND, 2) }
 
+    /** Demande tout le jeu ici (vrai), ou seulement l'écran du bas de la NDS. Sans effet sur un PC pas à jour. */
+    @Synchronized
+    fun playHere(on: Boolean) {
+        wanted = on
+        if (able && asked != on) {
+            asked = on
+            outbox += byteArrayOf(MODE, if (on) 1 else 0)
+        }
+    }
+
     private fun sendAll() {
         try {
             var nextPing = 0L
@@ -95,14 +125,19 @@ class PadLink(
 
     private fun receive(m: ByteArray) {
         when (m.firstOrNull()) {
-            STATUS -> onStatus(
-                PadStatus(
-                    platform = listOf(null, "gba", "gbc", "nds").getOrNull(m[1].toInt()),
+            STATUS -> {
+                val s = PadStatus(
+                    platform = listOf(null, "gba", "gbc", "nds", "rpgm").getOrNull(m[1].toInt()),
                     menuOpen = m[2].toInt() and 1 != 0,
                     fastForward = m[2].toInt() and 2 != 0,
                     title = String(m, 3, m.size - 3, Charsets.UTF_8),
-                ),
-            )
+                    canPlayHere = m[2].toInt() and 4 != 0,
+                )
+                able = s.canPlayHere
+                playHere(wanted)
+                onStatus(s)
+            }
+            SOUND -> onSound(ShortArray((m.size - 1) / 2) { ((m[1 + 2 * it].toInt() and 0xff) or (m[2 + 2 * it].toInt() shl 8)).toShort() })
             SCREEN -> {
                 // Accusé tout de suite : le PC peut préparer l'image suivante pendant que celle-ci se dessine
                 outbox += byteArrayOf(ACK)
@@ -118,12 +153,17 @@ class PadLink(
     }
 
     private fun decode(m: ByteArray): PadScreen {
-        val delta = m[1].toInt() != 0
+        val flags = m[1].toInt()
+        val view = if (flags and GAME != 0) PadScreen.View.GAME else if (flags and WINDOW != 0) PadScreen.View.WINDOW else PadScreen.View.BOTTOM
         fun u16(i: Int) = (m[i].toInt() and 0xff) or ((m[i + 1].toInt() and 0xff) shl 8)
         val w = u16(2)
         val h = u16(4)
         if (w !in 1..1024 || h !in 1..1024) throw IOException("taille d'image")
-        val data = ByteArray(w * h * 3)
+        if (flags and JPEG != 0) {
+            val s = readJpeg(m, 6)?.takeIf { it.width == w && it.height == h } ?: throw IOException("image abîmée")
+            return PadScreen(w, h, s.pixels, view)
+        }
+        val data = spare.takeIf { it.size == w * h * 3 } ?: ByteArray(w * h * 3)
         val inflater = Inflater()
         try {
             inflater.setInput(m, 6, m.size - 6)
@@ -138,12 +178,13 @@ class PadLink(
         } finally {
             inflater.end()
         }
-        if (delta) {
+        if (flags and DELTA != 0) {
             if (rgb.size != data.size) throw IOException("image de départ absente")
             for (i in data.indices) data[i] = (data[i].toInt() xor rgb[i].toInt()).toByte()
         }
+        spare = rgb
         rgb = data
-        val out = screen?.takeIf { it.width == w && it.height == h } ?: PadScreen(w, h, IntArray(w * h)).also { screen = it }
+        val out = screen?.takeIf { it.width == w && it.height == h && it.view == view } ?: PadScreen(w, h, IntArray(w * h), view).also { screen = it }
         var j = 0
         for (i in out.pixels.indices) {
             out.pixels[i] = (0xff shl 24) or ((data[j].toInt() and 0xff) shl 16) or ((data[j + 1].toInt() and 0xff) shl 8) or (data[j + 2].toInt() and 0xff)
@@ -158,8 +199,14 @@ class PadLink(
         const val ACK: Byte = 3
         const val COMMAND: Byte = 4
         const val PING: Byte = 5
+        const val MODE: Byte = 6
         const val STATUS: Byte = 1
         const val SCREEN: Byte = 2
         const val PONG: Byte = 3
+        const val SOUND: Byte = 4
+        const val DELTA = 1
+        const val GAME = 2
+        const val WINDOW = 4
+        const val JPEG = 8
     }
 }

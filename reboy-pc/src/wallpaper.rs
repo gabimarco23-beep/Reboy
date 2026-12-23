@@ -284,18 +284,24 @@ mod video {
         reader.SetStreamSelection(STREAM, true)?;
         let native = reader.GetNativeMediaType(STREAM, 0)?;
         let size = native.GetUINT64(&MF_MT_FRAME_SIZE)?;
-        let turn = native.GetUINT32(&MF_MT_VIDEO_ROTATION).unwrap_or(0);
+        let mut turn = native.GetUINT32(&MF_MT_VIDEO_ROTATION).unwrap_or(0);
         let (w, h) = ((size >> 32) as u32, size as u32);
 
         let wanted = api.media_type()?;
         wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
         wanted.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
-        if w.max(h) > max {
+        // Vidéo tournée : gardée à sa taille, pour ne pas mélanger rotation et mise à l'échelle
+        if w.max(h) > max && turn == 0 {
             let small = |n: u32| ((n as u64 * max as u64 / w.max(h) as u64) as u32 & !1).max(2) as u64;
             wanted.SetUINT64(&MF_MT_FRAME_SIZE, small(w) << 32 | small(h))?;
         }
         reader.SetCurrentMediaType(STREAM, None, &wanted)?;
         let mut shape = layout(&reader)?;
+        // Largeur et hauteur déjà échangées : Windows l'a remise droite lui-même
+        if (w > h) != (shape.0 > shape.1) {
+            turn = 0;
+        }
+        eprintln!("Vidéo {} : {w}x{h}, à tourner de {turn}, rendue en {}x{}", path.display(), shape.0, shape.1);
         let (mut last, mut count) = (None, 0u32);
         loop {
             let (mut flags, mut time, mut sample) = (0u32, 0i64, None);
@@ -424,8 +430,13 @@ mod tests {
             assert!(top.r() > 200 && top.b() < 60, "haut {top:?}");
             assert!(bottom.b() > 200 && bottom.r() < 60, "bas {bottom:?}");
         }
+        // La même, filmée téléphone à l'envers
+        let upside = frames(&dir.join("retourne.mp4"), 1).unwrap();
+        eprintln!("à l'envers : haut {:?}, bas {:?}", upside[0].0[(128, 20)], upside[0].0[(128, 120)]);
         // La même, filmée téléphone tourné : le rouge doit être à gauche
         let f = frames(&dir.join("tourne.mp4"), 1).unwrap();
+        eprintln!("tournée : {:?}, début {:?}, fin {:?}", f[0].0.resolution(), f[0].0[(10, 128)], f[0].0[(134, 128)]);
+        assert!(upside[0].0[(128, 20)].b() > 200 && upside[0].0[(128, 120)].r() > 200);
         assert_eq!(f[0].0.resolution(), [144, 256]);
         assert!(f[0].0[(10, 128)].r() > 200 && f[0].0[(134, 128)].b() > 200);
         let small = thumbnail(&dir.join("fond.mp4")).unwrap();

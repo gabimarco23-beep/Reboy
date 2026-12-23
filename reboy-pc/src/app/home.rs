@@ -373,7 +373,7 @@ impl App {
         let text = if self.scan.is_some() {
             "Recherche des jeux…"
         } else if self.settings.folders.is_empty() {
-            "Choisis le dossier où sont tes jeux. GBA, GBC et NDS peuvent être mélangés."
+            "Choisis le dossier où sont tes jeux. GBA, GBC, NDS et RPG Maker peuvent être mélangés."
         } else {
             "Aucun jeu GBA, GBC ou NDS dans les dossiers choisis. Ajoute un autre dossier."
         };

@@ -64,24 +64,88 @@ module ReboyCompat
     out << line[i..-1].to_s
   end
 
-  def self.valid?(source)
+  # Lignes refusées par Ruby, avec la raison ; vide si tout va bien.
+  def self.errors(source)
     RubyVM::InstructionSequence.compile(source)
-    true
-  rescue SyntaxError
-    false
+    []
+  rescue SyntaxError => e
+    found = e.message.scan(/^[^\n]*?:(\d+): ([^\n]*)/).map { |line, why| [line.to_i, why] }
+    found.empty? ? [[0, e.message]] : found
+  end
+
+  # Le même programme, écrit comme Ruby le demande aujourd'hui ; nil s'il n'y a rien à changer ou si ça ne suffit pas.
+  def self.modern(source)
+    errors = errors(source)
+    return if errors.empty?
+    if errors.any? { |_, why| why.include?("unexpected ':'") }
+      source = fix_colons(source)
+      errors = errors(source)
+    end
+    # Certaines erreurs n'apparaissent qu'une fois les précédentes corrigées
+    20.times do
+      return source if errors.empty?
+      lines = source.lines
+      errors.each do |n, why|
+        next if n < 1 || !lines[n - 1]
+        case why
+        when /Invalid retry/ # recommençait la boucle en cours
+          lines[n - 1] = lines[n - 1].gsub(/\bretry\b/, "next")
+        when /invalid multibyte escape/ # octet 0x80 à 0xFF dans une expression régulière
+          lines[n - 1] = lines[n - 1].gsub(/\\x([89a-fA-F]\h)/) { "\\u00#{$1}" }
+        end
+      end
+      fixed = lines.join
+      break if fixed == source
+      source = fixed
+      errors = errors(source)
+    end
+    nil
+  end
+
+  # Dans les jeux écrits pour Ruby 1.8, « texte[0] » est un nombre. Vrai seulement dans leurs scripts, pas dans ceux du moteur.
+  module Bytes
+    refine String do
+      def [](*args)
+        args.length == 1 && args[0].is_a?(Integer) ? getbyte(args[0]) : super
+      end
+
+      def []=(*args)
+        args.length == 2 && args[0].is_a?(Integer) && args[1].is_a?(Integer) ? setbyte(args[0], args[1] & 255) : super
+      end
+    end
+  end
+
+  def self.with_bytes(source)
+    # « ?a » était aussi un nombre
+    source = source.gsub(/(\][ \t]*[!=]=[ \t]*\?(?:\\.|[^\s\\]))(?!\w)/) { "#{$1}.ord" }
+    source = source.gsub(/^[ \t]*when[ \t]+\?.*$/) { |l| l.gsub(/([ \t,])(\?(?:\\.|[^\s\\]))(?=[\s,]|$)/) { "#{$1}#{$2}, #{$2}.ord" } }
+    # Sur la première ligne, pour que les numéros des erreurs restent justes
+    "using ReboyCompat::Bytes;#{"\n" if source.start_with?("=begin")}#{source}"
   end
 
   def self.run
     return unless $RGSS_SCRIPTS.is_a?(Array)
-    $RGSS_SCRIPTS.each do |s|
-      next unless s.is_a?(Array) && s[3].is_a?(String)
+    scripts = $RGSS_SCRIPTS.select { |s| s.is_a?(Array) && s[3].is_a?(String) }
+    old = false
+    scripts.each do |s|
       # Textes écrits avec l'encodage de Windows
       s[3] = s[3].dup.force_encoding("Windows-1252").encode("UTF-8", invalid: :replace, undef: :replace) unless s[3].valid_encoding?
-      next unless s[3] =~ /\b(?:when|if|elsif|unless|while|until)\b.*:\s/
+      old ||= s[3].match?(/\balias\s+getbyte\s+\[\]/)
+      next unless s[3].match?(/\b(?:when|if|elsif|unless|while|until)\b.*:\s|\bretry\b|\\x[89a-fA-F]\h/)
       # Un script que Ruby comprend déjà n'est jamais modifié
-      next if valid?(s[3])
-      s[3] = fix_colons(s[3])
+      next unless (fixed = modern(s[3]))
+      s[3] = fixed
+      old = true
       $stdout.puts("ReBoy : syntaxe Ruby 1.8 adaptée dans #{s[1]}")
+    end
+    # RPG Maker VX Ace, seul à définir RGSS_VERSION, utilisait déjà Ruby 1.9
+    return if !old || Object.const_defined?(:RGSS_VERSION)
+    scripts.each do |s|
+      source = with_bytes(s[3])
+      next unless errors(source).empty?
+      # « using » n'est permis que dans le programme principal, où le moteur ne lance pas les scripts
+      s[4] = source
+      s[3] = "eval($RGSS_SCRIPTS[#{$RGSS_SCRIPTS.index { |x| x.equal?(s) }}][4], TOPLEVEL_BINDING.dup, __FILE__)"
     end
   end
 end
@@ -92,6 +156,23 @@ begin
   ReboyCompat.run
 ensure
   $VERBOSE = verbose
+end
+
+# Dossier temporaire de Windows : ici celui du jeu, dont les écritures vont dans les sauvegardes de ReBoy
+ENV["TEMP"] ||= "."
+ENV["TMP"] ||= "."
+
+# Des jeux ajoutent à Ruby 1.8 ces méthodes, qui existent maintenant, avec un résultat devenu faux : elles sont gardées.
+class String
+  REBOY_KEPT = %i[getbyte setbyte bytesize].to_h { |m| [m, instance_method(m)] }.freeze
+  private_constant :REBOY_KEPT
+
+  def self.method_added(name)
+    return if @reboy_restoring || !REBOY_KEPT.key?(name)
+    @reboy_restoring = true
+    define_method(name, REBOY_KEPT[name])
+    @reboy_restoring = false
+  end
 end
 
 # Ce que Ruby a retiré depuis

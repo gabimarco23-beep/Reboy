@@ -99,6 +99,8 @@ pub struct App {
     home: Home,
     /// Jeu demandé pendant que le précédent se ferme.
     pending: Option<Game>,
+    /// Images d'annonce encore à montrer avant de lancer `pending`, dont le chargement fige la fenêtre.
+    announce: u8,
     /// Images par seconde : dernière mesure, compteur à ce moment, résultat.
     fps: (Instant, u64, u64),
     covers: Covers,
@@ -172,6 +174,7 @@ impl App {
             scanned_once: false,
             home: Home::new(matches!(start, Start::Home) && std::env::var_os("REBOY_NO_INTRO").is_none()),
             pending: None,
+            announce: 0,
             fps: (Instant::now(), 0, 0),
             covers: Covers::new(&root, &cc.egui_ctx),
             input: Input::new(),
@@ -237,6 +240,11 @@ impl App {
                 self.focus_first = true;
                 return;
             }
+        }
+        if game.platform == Platform::Rpgm {
+            self.pending = Some(game.clone());
+            self.announce = 15;
+            return;
         }
         self.start(game);
     }
@@ -958,6 +966,13 @@ impl App {
             });
             ctx.request_repaint_after(Duration::from_millis(200));
         }
+        if let Some(g) = self.pending.as_ref().filter(|g| g.platform == Platform::Rpgm) {
+            egui::Modal::new(egui::Id::unique("chargement")).show(ctx, |ui| {
+                ui.set_max_width(460.0);
+                ui.label(RichText::new(format!("Chargement de {}…", g.title)).size(20.0).color(WHITE));
+                ui.label("Un gros jeu RPG Maker peut demander une trentaine de secondes. La fenêtre ne répond pas pendant ce temps.");
+            });
+        }
         if let Some(e) = &self.error {
             let mut close = false;
             let r = egui::Modal::new(egui::Id::unique("erreur")).show(ctx, |ui| {
@@ -1142,7 +1157,10 @@ impl eframe::App for App {
             self.rescan();
         }
         self.scan_result();
-        if self.pending.is_some() && lock(&self.stage).session.is_none() {
+        if self.announce > 0 {
+            self.announce -= 1;
+            ctx.request_repaint();
+        } else if self.pending.is_some() && lock(&self.stage).session.is_none() {
             if let Some(g) = self.pending.take() {
                 self.start(&g);
             }

@@ -399,7 +399,9 @@ unsafe extern "C" fn cb_log(level: u32, fmt: *const c_char, a: usize, b: usize, 
     } else if message.contains("Game threw an exception; terminating") {
         lock(&CRASH).1 = true;
     }
-    if level >= 2 || std::env::var_os("REBOY_DEBUG").is_some() {
+    // Chaque lecture de fichier de mkxp-z : des dizaines de milliers de lignes, qui figent le jeu
+    let file_access = level < 2 && message.contains("wasi.cpp");
+    if level >= 2 || (!file_access && std::env::var_os("REBOY_DEBUG").is_some()) {
         eprintln!("[moteur] {}", message.trim_end());
     }
 }

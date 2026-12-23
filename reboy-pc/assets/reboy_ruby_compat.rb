@@ -118,17 +118,32 @@ module ReboyCompat
   # Résultats de la dernière recherche dans un texte
   MATCH = /\$~|\$[1-9&`'+]|\blast_match\b/
 
+  # Textes et commentaires d'abord, pour ne pas y toucher ; puis « x[...] » qui n'est pas une affectation
+  ACCESS = /"(?:\\.|[^"\\\n])*"(?!\[)|'(?:\\.|[^'\\\n])*'(?!\[)|\#(?!\{).*$|(?<=[\w)\]"'])(?<!%w|%W|%i)\[(-?\d+|0x\h+)\](?!\s*(?:=(?![=~])|(?:[-+*\/%|&^]|\|\||&&|<<|>>|\*\*)=))|(?<=[\w)\]"'])\[([^\[\],\n]+)\](?=[ \t]*(?:[=!]=|[<>]=?|>>|&)[ \t]*\d)/
+
+  def self.at_calls(source, literal)
+    source.gsub(ACCESS) do |found|
+      index = $2 || ($1 if literal || $'.match?(/\A[ \t]*(?:[=!]=|[<>]=?|>>|&)[ \t]*\d/))
+      index ? ".reboy_at(#{index})" : found
+    end
+  end
+
   def self.with_bytes(source)
     if source.match?(MATCH)
       # « texte[/motif/] » écrit en Ruby ne peut pas donner ces résultats au jeu : le vrai « [] » est gardé,
-      # et seuls les accès dont le résultat est comparé à un nombre sont convertis.
-      return source.gsub(/(?<=[\w)\]"'])\[([^\[\],\n]+)\](?=[ \t]*(?:[=!]=|[<>]=?|>>|&)[ \t]*\d)/) { ".reboy_at(#{$1})" }
+      # et les accès par un nombre, ou comparés à un nombre, passent par `reboy_at`.
+      return at_calls(source, true).then { |s| errors(s).empty? ? s : at_calls(source, false) }
     end
     # « ?a » était aussi un nombre
     source = source.gsub(/(\][ \t]*[!=]=[ \t]*\?(?:\\.|[^\s\\]))(?!\w)/) { "#{$1}.ord" }
     source = source.gsub(/^[ \t]*when[ \t]+\?.*$/) { |l| l.gsub(/([ \t,])(\?(?:\\.|[^\s\\]))(?=[\s,]|$)/) { "#{$1}#{$2}, #{$2}.ord" } }
     # Sur la première ligne, pour que les numéros des erreurs restent justes
     "using ReboyCompat::Bytes;#{"\n" if source.start_with?("=begin")}#{source}"
+  end
+
+  # Le jeu a été écrit pour Ruby 1.8.
+  def self.old?
+    @old ? true : false
   end
 
   def self.run
@@ -148,6 +163,7 @@ module ReboyCompat
     end
     # RPG Maker VX Ace, seul à définir RGSS_VERSION, utilisait déjà Ruby 1.9
     return if !old || Object.const_defined?(:RGSS_VERSION)
+    @old = true
     scripts.each do |s|
       source = with_bytes(s[3])
       next if source == s[3]
@@ -226,5 +242,42 @@ end
 class Thread
   class << self
     attr_accessor :critical unless method_defined?(:critical)
+  end
+end
+
+# Écran des jeux RPG Maker XP et VX
+
+module Graphics
+  class << self
+    alias_method :reboy_update, :update
+    alias_method :reboy_width, :width
+    alias_method :reboy_height, :height
+    alias_method :reboy_resize, :resize_screen
+    alias_method :reboy_snap, :snap_to_bitmap
+
+    def update(*args)
+      Input.reboy_frame if Input.respond_to?(:reboy_frame)
+      reboy_fit unless Object.const_defined?(:RGSS_VERSION)
+      reboy_update(*args)
+    end
+
+    # Beaucoup de jeux XP dessinent en 512x384 et réduisent la fenêtre avec Windows, que le moteur n'a pas :
+    # l'image resterait dans un coin des 640x480 d'origine.
+    def reboy_fit
+      return if @reboy_fitted
+      return @reboy_fitted = true if reboy_width != 640 || reboy_height != 480 # le jeu a choisi lui-même
+      w, h = width, height
+      return if !w.is_a?(Integer) || !h.is_a?(Integer) || (w == 640 && h == 480)
+      @reboy_fitted = true
+      reboy_resize(w, h) if w.between?(160, 1920) && h.between?(120, 1440)
+    end
+
+    # Des jeux la remplacent par une capture de la fenêtre avec Windows, qui serait vide ici.
+    def singleton_method_added(name)
+      return if name != :snap_to_bitmap || @reboy_restoring || !ReboyCompat.old?
+      @reboy_restoring = true
+      singleton_class.alias_method(:snap_to_bitmap, :reboy_snap)
+      @reboy_restoring = false
+    end
   end
 end

@@ -165,7 +165,18 @@ fn rpg_maker_keys(down: impl Iterator<Item = Key>, shift: bool, ctrl: bool, cont
     let mut codes = vec![];
     for k in down {
         let button = match k {
-            _ if typing => None,
+            // Certains jeux lisent ces touches comme des boutons, même pendant la saisie
+            _ if typing => {
+                codes.extend(retro_key(k));
+                match k {
+                    Key::Enter => Some(Button::A),
+                    Key::ArrowUp => Some(Button::Up),
+                    Key::ArrowDown => Some(Button::Down),
+                    Key::ArrowLeft => Some(Button::Left),
+                    Key::ArrowRight => Some(Button::Right),
+                    _ => continue,
+                }
+            }
             Key::Enter | Key::Space => Some(Button::A),
             _ => controls.keys.iter().find(|(_, keys)| keys.contains(&k)).map(|(b, _)| *b),
         };
@@ -304,7 +315,7 @@ mod tests {
         assert_eq!(keys(&[Key::Enter], false, false), (Button::A.bit(), vec![]));
         assert_eq!(keys(&[Key::X, Key::F, Key::F5], true, false), (Button::A.bit() | 1 << 13, vec![102, 304]));
         assert_eq!(keys(&[Key::X], true, true), (0, vec![120, 304]));
-        assert_eq!(keys(&[Key::Num1, Key::Enter], true, true), (0, vec![49, 13]));
+        assert_eq!(keys(&[Key::Num1, Key::Enter], true, true), (Button::A.bit(), vec![49, 13]));
     }
 
     #[test]

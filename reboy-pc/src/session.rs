@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 pub const SLOTS: usize = 10;
 /// Taille maximale d'une sauvegarde rapide de RPG Maker, en Mio. Pokémon Z en demande déjà 175 au début du jeu.
-const STATE_MIB: usize = 1024;
+const STATE_MIB: usize = 512;
 
 pub enum Command {
     SaveState(usize),

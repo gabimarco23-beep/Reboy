@@ -68,7 +68,8 @@ fn main() -> std::process::ExitCode {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("ReBoy")
         .with_app_id("reboy")
-        .with_inner_size([1180.0, 760.0])
+        // Tient, avec sa barre de titre et celle de Windows, sur un écran de 1366 × 768
+        .with_inner_size([1100.0, 670.0])
         .with_min_inner_size([640.0, 440.0])
         .with_icon(ui::icon());
     if settings.fullscreen && !matches!(start, app::Start::Shots { .. }) {

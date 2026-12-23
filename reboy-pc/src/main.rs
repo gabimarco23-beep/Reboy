@@ -4,11 +4,13 @@
 //! Usage : `reboy [jeu]`
 //!         `reboy --shot <jeu> <image.png> [images]` : lance le jeu, enregistre son image et quitte
 //!         (sert aux tests automatiques) ;
+//!         `reboy --tour <dossier> <images> <jeu>…` : pareil avec plusieurs jeux à la suite, sans fermer ;
 //!         `reboy --check` : ouvre le moteur de chaque console, affiche sa version et quitte ;
 //!         `reboy --sync-test <code>` : partage les sauvegardes sans fenêtre (tests avec le code du téléphone).
 
 mod app;
 mod audio;
+mod background;
 mod covers;
 mod input;
 mod library;
@@ -35,13 +37,21 @@ fn main() -> std::process::ExitCode {
             return sync_test(code);
         }
     }
-    let start = if args.first().is_some_and(|a| a == "--shot") {
+    let start = if args.first().is_some_and(|a| a == "--tour") {
+        let [_, dir, frames, games @ ..] = &args[..] else {
+            eprintln!("reboy --tour <dossier> <images> <jeu>…");
+            return 2.into();
+        };
+        let dir = std::path::absolute(dir).unwrap_or(PathBuf::from(dir));
+        let shots = games.iter().enumerate().map(|(i, g)| (g.into(), dir.join(format!("{}.png", i + 1)))).collect();
+        app::Start::Shots { shots, frames: frames.parse().unwrap_or(120) }
+    } else if args.first().is_some_and(|a| a == "--shot") {
         let (Some(game), Some(out)) = (args.get(1), args.get(2)) else {
             eprintln!("reboy --shot <jeu> <image.png> [images]");
             return 2.into();
         };
         let frames = args.get(3).and_then(|n| n.parse().ok()).unwrap_or(120);
-        app::Start::Shot { game: game.into(), out: std::path::absolute(out).unwrap_or(PathBuf::from(out)), frames }
+        app::Start::Shots { shots: [(game.into(), std::path::absolute(out).unwrap_or(PathBuf::from(out)))].into(), frames }
     } else if let Some(game) = args.first() {
         app::Start::Game(game.into())
     } else {
@@ -56,7 +66,7 @@ fn main() -> std::process::ExitCode {
         .with_inner_size([1180.0, 760.0])
         .with_min_inner_size([640.0, 440.0])
         .with_icon(ui::icon());
-    if settings.fullscreen && !matches!(start, app::Start::Shot { .. }) {
+    if settings.fullscreen && !matches!(start, app::Start::Shots { .. }) {
         viewport = viewport.with_fullscreen(true);
     }
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };

@@ -1,7 +1,7 @@
 //! Jaquettes : fichier du joueur s'il existe, sinon catalogue libretro-thumbnails, comme sur Android.
 //! Rangées dans `covers/<console>/<titre>.png` ; le joueur peut y mettre ses propres images.
 
-use crate::library::{strip_tags, Game};
+use crate::library::{strip_tags, without_number, Game};
 use crate::platform::Platform;
 use crate::saves::{safe_file_name, write_atomic};
 use eframe::egui;
@@ -14,8 +14,11 @@ use std::time::Duration;
 const BASE: &str = "https://thumbnails.libretro.com";
 
 pub struct Covers {
+    root: PathBuf,
     ask: Sender<(Game, bool)>,
-    done: Receiver<(String, egui::ColorImage)>,
+    /// Jaquette, et la même en gris et floue pour le fond de l'accueil.
+    done: Receiver<(String, egui::ColorImage, egui::ColorImage)>,
+    backdrops: HashMap<String, egui::TextureHandle>,
     cache: HashMap<String, Option<egui::TextureHandle>>,
 }
 
@@ -24,22 +27,24 @@ impl Covers {
         let (ask, jobs) = channel::<(Game, bool)>();
         let (send, done) = channel();
         let (root, ctx) = (root.join("covers"), ctx.clone());
+        let dir = root.clone();
         std::thread::spawn(move || {
             let mut catalog = Catalog::new(&root);
             while let Ok((game, online)) = jobs.recv() {
                 if let Some(img) = find(&root, &game, online, &mut catalog) {
-                    if send.send((game.key(), img)).is_err() {
+                    if send.send((game.key(), blurred(&img), img)).is_err() {
                         return;
                     }
                     ctx.request_repaint();
                 }
             }
         });
-        Covers { ask, done, cache: HashMap::new() }
+        Covers { root: dir, ask, done, backdrops: HashMap::new(), cache: HashMap::new() }
     }
 
     pub fn get(&mut self, ctx: &egui::Context, game: &Game, online: bool) -> Option<egui::TextureHandle> {
-        for (key, img) in self.done.try_iter() {
+        for (key, blur, img) in self.done.try_iter() {
+            self.backdrops.insert(key.clone(), ctx.load_texture(format!("fond:{key}"), blur, egui::TextureOptions::LINEAR));
             let t = ctx.load_texture(format!("cover:{key}"), img, egui::TextureOptions::LINEAR);
             self.cache.insert(key, Some(t));
         }
@@ -53,6 +58,38 @@ impl Covers {
     }
 }
 
+impl Covers {
+    pub fn backdrop(&self, key: &str) -> Option<egui::TextureHandle> {
+        self.backdrops.get(key).cloned()
+    }
+
+    /// Jaquette choisie par le joueur.
+    pub fn set(&mut self, game: &Game, image: &Path) -> Result<(), String> {
+        let img = image::ImageReader::open(image).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?;
+        let img = img.decode().map_err(|e| e.to_string())?.thumbnail(1024, 1024);
+        let mut png = std::io::Cursor::new(vec![]);
+        img.to_rgba8().write_to(&mut png, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+        write_atomic(&cover_file(&self.root, game), &png.into_inner()).map_err(|e| e.to_string())?;
+        self.cache.remove(&game.key());
+        Ok(())
+    }
+}
+
+fn cover_file(root: &Path, game: &Game) -> PathBuf {
+    root.join(game.platform.id()).join(format!("{}.png", safe_file_name(&game.title)))
+}
+
+fn blurred(img: &egui::ColorImage) -> egui::ColorImage {
+    let [w, h] = img.resolution();
+    let gray = image::GrayImage::from_fn(w as u32, h as u32, |x, y| {
+        let c = img.pixels()[y as usize * w + x as usize];
+        image::Luma([(0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32) as u8])
+    });
+    let small = image::imageops::thumbnail(&gray, 96, 96 * h.max(1) as u32 / w.max(1) as u32 + 1);
+    let soft = image::imageops::blur(&small, 5.0);
+    egui::ColorImage::from_gray([soft.width() as usize, soft.height() as usize], &soft)
+}
+
 /// Image réduite, prête à afficher.
 pub fn load_image(path: &Path, max: u32) -> Option<egui::ColorImage> {
     let img = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
@@ -62,7 +99,7 @@ pub fn load_image(path: &Path, max: u32) -> Option<egui::ColorImage> {
 }
 
 fn find(root: &Path, game: &Game, online: bool, catalog: &mut Catalog) -> Option<egui::ColorImage> {
-    let file = root.join(game.platform.id()).join(format!("{}.png", safe_file_name(&game.title)));
+    let file = cover_file(root, game);
     if let Some(img) = load_image(&file, 384) {
         return Some(img);
     }
@@ -168,7 +205,7 @@ fn decode(s: &str) -> String {
 /// Titre réduit à ses lettres et chiffres, sans accents ni mentions entre parenthèses.
 fn simple_key(s: &str) -> String {
     let mut out = String::new();
-    for c in strip_tags(s).to_lowercase().chars() {
+    for c in strip_tags(without_number(s)).to_lowercase().chars() {
         match c {
             'à' | 'â' | 'ä' | 'á' | 'ã' | 'å' => out.push('a'),
             'é' | 'è' | 'ê' | 'ë' => out.push('e'),
@@ -222,6 +259,9 @@ mod tests {
         assert_eq!(best_match(&["Pokémon Emerald"], &l).unwrap(), "Pokemon - Emerald Version (USA, Europe)");
         assert_eq!(best_match(&["Mario Kart DS (F)"], &l).unwrap(), "Mario Kart DS (Europe)");
         assert_eq!(best_match(&["Tetris"], &l), None);
+        let l = vec!["Pokemon - Version Blanche 2 (France) (NDSi Enhanced)".to_string(), "Pokemon - Version Platine (France)".to_string()];
+        assert_eq!(best_match(&["6108 - Pokemon Version Blanche 2 (F) (frieNDS)"], &l).as_ref(), Some(&l[0]));
+        assert_eq!(best_match(&["3784 - Pokemon - Version Platine (FR)(EXiMiUS)"], &l).as_ref(), Some(&l[1]));
     }
 
     #[test]

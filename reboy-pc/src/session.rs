@@ -153,12 +153,15 @@ impl Session {
         let disk = if sav.exists() { Some(std::fs::read(&sav).map_err(|e| format!("Sauvegarde illisible : {e}"))?) } else { None };
         paths.backup();
 
+        // DeSmuME (secours sous Linux) range ses propres fichiers et plante en voulant importer notre .sav
+        let desmume = core_path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("desmume"));
+        let core_saves = if desmume { paths.save_dir.join("desmume") } else { paths.save_dir.clone() };
         let mut core = Core::load(&LoadRequest {
             core: &core_path,
             rom: &game.path,
             name: &paths.base,
             system_dir: &root.join("system").join(game.platform.id()),
-            save_dir: &paths.save_dir,
+            save_dir: &core_saves,
             cache_dir: &root.join("cache"),
             options: &core_options(game.platform, settings.console(game.platform)),
         })?;
@@ -171,7 +174,7 @@ impl Session {
             saved_ram = ram.to_vec();
         }
         let mut audio = Audio::open();
-        audio.volume = settings.volume as f32 / 100.0;
+        audio.volume = settings.gain();
         Ok(Session {
             game: game.clone(),
             paths,
@@ -191,7 +194,7 @@ impl Session {
     }
 
     pub fn apply(&mut self, settings: &Settings) {
-        self.audio.volume = settings.volume as f32 / 100.0;
+        self.audio.volume = settings.gain();
         libretro::apply_options(&core_options(self.game.platform, settings.console(self.game.platform)));
     }
 

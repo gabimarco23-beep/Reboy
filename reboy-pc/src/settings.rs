@@ -71,9 +71,42 @@ impl NdsLayout {
     }
 }
 
+/// Fond animé de l'accueil, les mêmes que sur le téléphone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+pub enum Background {
+    #[default]
+    Cubes,
+    Grid,
+    Stars,
+    Image,
+    None,
+}
+
+impl Background {
+    pub const ALL: [Background; 5] = [Background::Cubes, Background::Grid, Background::Stars, Background::Image, Background::None];
+    pub fn label(self) -> &'static str {
+        match self {
+            Background::Cubes => "Cubes",
+            Background::Grid => "Grille",
+            Background::Stars => "Étoiles",
+            Background::Image => "Mon image",
+            Background::None => "Aucun",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Profile {
+    pub name: String,
+    /// Numéro du motif en pixels.
+    pub avatar: i64,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ConsoleSettings {
+    /// Anciennes versions : un dossier ne servait qu'à une console. Rangé dans `Settings::folders` à la lecture.
+    #[serde(skip_serializing)]
     pub folders: Vec<PathBuf>,
     pub filter: Filter,
     pub scale: Scale,
@@ -171,6 +204,7 @@ pub struct GameMeta {
     /// Secondes depuis 1970 ; 0 = jamais lancé.
     pub last_played: u64,
     pub play_seconds: u64,
+    pub favorite: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -178,6 +212,15 @@ pub struct GameMeta {
 pub struct Settings {
     /// Nom du profil : il fait partie du nom des sauvegardes, comme sur le téléphone.
     pub profile: String,
+    pub profiles: Vec<Profile>,
+    /// Dossiers parcourus : chaque jeu est rangé tout seul dans sa console.
+    pub folders: Vec<PathBuf>,
+    /// Jeux ajoutés un par un.
+    pub files: Vec<PathBuf>,
+    pub background: Background,
+    pub background_image: Option<PathBuf>,
+    pub show_fps: bool,
+    pub muted: bool,
     pub volume: u32,
     pub fast_forward: u32,
     pub fullscreen: bool,
@@ -194,6 +237,13 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             profile: "Joueur 1".into(),
+            profiles: vec![],
+            folders: vec![],
+            files: vec![],
+            background: Background::default(),
+            background_image: None,
+            show_fps: false,
+            muted: false,
             volume: 100,
             fast_forward: 3,
             fullscreen: false,
@@ -213,9 +263,7 @@ impl Settings {
         let Ok(text) = std::fs::read_to_string(&path) else { return Settings::default() };
         match serde_json::from_str::<Settings>(&text) {
             Ok(mut s) => {
-                for p in Platform::ALL {
-                    s.consoles.entry(p).or_default();
-                }
+                s.migrate();
                 s
             }
             Err(e) => {
@@ -224,6 +272,25 @@ impl Settings {
                 Settings::default()
             }
         }
+    }
+
+    fn migrate(&mut self) {
+        for p in Platform::ALL {
+            for dir in std::mem::take(&mut self.consoles.entry(p).or_default().folders) {
+                self.add_folder(dir);
+            }
+        }
+    }
+
+    pub fn add_folder(&mut self, dir: PathBuf) {
+        if !self.folders.contains(&dir) {
+            self.folders.push(dir);
+        }
+    }
+
+    /// Volume réel, de 0 à 1.
+    pub fn gain(&self) -> f32 {
+        if self.muted { 0.0 } else { self.volume as f32 / 100.0 }
     }
 
     pub fn save(&self, root: &Path) {
@@ -255,6 +322,17 @@ mod tests {
         assert_eq!(r.profile, "Gabriel");
         assert_eq!(r.console(Platform::Nds).resolution, 6);
         assert_eq!(r.controls.keys, s.controls.keys);
+    }
+
+    #[test]
+    fn console_folders_become_shared() {
+        let mut r: Settings = serde_json::from_str(r#"{"consoles":{"gbc":{"folders":["/a","/b"]},"nds":{"folders":["/b","/c"],"resolution":3}}}"#).unwrap();
+        r.migrate();
+        assert_eq!(r.folders, ["/a", "/b", "/c"].map(PathBuf::from));
+        assert_eq!(r.console(Platform::Nds).resolution, 3);
+        let again: Settings = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(again.folders.len(), 3);
+        assert!(again.console(Platform::Gbc).folders.is_empty());
     }
 
     #[test]

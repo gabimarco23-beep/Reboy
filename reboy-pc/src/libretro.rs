@@ -449,7 +449,7 @@ struct Api {
 impl Api {
     unsafe fn open(path: &Path) -> Result<Api, String> {
         let lib = libloading::Library::new(path).map_err(|e| format!("Moteur illisible : {e}"))?;
-        // Jamais refermée : plusieurs moteurs supportent mal d'être déchargés puis rechargés.
+        // Jamais refermée : plusieurs moteurs supportent mal d'être déchargés (voir `fresh_copy`).
         let lib: &'static libloading::Library = Box::leak(Box::new(lib));
         macro_rules! sym {
             ($n:literal) => {
@@ -565,7 +565,7 @@ impl Core {
         *lock(&DIRS) = Some(Dirs { system: cstring(&req.system_dir.to_string_lossy()), save: cstring(&req.save_dir.to_string_lossy()) });
 
         unsafe {
-            let api = Api::open(req.core)?;
+            let api = Api::open(&fresh_copy(req.core, req.cache_dir))?;
             (api.set_environment)(cb_environment);
             (api.set_video)(cb_video);
             (api.set_audio)(cb_audio);
@@ -683,6 +683,35 @@ impl Drop for Core {
             (self.api.deinit)();
         }
         *lock(&HW) = None;
+    }
+}
+
+/// Moteurs déjà démarrés depuis l'ouverture de ReBoy.
+static STARTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Certains moteurs (DeSmuME) plantent quand on les démarre une deuxième fois : leur mémoire garde des
+/// restes de la partie d'avant. À partir du deuxième jeu, on ouvre donc une copie du fichier, que le
+/// système charge comme un moteur tout neuf.
+fn fresh_copy(core: &Path, cache: &Path) -> PathBuf {
+    let mut started = lock(&STARTED);
+    let n = started.iter().filter(|c| *c == core).count();
+    started.push(core.to_path_buf());
+    let dir = cache.join("cores");
+    if n == 0 {
+        // Copies des fois précédentes ; celles d'un autre ReBoy ouvert sont protégées par Windows
+        if started.len() == 1 {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        return core.to_path_buf();
+    }
+    let name = core.file_name().unwrap_or_default().to_string_lossy();
+    let copy = dir.join(format!("{}-{n}-{name}", std::process::id()));
+    match std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(core, &copy)) {
+        Ok(_) => copy,
+        Err(e) => {
+            eprintln!("Copie du moteur impossible : {e}");
+            core.to_path_buf()
+        }
     }
 }
 

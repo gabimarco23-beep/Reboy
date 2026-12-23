@@ -1,7 +1,6 @@
 //! Bibliothèque : les dossiers choisis pour chaque console, parcourus par extension.
 
 use crate::platform::Platform;
-use crate::settings::Settings;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -18,6 +17,12 @@ impl Game {
         Some(Game { path: path.to_path_buf(), title: pretty_title(&name), platform })
     }
 
+    /// Titre affiché, sans le numéro des collections : « 3784 - Pokemon » → « Pokemon ».
+    /// `title` le garde, car il nomme les sauvegardes, comme sur le téléphone.
+    pub fn label(&self) -> &str {
+        without_number(&self.title)
+    }
+
     pub fn key(&self) -> String {
         self.path.to_string_lossy().into_owned()
     }
@@ -29,6 +34,13 @@ pub fn pretty_title(file_name: &str) -> String {
     let t = strip_tags(stem).replace('_', " ");
     let t = t.trim();
     if t.is_empty() { file_name.to_string() } else { t.to_string() }
+}
+
+pub fn without_number(s: &str) -> &str {
+    match s.split_once(" - ") {
+        Some((n, rest)) if n.len() == 4 && n.bytes().all(|b| b.is_ascii_digit()) && !rest.trim().is_empty() => rest.trim(),
+        _ => s,
+    }
 }
 
 /// Retire les mentions entre parenthèses ou crochets, avec les espaces qui les précèdent.
@@ -50,30 +62,41 @@ pub fn strip_tags(s: &str) -> String {
     out
 }
 
-pub fn scan(settings: &Settings) -> Vec<Game> {
-    let mut games = Vec::new();
-    for p in Platform::ALL {
-        for dir in &settings.console(p).folders {
-            walk(dir, p, 0, &mut games);
-        }
+/// Tous les jeux des dossiers, quelle que soit leur console, et ceux ajoutés un par un.
+pub fn scan(folders: &[PathBuf], files: &[PathBuf]) -> Vec<Game> {
+    let mut games: Vec<Game> = files.iter().filter(|f| f.is_file()).filter_map(|f| Game::from_path(f)).collect();
+    for dir in folders {
+        walk(dir, 0, &mut games);
     }
-    games.sort_by_key(|g| (g.platform, g.title.to_lowercase()));
-    games.dedup_by(|a, b| a.path == b.path);
+    // Un dossier peut en contenir un autre de la liste
+    let mut seen = std::collections::HashSet::new();
+    games.retain(|g| seen.insert(g.path.clone()));
+    games.sort_by_key(|g| (g.platform, g.label().to_lowercase()));
     games
 }
 
-fn walk(dir: &Path, platform: Platform, depth: u32, out: &mut Vec<Game>) {
+const MAX_DEPTH: u32 = 8;
+
+fn walk(dir: &Path, depth: u32, out: &mut Vec<Game>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for e in entries.flatten() {
         let path = e.path();
-        if path.is_dir() {
-            if depth < 4 {
-                walk(&path, platform, depth + 1, out);
-            }
-        } else if let Some(g) = Game::from_path(&path).filter(|g| g.platform == platform) {
-            out.push(g);
+        let is_dir = match e.file_type() {
+            Ok(t) if t.is_symlink() => path.is_dir(),
+            Ok(t) => t.is_dir(),
+            Err(_) => continue,
+        };
+        if !is_dir {
+            out.extend(Game::from_path(&path));
+        } else if depth < MAX_DEPTH && !skipped(&e.file_name().to_string_lossy()) {
+            walk(&path, depth + 1, out);
         }
     }
+}
+
+/// Dossiers du système, longs à parcourir et sans jeux.
+fn skipped(name: &str) -> bool {
+    name.starts_with(['.', '$']) || ["Windows", "AppData", "node_modules", "System Volume Information"].iter().any(|n| name.eq_ignore_ascii_case(n))
 }
 
 #[cfg(test)]
@@ -86,5 +109,26 @@ mod tests {
         assert_eq!(pretty_title("Mario_Kart [!] (E).nds"), "Mario Kart");
         assert_eq!(pretty_title("(x).gb"), "(x).gb");
         assert_eq!(pretty_title("Demi (ouvert.gb"), "Demi (ouvert");
+    }
+
+    #[test]
+    fn collection_numbers() {
+        assert_eq!(without_number("3784 - Pokemon - Version Platine"), "Pokemon - Version Platine");
+        assert_eq!(without_number("1942 - "), "1942 - ");
+        assert_eq!(without_number("Pokemon - Or"), "Pokemon - Or");
+    }
+
+    #[test]
+    fn one_folder_for_every_console() {
+        let dir = std::env::temp_dir().join(format!("reboy-scan-{}", std::process::id()));
+        for f in ["NDS/a.nds", "GBA GBC/or/b.gbc", "GBA GBC/c.GBA", "GBA GBC/c.sav", "3DS/d.3ds", "$RECYCLE.BIN/e.gba"] {
+            let f = dir.join(f);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, b"x").unwrap();
+        }
+        let games = scan(&[dir.join("NDS"), dir.clone()], &[dir.join("NDS/a.nds"), dir.join("absent.gba")]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let found: Vec<_> = games.iter().map(|g| (g.platform, g.title.as_str())).collect();
+        assert_eq!(found, [(Platform::Gba, "c"), (Platform::Gbc, "b"), (Platform::Nds, "a")]);
     }
 }

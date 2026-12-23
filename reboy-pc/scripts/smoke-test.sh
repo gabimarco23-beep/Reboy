@@ -46,4 +46,26 @@ test "$(identify -format '%w' "$out/nds-4x.png")" = 1024
 # Deuxième lancement : la sauvegarde du premier est relue (deux carrés blancs)
 shot gba-2 "Test GBA.gba"
 convert "$out/gba-2.png" -crop 1x1+25+13 -format '%[fx:mean>0.9]' info: | grep -qx 1
+# Jeu NDS qui a déjà une sauvegarde, comme celle reçue du téléphone : elle doit rester intacte
+sav="$REBOY_HOME/saves/nds/Test NDS - Joueur 1.sav"
+mkdir -p "$(dirname "$sav")"
+head -c 524288 /dev/urandom >"$sav"
+cp "$sav" "$tmp/avant.sav"
+for n in 1 4; do
+  settings "$n"
+  shot "nds-sauvegarde-${n}x" "Test NDS.nds"
+  expect "nds-sauvegarde-${n}x" 14 42 r
+  cmp "$sav" "$tmp/avant.sav"
+done
+# Plusieurs jeux à la suite sans fermer ReBoy, dont deux fois la même console
+for n in 1 4; do
+  echo "== suite, NDS en ${n}x"
+  settings "$n"
+  mkdir -p "$out/suite-$n"
+  xvfb-run -a -s "-screen 0 1280x800x24" timeout 200 "$reboy" --tour "$out/suite-$n" 60 \
+    "$tmp/roms/Test NDS.nds" "$tmp/roms/Test GBA.gba" "$tmp/roms/Test NDS.nds" "$tmp/roms/Test NDS.nds" "$tmp/roms/Test GBC.gbc" "$tmp/roms/Test GBA.gba" "$tmp/roms/Test GBC.gbc" 2>&1 | grep -v ALSA
+  for i in 1 3 4; do expect "suite-$n/$i" 14 42 r; done
+  for i in 2 6; do expect "suite-$n/$i" 50 50 r; done
+  test -s "$out/suite-$n/7.png"
+done
 echo "Tout est bon."

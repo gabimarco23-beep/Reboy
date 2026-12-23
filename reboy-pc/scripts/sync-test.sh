@@ -8,7 +8,7 @@ tmp="$(mktemp -d)"
 server=
 trap '[ -z "$server" ] || kill "$server"; rm -rf "$tmp"' EXIT
 json="${ORG_JSON_JAR:-$tmp/json.jar}"
-[ -f "$json" ] || curl -fsSL --retry 3 -o "$json" https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar
+[ -f "$json" ] || "$here/scripts/fetch-json.sh" "$json"
 kotlinc -nowarn -cp "$json" -include-runtime -d "$tmp/test.jar" "$here"/../app/src/main/java/com/reboy/sync/{SyncProtocol,SaveSyncEngine}.kt "$here/test-sync/SyncTest.kt"
 mkdir -p "$tmp/pc" "$tmp/phone"
 REBOY_HOME="$tmp/pc" "$reboy" --sync-test 012345 &

@@ -193,6 +193,8 @@ static KEYS: Mutex<(Vec<u32>, Vec<u32>)> = Mutex::new((Vec::new(), Vec::new()));
 static TEXT_MODE: AtomicBool = AtomicBool::new(false);
 /// Le jeu s'est terminé de lui-même.
 static ENDED: AtomicBool = AtomicBool::new(false);
+/// Première erreur du script d'un jeu RPG Maker, et si le moteur a abandonné la partie à cause d'elle.
+static CRASH: Mutex<(Option<String>, bool)> = Mutex::new((None, false));
 static MESSAGES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Les messages du moteur viennent du jeu et sont à montrer (RPG Maker).
 static SHOW_MESSAGES: AtomicBool = AtomicBool::new(false);
@@ -229,6 +231,12 @@ pub fn set_keys(codes: Vec<u32>) {
 
 pub fn text_mode() -> bool {
     TEXT_MODE.load(Relaxed)
+}
+
+/// Erreur qui a arrêté le jeu : le moteur ne donne plus d'image.
+pub fn crashed() -> Option<String> {
+    let crash = lock(&CRASH);
+    crash.1.then(|| crash.0.clone().unwrap_or_default())
 }
 
 pub fn ended() -> bool {
@@ -334,23 +342,64 @@ unsafe extern "C" fn cb_input_state(port: u32, device: u32, index: u32, id: u32)
     }
 }
 
-/// La vraie fonction est variadique ; seul un texte en premier (« %s » ou « %.*s ») est remplacé dans le
-/// modèle du message. Valable avec les conventions d'appel x86-64 de Windows et de Linux.
-unsafe extern "C" fn cb_log(level: u32, fmt: *const c_char, first: usize, second: *const c_char) {
-    let mut message = text(fmt);
-    if let Some(at) = message.find('%') {
-        if message[at..].starts_with("%s") {
-            message.replace_range(at..at + 2, &text(first as *const c_char));
-        } else if message[at..].starts_with("%.*s") && !second.is_null() {
-            // Longueur annoncée, sans dépasser la fin du texte
-            let len = (0..first as u32 as usize).take_while(|i| *second.add(*i) != 0).count();
-            let part = std::slice::from_raw_parts(second.cast::<u8>(), len);
-            message.replace_range(at..at + 4, &String::from_utf8_lossy(part));
-        }
+/// Remplace les valeurs dans le modèle d'un message (`%s`, `%.*s`, `%d`, `%u`, `%llu`…). S'arrête à la
+/// première forme inconnue ou quand il n'y a plus de valeur : la suite du modèle est gardée telle quelle.
+unsafe fn format_log(model: &str, args: &[usize]) -> String {
+    let mut out = String::new();
+    let mut args = args.iter().copied();
+    let mut rest = model;
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let spec = &rest[1..];
+        let body = spec.trim_start_matches(['l', 'z']);
+        let long = body.len() < spec.len();
+        let (value, used) = if spec.starts_with('%') {
+            (Some("%".into()), 2)
+        } else if spec.starts_with('s') {
+            (args.next().map(|p| if p == 0 { String::new() } else { text(p as *const c_char) }), 2)
+        } else if spec.starts_with(".*s") {
+            let value = args.next().zip(args.next()).filter(|(_, p)| *p != 0).map(|(len, p)| {
+                // Longueur annoncée, sans dépasser la fin du texte
+                let p = p as *const u8;
+                let len = (0..len as u32 as usize).take_while(|i| *p.add(*i) != 0).count();
+                String::from_utf8_lossy(std::slice::from_raw_parts(p, len)).into_owned()
+            });
+            (value, 4)
+        } else if body.starts_with(['d', 'i', 'u']) {
+            let signed = !body.starts_with('u');
+            let value = args.next().map(|n| match (signed, long) {
+                (true, true) => (n as i64).to_string(),
+                (true, false) => (n as i32).to_string(),
+                (false, true) => n.to_string(),
+                (false, false) => (n as u32).to_string(),
+            });
+            (value, rest.len() - body.len() + 1)
+        } else {
+            (None, 0)
+        };
+        let Some(value) = value else { break };
+        out.push_str(&value);
+        rest = &rest[used..];
     }
+    out + rest
+}
+
+/// La vraie fonction est variadique ; seules ses quatre premières valeurs sont lues. Valable avec les
+/// conventions d'appel x86-64 de Windows et de Linux.
+unsafe extern "C" fn cb_log(level: u32, fmt: *const c_char, a: usize, b: usize, c: usize, d: usize) {
+    // Windows ne donne que les deux premières dans des registres, et Linux les quatre
+    let message = format_log(&text(fmt), &[a, b, c, d]);
     if let Some((_, on)) = message.split_once("reboy:texte:") {
         TEXT_MODE.store(on.starts_with('1'), Relaxed);
-    } else if level >= 2 || std::env::var_os("REBOY_DEBUG").is_some() {
+        return;
+    }
+    if let Some((_, error)) = message.split_once("[mkxp-z exception] ") {
+        lock(&CRASH).0.get_or_insert_with(|| error.trim_end().into());
+    } else if message.contains("Game threw an exception; terminating") {
+        lock(&CRASH).1 = true;
+    }
+    if level >= 2 || std::env::var_os("REBOY_DEBUG").is_some() {
         eprintln!("[moteur] {}", message.trim_end());
     }
 }
@@ -578,12 +627,12 @@ pub fn core_version(path: &Path) -> Result<String, String> {
 /// préférée que le moteur connaît. Marche ainsi avec les différents moteurs d'une même console.
 #[derive(Clone)]
 pub struct Rule {
-    pub key: &'static str,
+    pub key: std::borrow::Cow<'static, str>,
     pub values: Vec<String>,
 }
 
 pub fn rule(key: &'static str, values: &[&str]) -> Rule {
-    Rule { key, values: values.iter().map(|s| s.to_string()).collect() }
+    Rule { key: key.into(), values: values.iter().map(|s| s.to_string()).collect() }
 }
 
 pub fn apply_options(rules: &[Rule]) {
@@ -594,7 +643,7 @@ pub fn apply_options(rules: &[Rule]) {
 fn apply_rules() {
     let mut options = lock(&OPTIONS);
     for r in lock(&RULES).iter() {
-        for (key, o) in options.iter_mut().filter(|(k, _)| k.ends_with(r.key)) {
+        for (key, o) in options.iter_mut().filter(|(k, _)| k.ends_with(&*r.key)) {
             let found = r.values.iter().find_map(|want| o.values.iter().find(|v| v.eq_ignore_ascii_case(want)));
             if let Some(v) = found {
                 let v = cstring(v);
@@ -630,6 +679,7 @@ impl Core {
         *lock(&KEYS) = Default::default();
         TEXT_MODE.store(false, Relaxed);
         ENDED.store(false, Relaxed);
+        *lock(&CRASH) = (None, false);
         SHOW_MESSAGES.store(req.folder, Relaxed);
         lock(&MESSAGES).clear();
         *lock(&DIRS) = Some(Dirs { system: cstring(&req.system_dir.to_string_lossy()), save: cstring(&req.save_dir.to_string_lossy()) });
@@ -815,6 +865,14 @@ fn link_rom(rom: &Path, named: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_messages() {
+        let (a, b) = (c"a.rb:5", c"erreur\nsuite");
+        let args = [a.as_ptr() as usize, 6, b.as_ptr() as usize, a.as_ptr() as usize];
+        assert_eq!(unsafe { format_log("%s: %.*s (%s) %s", &args) }, "a.rb:5: erreur (a.rb:5) %s");
+        assert_eq!(unsafe { format_log("%d %%, %llu, %f %s", &[-3isize as usize, 5, 1, 1]) }, "-3 %, 5, %f %s");
+    }
 
     #[test]
     fn colors() {

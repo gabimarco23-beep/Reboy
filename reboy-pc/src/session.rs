@@ -124,8 +124,8 @@ fn core_options(p: Platform, s: &ConsoleSettings) -> Vec<Rule> {
             vec![
                 rule("render_mode", &[if gl { "opengl" } else { "software" }]),
                 rule("opengl_renderer", if gl { &["enabled"] } else { &["disabled"] }),
-                Rule { key: "opengl_resolution", values: vec![n.to_string(), format!("{n}x native ({w}x{h})")] },
-                Rule { key: "internal_resolution", values: vec![format!("{w}x{h}")] },
+                Rule { key: "opengl_resolution".into(), values: vec![n.to_string(), format!("{n}x native ({w}x{h})")] },
+                Rule { key: "internal_resolution".into(), values: vec![format!("{w}x{h}")] },
                 rule("screen_layout1", &["top-bottom", "top/bottom"]),
                 rule("screen_layout", &["top/bottom", "top-bottom"]),
                 rule("screens_layout", &["top/bottom"]),
@@ -142,7 +142,10 @@ fn core_options(p: Platform, s: &ConsoleSettings) -> Vec<Rule> {
                 rule("jit_enable", &["enabled"]),
             ]
         }
-        Platform::Rpgm => vec![rule(rpgm::TEXT_INPUT_OPTION, &["enabled"]), rule("mkxp-z_threadedAudio", &["disabled"])],
+        Platform::Rpgm => {
+            let scripts = rpgm::script_options().map(|key| Rule { key: key.into(), values: vec!["enabled".into()] });
+            scripts.chain([rule("mkxp-z_threadedAudio", &["disabled"])]).collect()
+        }
     }
 }
 

@@ -1,0 +1,132 @@
+# ReBoy : fait tourner les jeux écrits pour le Ruby de RPG Maker (1.8 pour XP et VX, 1.9 pour VX Ace)
+# avec celui du moteur (3.3). Lancé avant les scripts du jeu, qui sont déjà lus dans $RGSS_SCRIPTS ;
+# les fichiers du jeu ne changent pas.
+
+module ReboyCompat
+  STARTERS = %w[when if elsif unless while until].freeze
+
+  # Ruby 1.8 acceptait « when 1: » à la place de « when 1 then ».
+  def self.fix_colons(source)
+    source.lines.map { |l| l.include?(":") && l =~ /\b(?:when|if|elsif|unless|while|until)\b/ ? fix_line(l) : l }.join
+  end
+
+  def self.fix_line(line)
+    out = +""
+    depth = ternary = i = 0
+    start = true    # début d'une instruction
+    waiting = false # condition ouverte, dont on cherche les deux-points
+    while i < line.length
+      c = line[i]
+      if c == '"' || c == "'"
+        j = i + 1
+        j += line[j] == "\\" ? 2 : 1 while j < line.length && line[j] != c
+        out << line[i..j]
+        i = j + 1
+        start = false
+        next
+      end
+      break if c == "#"
+      if c =~ /[A-Za-z_]/
+        word = line[i..-1][/\A\w+[?!]?/]
+        # « x ? a : b » : le point d'interrogation collé à un mot en fait partie
+        waiting, depth, ternary = true, 0, 0 if start && STARTERS.include?(word)
+        start = word == "else" || word == "then" || word == "do" || word == "begin"
+        out << word
+        i += word.length
+        next
+      end
+      case c
+      when "(", "[", "{" then depth += 1
+      when ")", "]", "}" then depth -= 1
+      when "?" then ternary += 1 if line[i + 1] =~ /\s/
+      when ";"
+        start = true
+        waiting = false
+      when ":"
+        if line[i + 1] == ":"
+          out << "::"
+          i += 2
+          next
+        elsif ternary > 0 && line[i + 1] =~ /\s/
+          ternary -= 1
+        elsif waiting && depth == 0 && (line[i + 1].nil? || line[i + 1] =~ /\s/)
+          out << " then"
+          waiting = false
+          start = true
+          i += 1
+          next
+        end
+      end
+      start = false if c !~ /[\s;]/
+      out << c
+      i += 1
+    end
+    out << line[i..-1].to_s
+  end
+
+  def self.valid?(source)
+    RubyVM::InstructionSequence.compile(source)
+    true
+  rescue SyntaxError
+    false
+  end
+
+  def self.run
+    return unless $RGSS_SCRIPTS.is_a?(Array)
+    $RGSS_SCRIPTS.each do |s|
+      next unless s.is_a?(Array) && s[3].is_a?(String)
+      # Textes écrits avec l'encodage de Windows
+      s[3] = s[3].dup.force_encoding("Windows-1252").encode("UTF-8", invalid: :replace, undef: :replace) unless s[3].valid_encoding?
+      next unless s[3] =~ /\b(?:when|if|elsif|unless|while|until)\b.*:\s/
+      # Un script que Ruby comprend déjà n'est jamais modifié
+      next if valid?(s[3])
+      s[3] = fix_colons(s[3])
+      $stdout.puts("ReBoy : syntaxe Ruby 1.8 adaptée dans #{s[1]}")
+    end
+  end
+end
+
+verbose = $VERBOSE
+$VERBOSE = nil # les avertissements de chaque script n'intéressent personne
+begin
+  ReboyCompat.run
+ensure
+  $VERBOSE = verbose
+end
+
+# Ce que Ruby a retiré depuis
+
+Fixnum = Integer unless Object.const_defined?(:Fixnum)
+Bignum = Integer unless Object.const_defined?(:Bignum)
+
+[File, Dir, FileTest].each do |c|
+  c.singleton_class.send(:define_method, :exists?) { |path| exist?(path) } unless c.respond_to?(:exists?)
+end
+
+class Object
+  %i[taint untaint trust untrust].each { |m| define_method(m) { self } unless method_defined?(m) }
+  %i[tainted? untrusted?].each { |m| define_method(m) { false } unless method_defined?(m) }
+  define_method(:=~) { |_| nil } unless method_defined?(:=~)
+end
+
+class Array
+  def nitems; count { |x| !x.nil? }; end unless method_defined?(:nitems)
+  alias_method :choice, :sample unless method_defined?(:choice)
+  def indexes(*i); values_at(*i); end unless method_defined?(:indexes)
+  alias_method :indices, :indexes unless method_defined?(:indices)
+end
+
+class Hash
+  def indexes(*k); values_at(*k); end unless method_defined?(:indexes)
+  alias_method :indices, :indexes unless method_defined?(:indices)
+end
+
+class String
+  alias_method :each, :each_line unless method_defined?(:each)
+end
+
+class Thread
+  class << self
+    attr_accessor :critical unless method_defined?(:critical)
+  end
+end

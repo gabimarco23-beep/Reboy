@@ -3,11 +3,21 @@
 
 use std::path::{Path, PathBuf};
 
-/// Le script qui permet d'écrire du texte au clavier ; donné à tous les jeux par le dossier système du moteur.
-const TEXT_INPUT: &str = include_str!("../assets/reboy_text_input.rb");
-/// Son réglage : le nom du fichier en hexadécimal.
-pub const TEXT_INPUT_OPTION: &str = "mkxp-z_preload-7265626f795f746578745f696e7075742e7262";
+/// Scripts lancés avant ceux de tous les jeux, donnés par le dossier système du moteur : écrire du texte au
+/// clavier, et comprendre les vieux jeux (Ruby 1.8 et 1.9).
+const SCRIPTS: [(&str, &str); 2] = [
+    ("reboy_ruby_compat.rb", include_str!("../assets/reboy_ruby_compat.rb")),
+    ("reboy_text_input.rb", include_str!("../assets/reboy_text_input.rb")),
+];
+/// Scripts fournis par le moteur, à activer aussi : noms de Ruby 1.8 et du premier mkxp.
+const BUILT_IN: [&str; 2] = ["ruby_classic_wrap.rb", "mkxp_wrap.rb"];
 const SAVES: [&str; 3] = ["rxdata", "rvdata", "rvdata2"];
+
+/// Réglages du moteur qui activent ces scripts : le nom du fichier en hexadécimal.
+pub fn script_options() -> impl Iterator<Item = String> {
+    let names = SCRIPTS.iter().map(|s| s.0).chain(BUILT_IN);
+    names.map(|n| format!("mkxp-z_preload-{}", n.bytes().map(|b| format!("{b:02x}")).collect::<String>()))
+}
 
 /// Valeur de `Game.ini`, dont l'encodage dépend du pays d'origine du jeu.
 fn ini_value(ini: &Path, key: &str) -> Option<String> {
@@ -23,8 +33,10 @@ fn ini_value(ini: &Path, key: &str) -> Option<String> {
 /// Prépare le dossier système du moteur. Renvoie ce que le joueur doit savoir.
 pub fn prepare(system: &Path, ini: &Path) -> Vec<String> {
     let base = system.join("mkxp-z");
-    if let Err(e) = crate::saves::write_atomic(&base.join("Scripts/Preload/reboy_text_input.rb"), TEXT_INPUT.as_bytes()) {
-        eprintln!("Clavier RPG Maker : {e}");
+    for (name, script) in SCRIPTS {
+        if let Err(e) = crate::saves::write_atomic(&base.join("Scripts/Preload").join(name), script.as_bytes()) {
+            eprintln!("Script RPG Maker {name} : {e}");
+        }
     }
     let mut notices = vec![];
     for name in ["RTP", "RTP1", "RTP2", "RTP3"].iter().filter_map(|k| ini_value(ini, k)) {
@@ -104,8 +116,7 @@ mod tests {
         std::fs::create_dir_all(system.join("mkxp-z/RTP/Standard")).unwrap();
         assert!(prepare(&system, &ini).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
-        let hex: String = "reboy_text_input.rb".bytes().map(|b| format!("{b:02x}")).collect();
-        assert!(TEXT_INPUT_OPTION.ends_with(&hex));
+        assert!(script_options().any(|o| o == "mkxp-z_preload-7265626f795f746578745f696e7075742e7262"));
         assert!(is_save(Path::new("Game.RXDATA")) && !is_save(Path::new("a.exe")));
     }
 }

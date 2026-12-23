@@ -16,7 +16,7 @@ $CC -mcpu=arm7tdmi $FLAGS -T "$tmp/gba.ld" "$here/gba.s" "$here/gba.c" -lgcc -o 
 $CC -mcpu=arm946e-s $FLAGS -T "$tmp/nds9.ld" "$here/nds9.c" -lgcc -o "$tmp/nds9.elf"
 $CC -mcpu=arm7tdmi $FLAGS -T "$tmp/nds7.ld" "$here/nds7.c" -lgcc -o "$tmp/nds7.elf"
 for f in gba nds9 nds7; do arm-none-eabi-objcopy -O binary "$tmp/$f.elf" "$tmp/$f.bin"; done
-python3 -I - "$tmp" "$out" "$here/rpgm.rb" <<'P'
+python3 -I - "$tmp" "$out" <<'P'
 import struct, sys
 tmp, out = sys.argv[1:3]
 rd = lambda n: open(f"{tmp}/{n}.bin", "rb").read()
@@ -60,20 +60,6 @@ gb[0x14D] = (-sum(gb[0x134:0x14D]) - 25) & 255
 code = bytes([0x3E,0x80,0xE0,0x68, 0x3E,0x1F,0xE0,0x69, 0x3E,0x00,0xE0,0x69, 0x18,0xFE])
 gb[0x150:0x150 + len(code)] = code
 open(f"{out}/Test GBC.gbc", "wb").write(gb)
-
-# RPG Maker XP : un dossier avec Game.ini et les scripts, rangés comme le fait l'éditeur (Marshal de Ruby)
-import os, zlib
-def num(n):
-    if n == 0:
-        return b"\0"
-    if n < 123:
-        return bytes([n + 5])
-    b = n.to_bytes((n.bit_length() + 7) // 8, "little")
-    return bytes([len(b)]) + b
-text = lambda b: b'"' + num(len(b)) + b
-script = zlib.compress(open(sys.argv[3], "rb").read())
-os.makedirs(f"{out}/Test RPG/Data", exist_ok=True)
-open(f"{out}/Test RPG/Data/Scripts.rxdata", "wb").write(b"\x04\x08[" + num(1) + b"[" + num(3) + b"i" + num(1) + text(b"Main") + text(script))
-open(f"{out}/Test RPG/Game.ini", "wb").write(b"[Game]\r\nLibrary=RGSS102E.dll\r\nScripts=Data\\Scripts.rxdata\r\nTitle=Test RPG\r\n")
 P
+python3 -I "$here/rpgm.py" "$out"
 ls -l "$out"

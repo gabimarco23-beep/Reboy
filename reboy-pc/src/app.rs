@@ -783,7 +783,11 @@ impl App {
             }
         }
         drop(stage);
-        if libretro::ended() && !fatal {
+        if let Some(why) = libretro::crashed().filter(|_| !fatal && self.view == View::Game) {
+            self.failed.store(true, Ordering::Relaxed);
+            self.error = Some(format!("Ce jeu s'est arrêté sur une erreur de son programme : {why}"));
+            self.quit_game();
+        } else if libretro::ended() && !fatal {
             // « Quitter » choisi dans le jeu
             self.quit_game();
         } else if fatal {

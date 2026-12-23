@@ -246,6 +246,7 @@ impl Hub {
                     Some(Platform::Gba) => 1,
                     Some(Platform::Gbc) => 2,
                     Some(Platform::Nds) => 3,
+                    Some(Platform::Rpgm) => 4,
                 };
                 tx.send(&[&[STATUS, platform, s.menu as u8 | (s.turbo as u8) << 1][..], s.title.as_bytes()].concat())?;
             }

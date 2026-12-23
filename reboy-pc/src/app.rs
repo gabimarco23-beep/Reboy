@@ -105,6 +105,8 @@ pub struct App {
     slot: usize,
     thumbs: Vec<Option<egui::TextureHandle>>,
     turbo: bool,
+    /// RPG Maker : le clavier sert à écrire, choisi à la main dans le menu.
+    typing: bool,
     waiting: Option<Waiting>,
     toasts: Vec<(String, Instant)>,
     error: Option<String>,
@@ -165,6 +167,7 @@ impl App {
             slot: 0,
             thumbs: vec![],
             turbo: false,
+            typing: false,
             waiting: None,
             toasts: vec![],
             error: None,
@@ -202,7 +205,7 @@ impl App {
 
     fn play(&mut self, game: &Game) {
         let paths = SavePaths::new(&self.root, game, &self.settings.profile);
-        if self.shot.is_none() && !paths.sav().exists() {
+        if self.shot.is_none() && !paths.saved_at().is_none() {
             let names = paths.other_profiles(game, &self.settings.profile);
             if !names.is_empty() {
                 self.view = View::Home;
@@ -236,6 +239,7 @@ impl App {
                 self.fps = (Instant::now(), 0, 0);
                 self.menu = None;
                 self.turbo = false;
+                self.typing = false;
                 self.slot = 0;
                 self.started = Instant::now();
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -343,7 +347,7 @@ impl App {
     }
 
     fn pick_folder(&mut self) {
-        if let Some(dir) = rfd::FileDialog::new().set_title("Dossier des jeux GBA, GBC et NDS").pick_folder() {
+        if let Some(dir) = rfd::FileDialog::new().set_title("Dossier des jeux GBA, GBC, NDS et RPG Maker").pick_folder() {
             self.settings.add_folder(dir);
             self.folders_changed();
         }
@@ -630,7 +634,7 @@ impl App {
             ui.label(RichText::new("Selon le moteur, ce réglage peut n'agir qu'au prochain lancement du jeu.").small().color(MUTED));
             changed |= w::choice(ui, "Écrans", &mut c.layout, &NdsLayout::ALL.map(|l| (l, l.label().to_string())));
             changed |= w::toggle(ui, "Inverser les écrans", &mut c.swap_screens);
-        } else {
+        } else if p != Platform::Rpgm {
             changed |= w::toggle(ui, "Couleurs d'origine", &mut c.color_correction);
             changed |= w::toggle(ui, "Anti-scintillement", &mut c.frame_blending);
         }
@@ -648,7 +652,13 @@ impl App {
         };
         let console = self.settings.console(platform).clone();
         let on_phone = platform == Platform::Nds && self.settings.phone_screen && self.sync.pad().connected().is_some();
-        let parts = if on_phone { video::top_only(area, console.scale) } else { video::layout(platform, area, &console) };
+        let parts = if on_phone { video::top_only(area, console.scale) } else {
+            // Un jeu RPG Maker choisit la taille de son image
+            let f = libretro::frame();
+            let size = if platform == Platform::Rpgm && f.width > 0 && f.height > 0 { (f.width, f.height) } else { platform.frame_size() };
+            drop(f);
+            video::layout(platform, size, area, &console)
+        };
         self.game_input(&ctx, platform, &parts);
         if self.view != View::Game {
             return;
@@ -699,7 +709,13 @@ impl App {
             self.screenshot();
         }
         let playing = self.menu.is_none();
-        libretro::set_buttons(if playing { self.input.mask(ctx, &self.settings.controls) } else { 0 });
+        let (buttons, keys) = match platform {
+            _ if !playing => (0, vec![]),
+            Platform::Rpgm => self.input.rpg_maker(ctx, &self.settings.controls, self.typing || libretro::text_mode()),
+            _ => (self.input.mask(ctx, &self.settings.controls), vec![]),
+        };
+        libretro::set_buttons(buttons);
+        libretro::set_keys(keys);
         let touch = ctx.input(|i| i.pointer.primary_down().then(|| i.pointer.interact_pos()).flatten()).filter(|_| playing);
         // Écran du bas touché sur le téléphone, sinon à la souris
         let phone = self.phone.touch.filter(|_| playing && platform == Platform::Nds).map(|(x, y)| (x, 0.5 + y * 0.5));
@@ -727,7 +743,10 @@ impl App {
             }
         }
         drop(stage);
-        if fatal {
+        if libretro::ended() && !fatal {
+            // « Quitter » choisi dans le jeu
+            self.quit_game();
+        } else if fatal {
             self.failed.store(true, Ordering::Relaxed);
             self.quit_game();
         }
@@ -769,7 +788,7 @@ impl App {
                     ui.label(RichText::new(format!("{} · {engine}", platform.name())).small().color(MUTED));
                     ui.add_space(8.0);
                     match page {
-                        MenuPage::Main => self.menu_main(ui, &paths, width),
+                        MenuPage::Main => self.menu_main(ui, &paths, platform == Platform::Rpgm, width),
                         MenuPage::Settings => {
                             let mut changed = self.console_settings(ui, platform);
                             changed |= w::slider(ui, "Volume", &mut self.settings.volume, 0..=100, " %");
@@ -788,7 +807,7 @@ impl App {
         });
     }
 
-    fn menu_main(&mut self, ui: &mut Ui, paths: &SavePaths, width: f32) {
+    fn menu_main(&mut self, ui: &mut Ui, paths: &SavePaths, rpgm: bool, width: f32) {
         let ctx = ui.ctx().clone();
         ui.horizontal_wrapped(|ui| {
             let r = w::primary(ui, "Reprendre");
@@ -809,6 +828,10 @@ impl App {
             }
             if button(if self.turbo { "Vitesse normale" } else { "Avance rapide" }) {
                 self.turbo = !self.turbo;
+                self.menu = None;
+            }
+            if rpgm && button(if self.typing { "Clavier : jouer" } else { "Clavier : écrire du texte" }) {
+                self.typing = !self.typing;
                 self.menu = None;
             }
             if button("Capture") {

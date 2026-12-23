@@ -97,7 +97,7 @@ class PadLink(
         when (m.firstOrNull()) {
             STATUS -> onStatus(
                 PadStatus(
-                    platform = listOf(null, "gba", "gbc", "nds").getOrNull(m[1].toInt()),
+                    platform = listOf(null, "gba", "gbc", "nds", "rpgm").getOrNull(m[1].toInt()),
                     menuOpen = m[2].toInt() and 1 != 0,
                     fastForward = m[2].toInt() and 2 != 0,
                     title = String(m, 3, m.size - 3, Charsets.UTF_8),

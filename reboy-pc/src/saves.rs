@@ -1,12 +1,15 @@
 //! Dossier ReBoy de l'ordinateur, rangé comme celui du téléphone :
 //!
 //! - saves/<console>/« Jeu - Profil.sav » : la sauvegarde de la cartouche
+//! - saves/rpgm/« Jeu - Profil »/ : les fichiers de sauvegarde d'un jeu RPG Maker
 //! - states/<console>/« Jeu - Profil.stateN » : les sauvegardes rapides et leur aperçu .png
 //! - screenshots/, covers/
 
 use crate::library::Game;
+use crate::platform::Platform;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// `REBOY_HOME`, sinon « ReBoy » dans le dossier de l'utilisateur.
 pub fn root() -> PathBuf {
@@ -60,6 +63,40 @@ impl SavePaths {
         self.save_dir.join(format!("{}.sav", self.base))
     }
 
+    /// RPG Maker : le jeu écrit lui-même ses fichiers, dans un dossier par profil.
+    pub fn game_dir(&self) -> PathBuf {
+        self.save_dir.join(&self.base)
+    }
+
+    /// Date de la sauvegarde, s'il y en a une.
+    pub fn saved_at(&self) -> Option<SystemTime> {
+        std::fs::metadata(self.sav()).and_then(|m| m.modified()).ok().max(newest_save(&self.game_dir()))
+    }
+
+    /// Où le moteur RPG Maker range les fichiers de ce jeu ; il crée ce dossier au premier lancement.
+    fn rpgm_dir(&self) -> Option<PathBuf> {
+        std::fs::read_dir(self.game_dir().join("mkxp-z/Saves")).ok()?.flatten().map(|e| e.path()).find(|p| p.is_dir())
+    }
+
+    /// Reprend des sauvegardes RPG Maker faites hors de ReBoy ; celles du même nom restent en `.bak`.
+    pub fn import_rpgm(&self, files: &[PathBuf]) -> Result<(), String> {
+        let dir = self.rpgm_dir().ok_or("lance d'abord le jeu une fois, puis réessaie")?;
+        for f in files {
+            if !crate::rpgm::is_save(f) {
+                return Err("ce fichier n'est pas une sauvegarde RPG Maker".into());
+            }
+            let data = std::fs::read(f).map_err(|e| e.to_string())?;
+            let target = dir.join(f.file_name().unwrap_or_default());
+            if target.exists() {
+                let mut bak = target.clone().into_os_string();
+                bak.push(".bak");
+                std::fs::copy(&target, bak).map_err(|e| e.to_string())?;
+            }
+            write_atomic(&target, &data).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     pub fn state(&self, slot: usize) -> PathBuf {
         self.state_dir.join(format!("{}.state{slot}", self.base))
     }
@@ -71,14 +108,14 @@ impl SavePaths {
     /// Autres profils qui ont une sauvegarde de ce jeu, la plus récente d'abord.
     pub fn other_profiles(&self, game: &Game, profile: &str) -> Vec<String> {
         let start = safe_file_name(&format!("{} - ", game.title)) + " ";
-        let mut found: Vec<(std::time::SystemTime, String)> = std::fs::read_dir(&self.save_dir)
+        let mut found: Vec<(SystemTime, String)> = std::fs::read_dir(&self.save_dir)
             .into_iter()
             .flatten()
             .flatten()
             .filter_map(|e| {
-                let name = e.file_name().to_string_lossy().into_owned();
-                let who = name.strip_suffix(".sav")?.strip_prefix(&start)?.to_string();
-                (!who.contains(" - ") && who != safe_file_name(profile)).then(|| (e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), who))
+                let who = save_name(game.platform, &e)?.strip_prefix(&start)?.to_string();
+                let time = if game.platform == Platform::Rpgm { newest_save(&e.path())? } else { e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH) };
+                (!who.contains(" - ") && who != safe_file_name(profile)).then_some((time, who))
             })
             .collect();
         found.sort_by(|a, b| b.cmp(a));
@@ -107,17 +144,36 @@ impl SavePaths {
     }
 }
 
+/// « Jeu - Profil » d'après un élément du dossier des sauvegardes.
+fn save_name(p: Platform, e: &std::fs::DirEntry) -> Option<String> {
+    let name = e.file_name().to_string_lossy().into_owned();
+    if p == Platform::Rpgm {
+        return e.path().is_dir().then_some(name);
+    }
+    name.strip_suffix(".sav").map(str::to_string)
+}
+
+fn newest_save(dir: &Path) -> Option<SystemTime> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| match e.path() {
+            p if p.is_dir() => newest_save(&p),
+            p if crate::rpgm::is_save(&p) => e.metadata().and_then(|m| m.modified()).ok(),
+            _ => None,
+        })
+        .max()
+}
+
 /// Ce que DeSmuME ajoute à la fin de ses `.dsv`.
 const DESMUME_FOOTER: usize = 122;
 
 /// Noms de profils présents dans les sauvegardes, dont celles venues du téléphone.
 pub fn known_profiles(root: &Path) -> Vec<String> {
-    let mut names: Vec<String> = crate::platform::Platform::ALL
-        .iter()
-        .filter_map(|p| std::fs::read_dir(root.join("saves").join(p.id())).ok())
-        .flatten()
-        .flatten()
-        .filter_map(|e| Some(e.file_name().to_string_lossy().strip_suffix(".sav")?.rsplit_once(" - ")?.1.to_string()))
+    let mut names: Vec<String> = Platform::ALL
+        .into_iter()
+        .filter_map(|p| Some((p, std::fs::read_dir(root.join("saves").join(p.id())).ok()?)))
+        .flat_map(|(p, d)| d.flatten().filter_map(move |e| Some(save_name(p, &e)?.rsplit_once(" - ")?.1.to_string())))
         .collect();
     names.sort();
     names.dedup();
@@ -161,6 +217,29 @@ mod tests {
         assert_eq!(theirs.sav().file_name().unwrap(), "3784 - Pokemon - Version Platine - Merniss.sav");
         assert_eq!(SavePaths::new(&root, &game, "Joueur 1").other_profiles(&game, "Joueur 1"), ["Merniss"]);
         assert!(theirs.other_profiles(&game, "Merniss").is_empty());
+        assert_eq!(known_profiles(&root), ["Merniss"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn rpg_maker_saves_are_folders() {
+        let root = std::env::temp_dir().join(format!("reboy-rpgm-saves-{}", std::process::id()));
+        let game = Game { path: "/x/Pokémon Z/Game.ini".into(), title: "Pokémon Z".into(), platform: Platform::Rpgm };
+        let p = SavePaths::new(&root, &game, "Merniss");
+        std::fs::create_dir_all(&root).unwrap();
+        let from = root.join("Game.rxdata");
+        std::fs::write(&from, b"un").unwrap();
+        assert!(p.import_rpgm(std::slice::from_ref(&from)).is_err());
+        let dir = p.game_dir().join("mkxp-z/Saves/Pokemon Z");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(p.saved_at().is_none());
+        p.import_rpgm(std::slice::from_ref(&from)).unwrap();
+        std::fs::write(&from, b"deux").unwrap();
+        p.import_rpgm(std::slice::from_ref(&from)).unwrap();
+        assert_eq!(std::fs::read(dir.join("Game.rxdata")).unwrap(), b"deux");
+        assert_eq!(std::fs::read(dir.join("Game.rxdata.bak")).unwrap(), b"un");
+        assert!(p.saved_at().is_some());
+        assert_eq!(SavePaths::new(&root, &game, "Joueur 1").other_profiles(&game, "Joueur 1"), ["Merniss"]);
         assert_eq!(known_profiles(&root), ["Merniss"]);
         std::fs::remove_dir_all(&root).unwrap();
     }

@@ -15,11 +15,13 @@ pub struct Part {
     pub touch: bool,
 }
 
-pub fn layout(platform: Platform, area: Rect, s: &ConsoleSettings) -> Vec<Part> {
-    let (w, h) = platform.frame_size();
+/// `size` : taille de l'image, qui n'est pas la même pour tous les jeux RPG Maker.
+pub fn layout(platform: Platform, size: (u32, u32), area: Rect, s: &ConsoleSettings) -> Vec<Part> {
+    let (w, h) = size;
     let unit = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     if !platform.dual_screen() {
-        return vec![Part { src: unit, dst: fit(vec2(w as f32, h as f32), area, s.scale), touch: false }];
+        // Certains jeux RPG Maker se jouent à la souris
+        return vec![Part { src: unit, dst: fit(vec2(w as f32, h as f32), area, s.scale), touch: platform == Platform::Rpgm }];
     }
     let screen = vec2(w as f32, h as f32 / 2.0);
     let top = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 0.5));
@@ -523,7 +525,7 @@ mod tests {
             for l in NdsLayout::ALL {
                 for scale in Scale::ALL {
                     let s = ConsoleSettings { layout: l, scale, ..Default::default() };
-                    for part in layout(p, area, &s) {
+                    for part in layout(p, p.frame_size(), area, &s) {
                         assert!(area.expand(0.5).contains_rect(part.dst), "{p:?} {l:?} {scale:?} {:?}", part.dst);
                     }
                 }
@@ -536,7 +538,7 @@ mod tests {
         let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 700.0));
         for swap in [false, true] {
             let s = ConsoleSettings { swap_screens: swap, ..Default::default() };
-            let t: Vec<_> = layout(Platform::Nds, area, &s).into_iter().filter(|p| p.touch).collect();
+            let t: Vec<_> = layout(Platform::Nds, Platform::Nds.frame_size(), area, &s).into_iter().filter(|p| p.touch).collect();
             assert_eq!(t.len(), 1);
             assert_eq!(t[0].src.min.y, 0.5);
         }

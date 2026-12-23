@@ -683,7 +683,8 @@ impl App {
     fn detail(&mut self, ui: &mut Ui, g: &Game) {
         let paths = SavePaths::new(&self.root, g, &self.settings.profile);
         let meta = self.settings.games.get(&g.key()).copied().unwrap_or_default();
-        let saved = std::fs::metadata(paths.sav()).and_then(|m| m.modified()).ok();
+        let saved = paths.saved_at();
+        let rpgm = g.platform == Platform::Rpgm;
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(116.0, 116.0), Sense::hover());
             ui.painter().rect_filled(rect, 8.0, BLACK);
@@ -715,18 +716,21 @@ impl App {
                 }
             }
         }
+        if rpgm {
+            self.rpgm_saves(ui, g, &paths);
+        }
         // Sauvegarde laissée à côté du jeu par un autre émulateur
         let beside = g.path.with_extension("sav");
-        if saved.is_none() && beside.is_file() && self.item(ui, "💾", "Reprendre la sauvegarde trouvée à côté du jeu", false) {
+        if !rpgm && saved.is_none() && beside.is_file() && self.item(ui, "💾", "Reprendre la sauvegarde trouvée à côté du jeu", false) {
             self.import_save(&paths, &beside);
         }
         let text = if saved.is_some() { "Remplacer la sauvegarde par un fichier…" } else { "Importer une sauvegarde…" };
-        if self.item(ui, "📥", text, false) {
+        if !rpgm && self.item(ui, "📥", text, false) {
             if let Some(f) = rfd::FileDialog::new().set_title("Sauvegarde à importer").add_filter("Sauvegardes", &["sav", "dsv", "srm"]).pick_file() {
                 self.import_save(&paths, &f);
             }
         }
-        if saved.is_some() && self.item(ui, "📤", "Exporter la sauvegarde…", false) {
+        if !rpgm && saved.is_some() && self.item(ui, "📤", "Exporter la sauvegarde…", false) {
             if let Some(f) = rfd::FileDialog::new().set_title("Exporter la sauvegarde").set_file_name(format!("{}.sav", paths.base)).save_file() {
                 let text = match std::fs::copy(paths.sav(), &f) {
                     Ok(_) => format!("Sauvegarde exportée : {}", f.display()),
@@ -742,6 +746,31 @@ impl App {
             if let Some(dir) = g.path.parent() {
                 open_folder(dir);
             }
+        }
+    }
+
+    /// Un jeu RPG Maker a ses propres fichiers de sauvegarde, dont ceux faits avec son `Game.exe`.
+    fn rpgm_saves(&mut self, ui: &mut Ui, g: &Game, paths: &SavePaths) {
+        let files = if self.item(ui, "💾", "Reprendre la partie jouée avec Game.exe", false) {
+            let found = crate::rpgm::windows_saves(&g.path);
+            if found.is_empty() {
+                self.toasts.push(("Aucune sauvegarde de ce jeu trouvée dans Windows".into(), Instant::now()));
+            }
+            found
+        } else if self.item(ui, "📥", "Importer une sauvegarde…", false) {
+            rfd::FileDialog::new().set_title("Sauvegarde à importer").add_filter("Sauvegardes RPG Maker", &["rxdata", "rvdata", "rvdata2"]).pick_file().into_iter().collect()
+        } else {
+            vec![]
+        };
+        if !files.is_empty() {
+            let text = match paths.import_rpgm(&files) {
+                Ok(()) => "Sauvegarde reprise. L'ancienne, s'il y en avait une, est gardée en .bak".into(),
+                Err(e) => format!("Import impossible : {e}"),
+            };
+            self.toasts.push((text, Instant::now()));
+        }
+        if paths.game_dir().is_dir() && self.item(ui, "📁", "Ouvrir le dossier des sauvegardes", false) {
+            open_folder(&paths.game_dir());
         }
     }
 

@@ -106,6 +106,9 @@ fn find(root: &Path, game: &Game, online: bool, catalog: &mut Catalog) -> Option
     if let Some(img) = load_image(&file, 384) {
         return Some(img);
     }
+    if game.platform == Platform::Rpgm {
+        return title_screen(game.path.parent()?);
+    }
     if !online {
         return None;
     }
@@ -125,11 +128,20 @@ fn find(root: &Path, game: &Game, online: bool, catalog: &mut Catalog) -> Option
     None
 }
 
+/// Fan games : pas de catalogue de jaquettes, l'écran titre du jeu en tient lieu.
+fn title_screen(game: &Path) -> Option<egui::ColorImage> {
+    let mut files: Vec<PathBuf> = ["Graphics/Titles", "Graphics/Titles1"].iter().filter_map(|d| std::fs::read_dir(game.join(d)).ok()).flatten().flatten().map(|e| e.path()).collect();
+    // Les fonds plutôt que les textes et les petits éléments posés dessus
+    files.sort_by_key(|f| std::cmp::Reverse(std::fs::metadata(f).map_or(0, |m| m.len())));
+    files.iter().take(8).filter_map(|f| load_image(f, 384)).find(|i| i.resolution()[0] >= 256 && i.resolution()[1] >= 192)
+}
+
 fn systems(game: &Game) -> &'static [&'static str] {
     let gb = game.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gb"));
     match game.platform {
         Platform::Gba => &["Nintendo - Game Boy Advance"],
         Platform::Nds => &["Nintendo - Nintendo DS"],
+        Platform::Rpgm => &[],
         Platform::Gbc if gb => &["Nintendo - Game Boy", "Nintendo - Game Boy Color"],
         Platform::Gbc => &["Nintendo - Game Boy Color", "Nintendo - Game Boy"],
     }

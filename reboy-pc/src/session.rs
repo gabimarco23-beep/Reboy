@@ -5,6 +5,7 @@ use crate::audio::Audio;
 use crate::libretro::{self, rule, Core, LoadRequest, Rule};
 use crate::library::Game;
 use crate::platform::Platform;
+use crate::rpgm;
 use crate::saves::{self, SavePaths};
 use crate::settings::{ConsoleSettings, Settings};
 use crate::video::{self, Part, Renderer};
@@ -140,6 +141,7 @@ fn core_options(p: Platform, s: &ConsoleSettings) -> Vec<Rule> {
                 rule("jit_enable", &["enabled"]),
             ]
         }
+        Platform::Rpgm => vec![rule(rpgm::TEXT_INPUT_OPTION, &["enabled"]), rule("mkxp-z_threadedAudio", &["disabled"])],
     }
 }
 
@@ -155,15 +157,23 @@ impl Session {
 
         // DeSmuME (secours sous Linux) range ses propres fichiers et plante en voulant importer notre .sav
         let desmume = core_path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("desmume"));
-        let core_saves = if desmume { paths.save_dir.join("desmume") } else { paths.save_dir.clone() };
+        let folder = game.platform == Platform::Rpgm;
+        let core_saves = match () {
+            _ if desmume => paths.save_dir.join("desmume"),
+            _ if folder => paths.game_dir(),
+            _ => paths.save_dir.clone(),
+        };
+        let system_dir = root.join("system").join(game.platform.id());
+        let notices = if folder { rpgm::prepare(&system_dir, &game.path) } else { vec![] };
         let mut core = Core::load(&LoadRequest {
             core: &core_path,
             rom: &game.path,
             name: &paths.base,
-            system_dir: &root.join("system").join(game.platform.id()),
+            system_dir: &system_dir,
             save_dir: &core_saves,
             cache_dir: &root.join("cache"),
             options: &core_options(game.platform, settings.console(game.platform)),
+            folder,
         })?;
         let mut saved_ram = Vec::new();
         if let Some(ram) = core.save_ram() {
@@ -182,7 +192,7 @@ impl Session {
             paused: false,
             fast_forward: 1,
             commands: vec![],
-            notices: vec![],
+            notices,
             fatal: false,
             frames: 0,
             core,
@@ -247,6 +257,7 @@ impl Session {
             }
         }
         libretro::skip_video(false);
+        self.notices.extend(libretro::take_messages());
         for c in std::mem::take(&mut self.commands) {
             self.execute(c, gl, r);
         }

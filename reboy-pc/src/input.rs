@@ -15,6 +15,9 @@ pub struct Input {
     phone: u32,
     phone_pressed: Vec<&'static str>,
     phone_hold: Option<(Button, Instant)>,
+    /// Touches déjà enfoncées quand le clavier change de rôle : ignorées jusqu'à ce qu'on les relâche.
+    stale: Vec<Key>,
+    typing: bool,
 }
 
 const STICK: f32 = 0.5;
@@ -28,7 +31,7 @@ impl Input {
                 None
             }
         };
-        Input { gilrs, pressed: vec![], stick: [false; 4], phone: 0, phone_pressed: vec![], phone_hold: None }
+        Input { gilrs, pressed: vec![], stick: [false; 4], phone: 0, phone_pressed: vec![], phone_hold: None, stale: vec![], typing: false }
     }
 
     pub fn poll(&mut self) {
@@ -93,9 +96,15 @@ impl Input {
 
     /// Boutons de la console enfoncés, en bits libretro.
     pub fn mask(&self, ctx: &egui::Context, controls: &Controls) -> u32 {
-        let mut mask = ctx.input(|i| {
+        let keyboard = ctx.input(|i| {
             controls.keys.iter().filter(|(_, keys)| keys.iter().any(|k| i.key_down(*k))).fold(0, |m, (b, _)| m | b.bit())
         });
+        without_opposites(keyboard | self.pads(controls))
+    }
+
+    /// Manettes et téléphone, sans le clavier.
+    fn pads(&self, controls: &Controls) -> u32 {
+        let mut mask = 0;
         for (b, name) in &controls.pad {
             if self.is_down(name) {
                 mask |= b.bit();
@@ -106,7 +115,21 @@ impl Input {
                 mask |= b.bit();
             }
         }
-        without_opposites(mask | self.phone)
+        mask | self.phone
+    }
+
+    /// Jeux RPG Maker, prévus pour le clavier : boutons enfoncés, et touches à donner telles quelles.
+    /// Entrée et Espace valident, Maj et Ctrl sont ceux du jeu. Quand il attend du texte (`typing`), tout
+    /// le clavier est pour lui.
+    pub fn rpg_maker(&mut self, ctx: &egui::Context, controls: &Controls, typing: bool) -> (u32, Vec<u32>) {
+        let (down, shift, ctrl) = ctx.input(|i| (i.keys_down.iter().copied().collect::<Vec<Key>>(), i.modifiers.shift, i.modifiers.ctrl));
+        if typing != self.typing {
+            self.typing = typing;
+            self.stale = down.clone();
+        }
+        self.stale.retain(|k| down.contains(k));
+        let (mask, codes) = rpg_maker_keys(down.into_iter().filter(|k| !self.stale.contains(k)), shift, ctrl, controls, typing);
+        (without_opposites(mask | self.pads(controls)), codes)
     }
 
     /// Ouvre le menu en jeu : bouton central, ou Select + Start.
@@ -135,6 +158,78 @@ impl Input {
         }
         out
     }
+}
+
+fn rpg_maker_keys(down: impl Iterator<Item = Key>, shift: bool, ctrl: bool, controls: &Controls, typing: bool) -> (u32, Vec<u32>) {
+    let mut mask = 0;
+    let mut codes = vec![];
+    for k in down {
+        let button = match k {
+            _ if typing => None,
+            Key::Enter | Key::Space => Some(Button::A),
+            _ => controls.keys.iter().find(|(_, keys)| keys.contains(&k)).map(|(b, _)| *b),
+        };
+        match button {
+            Some(b) => mask |= b.bit(),
+            None => codes.extend(retro_key(k)),
+        }
+    }
+    // Sur beaucoup de claviers les chiffres se tapent avec Maj : le jeu lirait « ! » au lieu de « 1 »
+    let digit = codes.iter().any(|c| (48..58).contains(c));
+    // Gâchettes R2 et L2 : Maj et Ctrl du jeu
+    for (on, code, bit) in [(shift && !(typing && digit), 304, 13), (ctrl, 306, 12)] {
+        if on {
+            codes.push(code);
+            mask |= if typing { 0 } else { 1 << bit };
+        }
+    }
+    (mask, codes)
+}
+
+/// Code RETROK d'une touche, sauf celles dont ReBoy se sert pendant le jeu.
+fn retro_key(k: Key) -> Option<u32> {
+    use Key::*;
+    const LETTERS: [Key; 26] = [A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z];
+    const DIGITS: [Key; 10] = [Num0, Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9];
+    let place = |list: &[Key]| list.iter().position(|x| *x == k).map(|i| i as u32);
+    if let Some(i) = place(&LETTERS) {
+        return Some(97 + i);
+    }
+    if let Some(i) = place(&DIGITS) {
+        return Some(48 + i);
+    }
+    Some(match k {
+        F1 => 282,
+        F2 => 283,
+        F3 => 284,
+        F4 => 285,
+        F6 => 287,
+        F7 => 288,
+        F9 => 290,
+        F10 => 291,
+        Backspace => 8,
+        Enter => 13,
+        Space => 32,
+        Quote => 39,
+        Comma => 44,
+        Minus => 45,
+        Period => 46,
+        Slash => 47,
+        Semicolon => 59,
+        Equals => 61,
+        Delete => 127,
+        ArrowUp => 273,
+        ArrowDown => 274,
+        ArrowRight => 275,
+        ArrowLeft => 276,
+        Insert => 277,
+        Home => 278,
+        End => 279,
+        PageUp => 280,
+        PageDown => 281,
+        // Échap, Tab, F5, F8, F11 et F12 sont à ReBoy
+        _ => return None,
+    })
 }
 
 /// Dans les menus : noms des boutons de manette équivalents.
@@ -203,8 +298,18 @@ mod tests {
     }
 
     #[test]
+    fn rpg_maker_keyboard() {
+        let c = Controls::default();
+        let keys = |k: &[Key], shift, typing| rpg_maker_keys(k.iter().copied(), shift, false, &c, typing);
+        assert_eq!(keys(&[Key::Enter], false, false), (Button::A.bit(), vec![]));
+        assert_eq!(keys(&[Key::X, Key::F, Key::F5], true, false), (Button::A.bit() | 1 << 13, vec![102, 304]));
+        assert_eq!(keys(&[Key::X], true, true), (0, vec![120, 304]));
+        assert_eq!(keys(&[Key::Num1, Key::Enter], true, true), (0, vec![49, 13]));
+    }
+
+    #[test]
     fn phone_moves_in_menus() {
-        let mut i = Input { gilrs: None, pressed: vec![], stick: [false; 4], phone: 0, phone_pressed: vec![], phone_hold: None };
+        let mut i = Input { gilrs: None, pressed: vec![], stick: [false; 4], phone: 0, phone_pressed: vec![], phone_hold: None, stale: vec![], typing: false };
         i.set_phone(Button::Down.bit(), Button::Down.bit());
         assert!(i.was_pressed("DPadDown"));
         i.set_phone(Button::Down.bit(), 0);

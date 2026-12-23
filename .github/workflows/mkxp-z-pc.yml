@@ -1,0 +1,139 @@
+name: Compiler le moteur RPG Maker pour PC (mkxp-z)
+
+# Même moteur et même révision que sur le téléphone (voir mkxp-z.yml), pour Windows et pour les tests
+# sous Linux. Recette du projet mkxp-z (autobuild.yml, « LR Windows »). Les fichiers sont rangés dans la
+# version GitHub « moteur-mkxp-z-pc », où reboy-pc/scripts/fetch-cores.sh les prend.
+# À relancer à la main (onglet Actions) pour mettre le moteur à jour.
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/mkxp-z-pc.yml']
+
+permissions:
+  contents: read
+
+env:
+  MKXPZ_REPO: white-axe/mkxp-z
+  MKXPZ_REF: 4ab4c18d2db432a1e35ed2b3fc487d5d4537c5a7
+  RELEASE_TAG: moteur-mkxp-z-pc
+
+jobs:
+  sandbox:
+    name: Partie commune (Ruby en WebAssembly)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.MKXPZ_REPO }}
+          ref: ${{ env.MKXPZ_REF }}
+      - name: Outils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y binaryen cmake diffutils git make meson ruby universal-ctags gcc g++ curl
+          mkdir "$RUNNER_TEMP/wasi-sdk"
+          curl --retry 5 -fL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/wasi-sdk-30.0-x86_64-linux.tar.gz |
+            tar -xz -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
+      - name: Compiler
+        run: |
+          meson setup --prefix "$PWD/build-sandbox" --buildtype release -Dlibretro=true -Dsandbox_only=true -Dwasi_sdk_path="$RUNNER_TEMP/wasi-sdk" build
+          ninja -C build
+          meson install -C build --no-rebuild --tags mkxp-z-sandbox
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sandbox
+          path: build-sandbox
+
+  linux:
+    needs: sandbox
+    # Ancienne version exprès : le moteur marche alors aussi sur les systèmes plus récents
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.MKXPZ_REPO }}
+          ref: ${{ env.MKXPZ_REF }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: sandbox
+          path: build-sandbox
+      - name: Compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build gcc g++ python3-pip
+          pip install --user meson 'cmake<4'
+          export PATH="$HOME/.local/bin:$PATH"
+          meson setup --prefix "$PWD/build/artifact" --buildtype release -Dstrip=true -Db_lto=true \
+            -Dlibretro=true -Dlibretro_save_states=true -Dsandbox_path=build-sandbox build
+          ninja -C build
+          meson install -C build --no-rebuild --tags mkxp-z
+          mkdir out
+          cp "$(find build/artifact -name '*.so' | head -1)" out/mkxp-z_libretro.so
+          readelf -d out/mkxp-z_libretro.so | grep NEEDED
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mkxp-z-linux
+          path: out
+
+  windows:
+    needs: sandbox
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.MKXPZ_REPO }}
+          ref: ${{ env.MKXPZ_REF }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: sandbox
+          path: build-sandbox
+      - name: Compiler
+        run: |
+          cat > compiler.sh <<'EOF'
+          set -euxo pipefail
+          curl --retry 5 -fLo /tmp/forge.sh https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh
+          bash /tmp/forge.sh -b -p /root/forge
+          /root/forge/bin/conda install -y cmake git meson ninja gcc gxx
+          export PATH="$PATH:/root/forge/bin"
+          T=x86_64-w64-mingw32.static
+          printf '%s\n' '[binaries]' "c = '/root/forge/bin/gcc'" "cpp = '/root/forge/bin/g++'" > /root/native.toml
+          printf '%s\n' '[binaries]' "c = '$T-gcc'" "cpp = '$T-g++'" "windres = '$T-windres'" "ar = '$T-ar'" "strip = '$T-strip'" "cmake = '/root/forge/bin/cmake'" \
+            '[host_machine]' "system = 'windows'" "cpu_family = 'x86_64'" "cpu = 'x86_64'" "endian = 'little'" > /root/cross.toml
+          git config --global --add safe.directory '*'
+          meson setup --prefix "$PWD/build/artifact" --native-file /root/native.toml --cross-file /root/cross.toml --buildtype release -Dstrip=true -Db_lto=true \
+            -Dlibretro=true -Dlibretro_save_states=true -Dsandbox_path=build-sandbox build
+          ninja -C build
+          meson install -C build --no-rebuild --tags mkxp-z
+          mkdir out
+          cp "$(find build/artifact -name '*.dll' | head -1)" out/mkxp-z_libretro.dll
+          $T-objdump -p out/mkxp-z_libretro.dll | grep 'DLL Name'
+          EOF
+          docker run --rm -u root -v "$PWD:/src" -w /src --entrypoint bash \
+            reallibretroretroarch/libretro-build-mxe-win-cross-cores:gcc11 -l compiler.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mkxp-z-windows
+          path: out
+
+  publish:
+    name: Publier dans « moteur-mkxp-z-pc »
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mkxp-z-*
+          path: out
+          merge-multiple: true
+      - name: Version GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -la out
+          gh release view "$RELEASE_TAG" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --prerelease \
+            --title "Moteur RPG Maker mkxp-z pour PC" \
+            --notes "Cœur libretro mkxp-z (GPL-2.0) compilé depuis $MKXPZ_REPO@${MKXPZ_REF::7}. Récupéré par reboy-pc/scripts/fetch-cores.sh."
+          gh release upload "$RELEASE_TAG" out/* --clobber

@@ -72,6 +72,28 @@ jobs:
         with:
           name: sandbox
           path: build-sandbox
+      - name: Correctif pour Windows
+        run: |
+          # PhysFS vérifie que ses dossiers finissent par « \\ », alors que mkxp-z leur donne « / » : Windows bloquait au chargement
+          cat > subprojects/packagefiles/physfs-reboy.patch <<'EOF'
+          --- a/src/physfs.c
+          +++ b/src/physfs.c
+          @@ -1252,10 +1252,12 @@
+               if (!userDir) goto initFailed;
+           
+               /* Platform layer is required to append a dirsep. */
+          +    #ifndef MKXPZ_RETRO
+               #ifndef __ANDROID__  /* it's an APK file, not a directory, on Android. */
+               assert(baseDir[strlen(baseDir) - 1] == __PHYSFS_platformDirSeparator);
+               #endif
+               assert(userDir[strlen(userDir) - 1] == __PHYSFS_platformDirSeparator);
+          +    #endif
+           
+               if (!initStaticArchivers()) goto initFailed;
+           
+          EOF
+          sed -i 's/^    end-of-diff-files.patch/    physfs-reboy.patch,\n&/' subprojects/physfs.wrap
+          grep -q physfs-reboy.patch subprojects/physfs.wrap
       - name: Compiler
         run: |
           sudo apt-get update
@@ -102,6 +124,28 @@ jobs:
         with:
           name: sandbox
           path: build-sandbox
+      - name: Correctif pour Windows
+        run: |
+          # PhysFS vérifie que ses dossiers finissent par « \\ », alors que mkxp-z leur donne « / » : Windows bloquait au chargement
+          cat > subprojects/packagefiles/physfs-reboy.patch <<'EOF'
+          --- a/src/physfs.c
+          +++ b/src/physfs.c
+          @@ -1252,10 +1252,12 @@
+               if (!userDir) goto initFailed;
+           
+               /* Platform layer is required to append a dirsep. */
+          +    #ifndef MKXPZ_RETRO
+               #ifndef __ANDROID__  /* it's an APK file, not a directory, on Android. */
+               assert(baseDir[strlen(baseDir) - 1] == __PHYSFS_platformDirSeparator);
+               #endif
+               assert(userDir[strlen(userDir) - 1] == __PHYSFS_platformDirSeparator);
+          +    #endif
+           
+               if (!initStaticArchivers()) goto initFailed;
+           
+          EOF
+          sed -i 's/^    end-of-diff-files.patch/    physfs-reboy.patch,\n&/' subprojects/physfs.wrap
+          grep -q physfs-reboy.patch subprojects/physfs.wrap
       - name: Compiler
         run: |
           cat > compiler.sh <<'EOF'

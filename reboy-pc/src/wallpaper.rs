@@ -284,24 +284,21 @@ mod video {
         reader.SetStreamSelection(STREAM, true)?;
         let native = reader.GetNativeMediaType(STREAM, 0)?;
         let size = native.GetUINT64(&MF_MT_FRAME_SIZE)?;
-        let mut turn = native.GetUINT32(&MF_MT_VIDEO_ROTATION).unwrap_or(0);
-        let (w, h) = ((size >> 32) as u32, size as u32);
+        let (mut w, mut h) = ((size >> 32) as u32, size as u32);
+        // Vidéo filmée téléphone tourné : Windows la remet droite, donc largeur et hauteur s'échangent
+        if native.GetUINT32(&MF_MT_VIDEO_ROTATION).is_ok_and(|t| t % 180 == 90) {
+            std::mem::swap(&mut w, &mut h);
+        }
 
         let wanted = api.media_type()?;
         wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
         wanted.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
-        // Vidéo tournée : gardée à sa taille, pour ne pas mélanger rotation et mise à l'échelle
-        if w.max(h) > max && turn == 0 {
+        if w.max(h) > max {
             let small = |n: u32| ((n as u64 * max as u64 / w.max(h) as u64) as u32 & !1).max(2) as u64;
             wanted.SetUINT64(&MF_MT_FRAME_SIZE, small(w) << 32 | small(h))?;
         }
         reader.SetCurrentMediaType(STREAM, None, &wanted)?;
         let mut shape = layout(&reader)?;
-        // Largeur et hauteur déjà échangées : Windows l'a remise droite lui-même
-        if (w > h) != (shape.0 > shape.1) {
-            turn = 0;
-        }
-        eprintln!("Vidéo {} : {w}x{h}, à tourner de {turn}, rendue en {}x{}", path.display(), shape.0, shape.1);
         let (mut last, mut count) = (None, 0u32);
         loop {
             let (mut flags, mut time, mut sample) = (0u32, 0i64, None);
@@ -314,7 +311,7 @@ mod video {
                 let wait = last.map_or(333_333, |l: i64| (time - l).max(0)) as u64;
                 last = Some(time);
                 count += 1;
-                if !emit(picture(&sample, shape, turn)?, Duration::from_nanos(wait * 100)) {
+                if !emit(picture(&sample, shape)?, Duration::from_nanos(wait * 100)) {
                     return Ok(());
                 }
             }
@@ -333,7 +330,7 @@ mod video {
         }
     }
 
-    unsafe fn picture(sample: &IMFSample, (w, h, stride): (usize, usize, i32), turn: u32) -> Result<ColorImage, Error> {
+    unsafe fn picture(sample: &IMFSample, (w, h, stride): (usize, usize, i32)) -> Result<ColorImage, Error> {
         let buffer = sample.ConvertToContiguousBuffer()?;
         let (mut data, mut len) = (std::ptr::null_mut(), 0u32);
         buffer.Lock(&mut data, None, Some(&mut len))?;
@@ -347,28 +344,12 @@ mod video {
                 let p = &bytes[line * step + x * 4..];
                 Color32::from_rgb(p[2], p[1], p[0])
             };
-            turned(w, h, turn, pixel)
+            ColorImage::new([w, h], (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| pixel(x, y)).collect())
         });
         buffer.Unlock()?;
         img.ok_or_else(|| Error::from_hresult(MF_E_BUFFERTOOSMALL))
     }
 
-    /// Vidéo filmée téléphone tourné : à remettre droite de `turn` degrés, dans le sens des aiguilles.
-    fn turned(w: usize, h: usize, turn: u32, pixel: impl Fn(usize, usize) -> Color32) -> ColorImage {
-        let (ow, oh) = if turn % 180 == 90 { (h, w) } else { (w, h) };
-        let mut pixels = Vec::with_capacity(w * h);
-        for y in 0..oh {
-            for x in 0..ow {
-                pixels.push(match turn {
-                    90 => pixel(y, h - 1 - x),
-                    180 => pixel(w - 1 - x, h - 1 - y),
-                    270 => pixel(w - 1 - y, x),
-                    _ => pixel(x, y),
-                });
-            }
-        }
-        ColorImage::new([ow, oh], pixels)
-    }
 }
 
 #[cfg(test)]
@@ -432,13 +413,21 @@ mod tests {
         }
         // La même, filmée téléphone à l'envers
         let upside = frames(&dir.join("retourne.mp4"), 1).unwrap();
-        eprintln!("à l'envers : haut {:?}, bas {:?}", upside[0].0[(128, 20)], upside[0].0[(128, 120)]);
+        assert!(upside[0].0[(128, 20)].b() > 200 && upside[0].0[(128, 120)].r() > 200);
         // La même, filmée téléphone tourné : le rouge doit être à gauche
         let f = frames(&dir.join("tourne.mp4"), 1).unwrap();
-        eprintln!("tournée : {:?}, début {:?}, fin {:?}", f[0].0.resolution(), f[0].0[(10, 128)], f[0].0[(134, 128)]);
-        assert!(upside[0].0[(128, 20)].b() > 200 && upside[0].0[(128, 120)].r() > 200);
         assert_eq!(f[0].0.resolution(), [144, 256]);
         assert!(f[0].0[(10, 128)].r() > 200 && f[0].0[(134, 128)].b() > 200);
+        // Réduite, elle garde ses proportions et son sens
+        let mut small = None;
+        play(&dir.join("tourne.mp4"), 100, &mut |i, _| {
+            small = Some(i);
+            false
+        })
+        .unwrap();
+        let small = small.unwrap();
+        assert_eq!(small.resolution(), [56, 100]);
+        assert!(small[(5, 50)].r() > 200 && small[(50, 50)].b() > 200);
         let small = thumbnail(&dir.join("fond.mp4")).unwrap();
         assert_eq!(small.resolution(), [256, 144]);
         std::fs::write(temp("faux.mp4"), b"pas une video").unwrap();

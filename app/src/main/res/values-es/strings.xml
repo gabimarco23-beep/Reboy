@@ -455,6 +455,7 @@ El botón de menú de arriba abre el menú del juego.</string>
     <string name="pad_hint_menu">Conectado.\nCruceta: moverse en el PC\nA: aceptar · B: volver</string>
     <string name="pad_hint_game">%1$s\nEl juego está en la pantalla del PC.</string>
     <string name="pad_back_again">Otra vez para salir del modo ReboyRemote</string>
+    <string name="pad_options">Opciones</string>
     <string name="pad_customize">Personalizar el mando</string>
     <string name="pad_play_here">Jugar en el teléfono</string>
     <string name="pad_play_on_pc">Jugar en la pantalla del PC</string>

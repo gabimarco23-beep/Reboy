@@ -456,6 +456,7 @@ Le bouton menu en haut ouvre le menu du jeu.</string>
     <string name="pad_hint_menu">Connecté.\nCroix : se déplacer sur le PC\nA : valider · B : revenir</string>
     <string name="pad_hint_game">%1$s\nLe jeu est sur l\'écran du PC.</string>
     <string name="pad_back_again">Encore une fois pour quitter le mode ReboyRemote</string>
+    <string name="pad_options">Options</string>
     <string name="pad_customize">Personnaliser la manette</string>
     <string name="pad_play_here">Jouer sur le téléphone</string>
     <string name="pad_play_on_pc">Jouer sur l\'écran du PC</string>

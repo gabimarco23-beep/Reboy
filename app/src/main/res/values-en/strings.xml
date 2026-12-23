@@ -455,6 +455,7 @@ The menu button at the top opens the game menu.</string>
     <string name="pad_hint_menu">Connected.\nD-pad: move around on the PC\nA: confirm · B: go back</string>
     <string name="pad_hint_game">%1$s\nThe game is on the PC screen.</string>
     <string name="pad_back_again">Once more to leave ReboyRemote mode</string>
+    <string name="pad_options">Options</string>
     <string name="pad_customize">Customise the controller</string>
     <string name="pad_play_here">Play on the phone</string>
     <string name="pad_play_on_pc">Play on the PC screen</string>

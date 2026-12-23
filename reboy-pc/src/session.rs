@@ -11,10 +11,14 @@ use crate::saves::{self, SavePaths};
 use crate::settings::{ConsoleSettings, Settings};
 use crate::video::{self, Part, Renderer};
 use eframe::glow;
+use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub const SLOTS: usize = 10;
+/// Taille maximale d'une sauvegarde rapide de RPG Maker, en Mio. Pokémon Z en demande déjà 175 au début du jeu.
+const STATE_MIB: usize = 1024;
 
 pub enum Command {
     SaveState(usize),
@@ -144,9 +148,24 @@ fn core_options(p: Platform, s: &ConsoleSettings) -> Vec<Rule> {
         }
         Platform::Rpgm => {
             let scripts = rpgm::script_options().map(|key| Rule { key: key.into(), values: vec!["enabled".into()] });
-            scripts.chain([rule("mkxp-z_threadedAudio", &["disabled"])]).collect()
+            scripts.chain([rule("mkxp-z_threadedAudio", &["disabled"]), rule("mkxp-z_saveStateSize", &[&STATE_MIB.to_string()])]).collect()
         }
     }
+}
+
+/// Une sauvegarde rapide de RPG Maker contient toute la mémoire du jeu, surtout du vide.
+fn pack(data: &[u8]) -> Vec<u8> {
+    let used = data.iter().rposition(|b| *b != 0).map_or(0, |i| i + 1); // le reste, vide, est rendu par `unpack`
+    let mut z = ZlibEncoder::new(Vec::new(), Compression::fast());
+    z.write_all(&data[..used]).and_then(|_| z.finish()).unwrap_or_default() // en mémoire : ne peut pas échouer
+}
+
+fn unpack(data: Vec<u8>, size: usize) -> Vec<u8> {
+    let mut out = vec![];
+    // Abîmée : le moteur la refusera
+    let _ = ZlibDecoder::new(&data[..]).read_to_end(&mut out);
+    out.resize(size, 0);
+    out
 }
 
 impl Session {
@@ -286,7 +305,8 @@ impl Session {
     fn execute(&mut self, c: Command, gl: &glow::Context, r: &mut Renderer) {
         let msg = match c {
             Command::SaveState(slot) => {
-                let result = self.core.save_state().ok_or("ce moteur ne sait pas encore le faire".to_string()).and_then(|d| {
+                let result = self.core.save_state().ok_or("le moteur a refusé".to_string()).and_then(|d| {
+                    let d = if self.game.platform == Platform::Rpgm { pack(&d) } else { d };
                     saves::write_atomic(&self.paths.state(slot), &d).map_err(|e| e.to_string())
                 });
                 match result {
@@ -299,7 +319,7 @@ impl Session {
                     Err(e) => format!("Sauvegarde rapide impossible : {e}"),
                 }
             }
-            Command::LoadState(slot) => match std::fs::read(self.paths.state(slot)) {
+            Command::LoadState(slot) => match std::fs::read(self.paths.state(slot)).map(|d| if self.game.platform == Platform::Rpgm { unpack(d, STATE_MIB << 20) } else { d }) {
                 Ok(d) if self.core.load_state(&d) => {
                     self.audio.clear();
                     format!("Sauvegarde rapide {} chargée", slot + 1)

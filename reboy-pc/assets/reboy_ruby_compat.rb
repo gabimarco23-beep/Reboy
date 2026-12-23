@@ -115,7 +115,15 @@ module ReboyCompat
     end
   end
 
+  # Résultats de la dernière recherche dans un texte
+  MATCH = /\$~|\$[1-9&`'+]|\blast_match\b/
+
   def self.with_bytes(source)
+    if source.match?(MATCH)
+      # « texte[/motif/] » écrit en Ruby ne peut pas donner ces résultats au jeu : le vrai « [] » est gardé,
+      # et seuls les accès dont le résultat est comparé à un nombre sont convertis.
+      return source.gsub(/(?<=[\w)\]"'])\[([^\[\],\n]+)\](?=[ \t]*(?:[=!]=|[<>]=?|>>|&)[ \t]*\d)/) { ".reboy_at(#{$1})" }
+    end
     # « ?a » était aussi un nombre
     source = source.gsub(/(\][ \t]*[!=]=[ \t]*\?(?:\\.|[^\s\\]))(?!\w)/) { "#{$1}.ord" }
     source = source.gsub(/^[ \t]*when[ \t]+\?.*$/) { |l| l.gsub(/([ \t,])(\?(?:\\.|[^\s\\]))(?=[\s,]|$)/) { "#{$1}#{$2}, #{$2}.ord" } }
@@ -142,10 +150,16 @@ module ReboyCompat
     return if !old || Object.const_defined?(:RGSS_VERSION)
     scripts.each do |s|
       source = with_bytes(s[3])
+      next if source == s[3]
       next unless errors(source).empty?
-      # « using » n'est permis que dans le programme principal, où le moteur ne lance pas les scripts
+      unless source.start_with?("using ")
+        s[3] = source
+        next
+      end
+      # « using » n'est permis que dans un programme principal, où le moteur ne lance pas les scripts.
+      # Chacun a le sien : la conversion ne déborde pas sur les suivants.
       s[4] = source
-      s[3] = "eval($RGSS_SCRIPTS[#{$RGSS_SCRIPTS.index { |x| x.equal?(s) }}][4], TOPLEVEL_BINDING.dup, __FILE__)"
+      s[3] = "RubyVM::InstructionSequence.compile($RGSS_SCRIPTS[#{$RGSS_SCRIPTS.index { |x| x.equal?(s) }}][4], __FILE__, __FILE__).eval"
     end
   end
 end
@@ -164,6 +178,8 @@ ENV["TMP"] ||= "."
 
 # Des jeux ajoutent à Ruby 1.8 ces méthodes, qui existent maintenant, avec un résultat devenu faux : elles sont gardées.
 class String
+  def reboy_at(i); i.is_a?(Integer) ? getbyte(i) : self[i]; end
+
   REBOY_KEPT = %i[getbyte setbyte bytesize].to_h { |m| [m, instance_method(m)] }.freeze
   private_constant :REBOY_KEPT
 
@@ -185,6 +201,7 @@ Bignum = Integer unless Object.const_defined?(:Bignum)
 end
 
 class Object
+  def reboy_at(i); self[i]; end
   %i[taint untaint trust untrust].each { |m| define_method(m) { self } unless method_defined?(m) }
   %i[tainted? untrusted?].each { |m| define_method(m) { false } unless method_defined?(m) }
   define_method(:=~) { |_| nil } unless method_defined?(:=~)

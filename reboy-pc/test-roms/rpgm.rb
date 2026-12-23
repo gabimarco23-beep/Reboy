@@ -14,6 +14,10 @@ def ruby_18?
   end
   return "GIF"[0] == 0x47 && "abc"[0] == ?a && "abc"[1, 1] == "b" && "é".bytesize == 2 && "é" !~ /[\x80-\x9f]/
 end
+#--- script suivant
+def mot(t)
+  return t[/<(\w+)>/] ? $~.pre_match + $1 : "" if t[0] == 0x61
+end
 def fond(n)
   case n
   when 0: return Color.new(230, 20, 20)
@@ -23,7 +27,7 @@ end
 saved = File.exist?("Save1.rxdata")
 s = Sprite.new
 s.bitmap = Bitmap.new(640, 480)
-s.bitmap.fill_rect(0, 0, 640, 480, fond(ruby_18? ? [1, nil].nitems - 1 : 2))
+s.bitmap.fill_rect(0, 0, 640, 480, fond(ruby_18? && mot("a<b>") == "ab" ? [1, nil].nitems - 1 : 2))
 s.bitmap.fill_rect(10, 10, 40, 40, Color.new(255, 255, 255)) if saved
 File.open("Save1.rxdata", "wb") { |f| Marshal.dump([1, 2, 3], f) }
 loop do

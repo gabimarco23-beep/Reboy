@@ -128,7 +128,12 @@ impl Input {
             self.stale = down.clone();
         }
         self.stale.retain(|k| down.contains(k));
-        let (mask, codes) = rpg_maker_keys(down.into_iter().filter(|k| !self.stale.contains(k)), shift, ctrl, controls, typing);
+        let (mut mask, codes) = rpg_maker_keys(down.into_iter().filter(|k| !self.stale.contains(k)), shift, ctrl, controls, typing);
+        for (stick, bit) in [("LeftThumb", GAME_Y), ("RightThumb", GAME_Z)] {
+            if self.is_down(stick) {
+                mask |= bit;
+            }
+        }
         (without_opposites(mask | self.pads(controls)), codes)
     }
 
@@ -160,6 +165,22 @@ impl Input {
     }
 }
 
+/// Boutons Y et Z de RPG Maker, que les consoles n'ont pas : clics des deux sticks pour le moteur.
+const GAME_Y: u32 = 1 << 14;
+const GAME_Z: u32 = 1 << 15;
+
+/// Touches de RPG Maker, celles que les jeux annoncent (« S : lancer une Ball »), tant que le joueur
+/// n'a pas changé leur rôle dans ReBoy. A, X, C et Z ont déjà une touche.
+fn original_key(k: Key, controls: &Controls) -> Option<u32> {
+    let (button, bit) = match k {
+        Key::S => (Button::X, GAME_Y),
+        Key::D => (Button::L, GAME_Z),
+        Key::Q => (Button::Y, Button::L.bit()),
+        _ => return None,
+    };
+    controls.keys.get(&button).is_some_and(|keys| keys.contains(&k)).then_some(bit)
+}
+
 fn rpg_maker_keys(down: impl Iterator<Item = Key>, shift: bool, ctrl: bool, controls: &Controls, typing: bool) -> (u32, Vec<u32>) {
     let mut mask = 0;
     let mut codes = vec![];
@@ -178,6 +199,10 @@ fn rpg_maker_keys(down: impl Iterator<Item = Key>, shift: bool, ctrl: bool, cont
                 }
             }
             Key::Enter | Key::Space => Some(Button::A),
+            _ if original_key(k, controls).is_some() => {
+                mask |= original_key(k, controls).unwrap_or(0);
+                continue;
+            }
             _ => controls.keys.iter().find(|(_, keys)| keys.contains(&k)).map(|(b, _)| *b),
         };
         match button {
@@ -187,11 +212,11 @@ fn rpg_maker_keys(down: impl Iterator<Item = Key>, shift: bool, ctrl: bool, cont
     }
     // Sur beaucoup de claviers les chiffres se tapent avec Maj : le jeu lirait « ! » au lieu de « 1 »
     let digit = codes.iter().any(|c| (48..58).contains(c));
-    // Gâchettes R2 et L2 : Maj et Ctrl du jeu
-    for (on, code, bit) in [(shift && !(typing && digit), 304, 13), (ctrl, 306, 12)] {
+    // Gâchettes R2 et L2 : Maj et Ctrl du jeu. Dans RPG Maker, Maj est aussi son bouton A (courir…).
+    for (on, code, bits) in [(shift && !(typing && digit), 304, 1 << 13 | Button::X.bit()), (ctrl, 306, 1 << 12)] {
         if on {
             codes.push(code);
-            mask |= if typing { 0 } else { 1 << bit };
+            mask |= if typing { 0 } else { bits };
         }
     }
     (mask, codes)
@@ -313,7 +338,14 @@ mod tests {
         let c = Controls::default();
         let keys = |k: &[Key], shift, typing| rpg_maker_keys(k.iter().copied(), shift, false, &c, typing);
         assert_eq!(keys(&[Key::Enter], false, false), (Button::A.bit(), vec![]));
-        assert_eq!(keys(&[Key::X, Key::F, Key::F5], true, false), (Button::A.bit() | 1 << 13, vec![102, 304]));
+        assert_eq!(keys(&[Key::X, Key::F, Key::F5], true, false), (Button::A.bit() | Button::X.bit() | 1 << 13, vec![102, 304]));
+        assert_eq!(keys(&[Key::S], false, false), (GAME_Y, vec![]));
+        assert_eq!(keys(&[Key::D, Key::Q, Key::A], false, false), (GAME_Z | Button::L.bit() | Button::Y.bit(), vec![]));
+        assert_eq!(keys(&[Key::S], false, true), (0, vec![115]));
+        let mut own = Controls::default();
+        own.keys.insert(Button::X, vec![Key::F]);
+        own.keys.insert(Button::R, vec![Key::S]);
+        assert_eq!(rpg_maker_keys([Key::S].into_iter(), false, false, &own, false), (Button::R.bit(), vec![]));
         assert_eq!(keys(&[Key::X], true, true), (0, vec![120, 304]));
         assert_eq!(keys(&[Key::Num1, Key::Enter], true, true), (Button::A.bit(), vec![49, 13]));
     }

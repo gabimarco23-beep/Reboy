@@ -37,6 +37,10 @@ fn main() -> std::process::ExitCode {
     if args.first().is_some_and(|a| a == "--check") {
         return check_cores();
     }
+    if args.first().is_some_and(|a| a == "--help" || a == "-h") {
+        println!("reboy [jeu]\nreboy --shot <jeu> <image.png> [images]\nreboy --tour <dossier> <images> <jeu>…\nreboy --check");
+        return 0.into();
+    }
     if let [flag, code] = &args[..] {
         if flag == "--sync-test" {
             return sync_test(code);

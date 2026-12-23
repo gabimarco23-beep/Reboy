@@ -21,15 +21,17 @@ fn cells(word: &str) -> Vec<(usize, usize)> {
         .collect()
 }
 
-pub fn paint(p: &Painter, rect: Rect, style: Background, image: Option<&egui::TextureHandle>, time: f64) {
+/// `image` : fond personnel, et vrai si c'est une image fixe.
+pub fn paint(p: &Painter, rect: Rect, style: Background, image: Option<(&egui::TextureHandle, bool)>, time: f64) {
     p.rect_filled(rect, 0.0, w::BLACK);
     match style {
         Background::Cubes => cubes(p, rect, time),
         Background::Grid => grid(p, rect, time),
         Background::Stars => stars(p, rect, time),
         Background::Image => {
-            if let Some(t) = image {
-                let zoom = 1.05 + (time / 6.0).sin() as f32 * 0.05;
+            if let Some((t, still)) = image {
+                // Zoom lent pour les images fixes ; un GIF ou une vidéo bouge déjà
+                let zoom = if still { 1.05 + (time / 6.0).sin() as f32 * 0.05 } else { 1.0 };
                 cover(p, rect, t, zoom);
             }
         }

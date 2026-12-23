@@ -12,6 +12,9 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
 
 const BASE: &str = "https://thumbnails.libretro.com";
+/// Le même catalogue sur GitHub, pour quand le site ne répond pas.
+const GITHUB_API: &str = "https://api.github.com/repos/libretro-thumbnails";
+const GITHUB_RAW: &str = "https://raw.githubusercontent.com/libretro-thumbnails";
 
 pub struct Covers {
     root: PathBuf,
@@ -109,7 +112,12 @@ fn find(root: &Path, game: &Game, online: bool, catalog: &mut Catalog) -> Option
     let stem = game.path.file_stem()?.to_string_lossy().into_owned();
     for system in systems(game) {
         let Some(name) = catalog.names(system).and_then(|l| best_match(&[&stem, &game.title], l)) else { continue };
-        if let Some(bytes) = download(&format!("{BASE}/{}/Named_Boxarts/{}.png", encode(system), encode(&name))) {
+        let urls = [
+            format!("{BASE}/{}/Named_Boxarts/{}.png", encode(system), encode(&name)),
+            format!("{GITHUB_RAW}/{}/master/Named_Boxarts/{}.png", repo(system), encode(&name)),
+        ];
+        // Une page d'erreur ou un lien n'est pas une image
+        if let Some(bytes) = urls.iter().filter_map(|u| download(u)).find(|b| image::load_from_memory(b).is_ok()) {
             write_atomic(&file, &bytes).ok()?;
             return load_image(&file, 384);
         }
@@ -149,7 +157,7 @@ impl Catalog {
                     return read();
                 }
                 let html = download(&format!("{BASE}/{}/Named_Boxarts/", encode(system)));
-                let names = html.map(|h| parse_index(&String::from_utf8_lossy(&h))).filter(|n| !n.is_empty());
+                let names = html.map(|h| parse_index(&String::from_utf8_lossy(&h))).filter(|n| !n.is_empty()).or_else(|| github_names(system));
                 match names {
                     Some(n) => {
                         let _ = write_atomic(&file, n.join("\n").as_bytes());
@@ -162,6 +170,23 @@ impl Catalog {
     }
 }
 
+fn repo(system: &str) -> String {
+    system.replace(' ', "_")
+}
+
+fn github_names(system: &str) -> Option<Vec<String>> {
+    let tree = |id: &str| -> Option<serde_json::Value> { serde_json::from_slice(&download(&format!("{GITHUB_API}/{}/git/trees/{id}", repo(system)))?).ok() };
+    let root = tree("master")?;
+    let folder = root["tree"].as_array()?.iter().find(|e| e["path"] == "Named_Boxarts")?["sha"].as_str()?;
+    Some(parse_tree(&tree(folder)?)).filter(|n| !n.is_empty())
+}
+
+/// Images d'un dossier GitHub, sans les liens vers une autre image (mode 120000).
+fn parse_tree(tree: &serde_json::Value) -> Vec<String> {
+    let files = tree["tree"].as_array().into_iter().flatten().filter(|e| e["mode"] != "120000");
+    files.filter_map(|e| Some(e["path"].as_str()?.strip_suffix(".png")?.to_string())).collect()
+}
+
 fn parse_index(html: &str) -> Vec<String> {
     html.split("href=\"")
         .skip(1)
@@ -172,7 +197,7 @@ fn parse_index(html: &str) -> Vec<String> {
 
 fn download(url: &str) -> Option<Vec<u8>> {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).user_agent("ReBoy").build().into();
-    let mut res = agent.get(url).call().ok()?;
+    let mut res = agent.get(url).call().inspect_err(|e| eprintln!("Jaquettes : {url} : {e}")).ok()?;
     let mut out = Vec::new();
     res.body_mut().as_reader().take(32 << 20).read_to_end(&mut out).ok()?;
     Some(out)
@@ -262,6 +287,27 @@ mod tests {
         let l = vec!["Pokemon - Version Blanche 2 (France) (NDSi Enhanced)".to_string(), "Pokemon - Version Platine (France)".to_string()];
         assert_eq!(best_match(&["6108 - Pokemon Version Blanche 2 (F) (frieNDS)"], &l).as_ref(), Some(&l[0]));
         assert_eq!(best_match(&["3784 - Pokemon - Version Platine (FR)(EXiMiUS)"], &l).as_ref(), Some(&l[1]));
+    }
+
+    #[test]
+    fn github_listing_skips_links() {
+        let t = serde_json::json!({"tree": [
+            {"path": "Pokemon - Version Platine (France).png", "mode": "100644"},
+            {"path": "Pokemon Version Platine (Europe).png", "mode": "120000"},
+            {"path": "README.md", "mode": "100644"},
+        ]});
+        assert_eq!(parse_tree(&t), ["Pokemon - Version Platine (France)"]);
+        assert_eq!(repo("Nintendo - Nintendo DS"), "Nintendo_-_Nintendo_DS");
+    }
+
+    /// Vrai téléchargement : `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn github_really_works() {
+        let names = github_names("Nintendo - Nintendo DS").expect("liste");
+        let name = best_match(&["3784 - Pokemon - Version Platine (FR)(EXiMiUS)"], &names).unwrap();
+        let img = download(&format!("{GITHUB_RAW}/{}/master/Named_Boxarts/{}.png", repo("Nintendo - Nintendo DS"), encode(&name))).expect("image");
+        assert!(image::load_from_memory(&img).is_ok(), "{name}");
     }
 
     #[test]

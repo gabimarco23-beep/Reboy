@@ -381,7 +381,7 @@ impl App {
         });
         ui.add_space(14.0);
         ui.horizontal_wrapped(|ui| {
-            let tabs = [(Tab::Games, "Jeux"), (Tab::Look, "Apparence"), (Tab::Profiles, "Profils"), (Tab::Controls, "Touches"), (Tab::Phone, "Téléphone"), (Tab::General, "Général")]
+            let tabs = [(Tab::Games, "Jeux"), (Tab::Look, "Fonds et apparence"), (Tab::Profiles, "Profils"), (Tab::Controls, "Touches"), (Tab::Phone, "Téléphone"), (Tab::General, "Général")]
                 .into_iter()
                 .chain(Platform::ALL.map(|p| (Tab::Console(p), p.name())));
             for (t, name) in tabs {

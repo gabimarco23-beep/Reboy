@@ -498,7 +498,7 @@ impl App {
         let pad = self.sync.pad().connected();
         ui.label(RichText::new(match &pad {
             Some(n) => format!("{n} sert de manette en ce moment."),
-            None => "Pour jouer avec le téléphone comme manette, ouvre « Mode ReboyRemote » dans ReBoy sur le téléphone.".into(),
+            None => "Pour jouer aux jeux de ce PC sur le téléphone, avec l'image et le son, ou l'utiliser comme manette, ouvre « Mode ReboyRemote » dans ReBoy sur le téléphone.".into(),
         }).small().color(MUTED));
         ui.add_space(16.0);
         if w::toggle(ui, "Recevoir les jeux de mon téléphone", &mut self.settings.receive_cast) {

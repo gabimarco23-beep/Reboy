@@ -17,17 +17,31 @@ env:
   MKXPZ_REPO: white-axe/mkxp-z
   MKXPZ_REF: 4ab4c18d2db432a1e35ed2b3fc487d5d4537c5a7
   RELEASE_TAG: moteur-mkxp-z-pc
+  # Compilation de cette révision où reprendre la partie commune (longue). Si elle n'est plus là, elle est refaite.
+  SANDBOX_RUN: '51234667624'
 
 jobs:
   sandbox:
     name: Partie commune (Ruby en WebAssembly)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
           repository: ${{ env.MKXPZ_REPO }}
           ref: ${{ env.MKXPZ_REF }}
+      - name: Reprendre celle déjà compilée
+        id: reprise
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh run download "$SANDBOX_RUN" --repo "$GITHUB_REPOSITORY" --name sandbox --dir build-sandbox; then
+            echo "faite=oui" >> "$GITHUB_OUTPUT"
+          fi
       - name: Outils
+        if: steps.reprise.outputs.faite != 'oui'
         run: |
           sudo apt-get update
           sudo apt-get install -y binaryen cmake diffutils git make meson ruby universal-ctags gcc g++ curl
@@ -35,6 +49,7 @@ jobs:
           curl --retry 5 -fL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/wasi-sdk-30.0-x86_64-linux.tar.gz |
             tar -xz -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
       - name: Compiler
+        if: steps.reprise.outputs.faite != 'oui'
         run: |
           meson setup --prefix "$PWD/build-sandbox" --buildtype release -Dlibretro=true -Dsandbox_only=true -Dwasi_sdk_path="$RUNNER_TEMP/wasi-sdk" build
           ninja -C build
@@ -94,7 +109,8 @@ jobs:
           curl --retry 5 -fLo /tmp/forge.sh https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh
           bash /tmp/forge.sh -b -p /root/forge
           /root/forge/bin/conda install -y cmake git meson ninja gcc gxx
-          export PATH="$PATH:/root/forge/bin"
+          # Devant : l'image contient aussi un meson trop ancien
+          export PATH="/root/forge/bin:$PATH"
           T=x86_64-w64-mingw32.static
           printf '%s\n' '[binaries]' "c = '/root/forge/bin/gcc'" "cpp = '/root/forge/bin/g++'" > /root/native.toml
           printf '%s\n' '[binaries]' "c = '$T-gcc'" "cpp = '$T-g++'" "windres = '$T-windres'" "ar = '$T-ar'" "strip = '$T-strip'" "cmake = '/root/forge/bin/cmake'" \

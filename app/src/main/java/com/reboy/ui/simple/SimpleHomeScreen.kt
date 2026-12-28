@@ -243,7 +243,7 @@ fun SimpleHomeScreen(
                 }
 
                 if (list.isEmpty()) {
-                    val targets = filter?.let { listOf(it) } ?: Platform.entries.filter { p -> games.none { it.platform == p } }
+                    val targets = filter?.let { listOf(it) } ?: Platform.onPhone.filter { p -> games.none { it.platform == p } }
                     targets.forEach { p ->
                         item(key = "empty_${p.id}", span = { GridItemSpan(maxLineSpan) }) { EmptyCategory(p, onAdd = { addFolder(p) }) }
                     }
@@ -418,7 +418,7 @@ private fun ContinueCard(game: Game, onPlay: () -> Unit, onLongClick: () -> Unit
 /** Onglets TOUT / GBA / GBC / NDS avec un repère blanc qui glisse sous l'onglet choisi. */
 @Composable
 private fun ConsoleTabs(filter: Platform?, onSelect: (Platform?) -> Unit, onAdd: (() -> Unit)?) {
-    val options = listOf<Platform?>(null) + Platform.entries
+    val options = listOf<Platform?>(null) + Platform.onPhone
     val density = LocalDensity.current
     val positions = remember { mutableStateOf(mapOf<Int, Pair<Dp, Dp>>()) }
     val index = options.indexOf(filter)

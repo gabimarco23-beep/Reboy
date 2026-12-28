@@ -18,6 +18,16 @@ impl Game {
             return Some(Game { path: path.to_path_buf(), title: pretty_title(&format!("{dir}.dir")), platform: Platform::Rpgm });
         }
         let platform = Platform::from_extension(path.extension()?.to_str()?)?;
+        if let Some(dir) = wii_u_folder(path) {
+            let meta = std::fs::read_to_string(dir.join("meta/meta.xml")).unwrap_or_default();
+            // Mises à jour (0005000E) et DLC (0005000C) : des dossiers de même forme, mais pas des jeux
+            if xml(&meta, "title_id").is_some_and(|id| ["0005000e", "0005000c"].iter().any(|t| id.to_ascii_lowercase().starts_with(t))) {
+                return None;
+            }
+            let title = ["longname_fr", "longname_en"].iter().find_map(|n| xml(&meta, n));
+            let title = title.or_else(|| Some(pretty_title(&format!("{}.dir", dir.file_name()?.to_string_lossy()))))?;
+            return Some(Game { path: path.to_path_buf(), title, platform });
+        }
         if platform == Platform::N3ds && is_3d_model(path) {
             return None;
         }
@@ -34,6 +44,26 @@ impl Game {
     pub fn key(&self) -> String {
         self.path.to_string_lossy().into_owned()
     }
+}
+
+/// Dossier d'un jeu Wii U, d'après son programme : `Jeu/code/programme.rpx`, avec `Jeu/content` ou `Jeu/meta`.
+/// Un `.rpx` seul est un petit programme indépendant (homebrew).
+fn wii_u_folder(rpx: &Path) -> Option<&Path> {
+    if !rpx.extension()?.eq_ignore_ascii_case("rpx") {
+        return None;
+    }
+    let code = rpx.parent().filter(|d| d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("code")))?;
+    code.parent().filter(|d| d.join("meta").is_dir() || d.join("content").is_dir())
+}
+
+/// Texte d'une balise simple, sur une seule ligne ; `None` si elle est vide.
+fn xml(text: &str, tag: &str) -> Option<String> {
+    let rest = &text[text.find(&format!("<{tag} ")).or_else(|| text.find(&format!("<{tag}>")))?..];
+    let (_, rest) = rest.split_once('>')?;
+    let (value, _) = rest.split_once("</")?;
+    let value = [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&amp;", "&")].iter().fold(value.to_string(), |v, (a, b)| v.replace(a, b));
+    let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!value.is_empty()).then_some(value)
 }
 
 /// `Game.ini` d'un jeu RPG Maker XP, VX ou VX Ace : d'autres programmes ont un fichier du même nom.
@@ -112,7 +142,13 @@ fn walk(dir: &Path, depth: u32, out: &mut Vec<Game>) {
         out.extend(Game::from_path(&ini));
         return;
     }
+    // Jeu Wii U : son programme suffit, `content` a des milliers de fichiers
+    let named = |n: &str| entries.iter().any(|e| e.file_name().eq_ignore_ascii_case(n) && e.path().is_dir());
+    let wii_u = named("code") && (named("content") || named("meta"));
     for e in entries {
+        if wii_u && !e.file_name().eq_ignore_ascii_case("code") {
+            continue;
+        }
         let path = e.path();
         let is_dir = match e.file_type() {
             Ok(t) if t.is_symlink() => path.is_dir(),
@@ -164,6 +200,31 @@ mod tests {
         assert_eq!(games.len(), 1);
         assert_eq!((games[0].platform, games[0].title.as_str()), (Platform::Rpgm, "Pokémon Z V2.12 - Français"));
         assert!(games[0].path.ends_with("Game.ini"));
+    }
+
+    #[test]
+    fn wii_u_games() {
+        let dir = std::env::temp_dir().join(format!("reboy-wiiu-{}", std::process::id()));
+        let meta = |id: &str, name: &str| format!("<?xml version=\"1.0\"?><menu><title_id type=\"hexBinary\" length=\"8\">{id}</title_id><longname_fr type=\"string\"></longname_fr><longname_en type=\"string\">{name}</longname_en></menu>");
+        for (f, text) in [
+            ("Kart/code/Turbo.rpx", "x".into()),
+            ("Kart/content/x.gba", "x".into()),
+            ("Kart/meta/meta.xml", meta("0005000010101A00", "Tom &amp; Kart\n8")),
+            ("Kart (update)/code/Turbo.rpx", "x".into()),
+            ("Kart (update)/meta/meta.xml", meta("0005000E10101A00", "Tom &amp; Kart")),
+            ("Zelda [EUR]/code/U-King.rpx", "x".into()),
+            ("Zelda [EUR]/content/a", "x".into()),
+            ("Splat (EUR) (v64).wua", "x".into()),
+            ("petit.rpx", "x".into()),
+        ] {
+            let f = dir.join(f);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, text).unwrap();
+        }
+        let games = scan(std::slice::from_ref(&dir), &[]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(games.iter().all(|g| g.platform == Platform::WiiU));
+        assert_eq!(games.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(), ["petit", "Splat", "Tom & Kart 8", "Zelda"]);
     }
 
     #[test]

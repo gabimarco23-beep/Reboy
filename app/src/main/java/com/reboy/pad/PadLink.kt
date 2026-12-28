@@ -9,7 +9,7 @@ import kotlin.math.roundToInt
 
 /** Ce que le PC affiche en ce moment. */
 data class PadStatus(
-    /** « gba », « gbc », « nds », « rpgm », « 3ds », ou null hors d'un jeu. */
+    /** « gba », « gbc », « nds », « rpgm », « 3ds », « wiiu », ou null hors d'un jeu. */
     val platform: String? = null,
     val menuOpen: Boolean = false,
     val fastForward: Boolean = false,
@@ -18,12 +18,14 @@ data class PadStatus(
     val canPlayHere: Boolean = false,
     /** Ce PC comprend les sticks et le texte. */
     val fullControls: Boolean = false,
+    /** Le jeu attend un texte : c'est le moment de montrer le clavier. */
+    val wantsText: Boolean = false,
 )
 
 /** Image reçue du PC, une couleur ARGB par pixel. */
 class PadScreen(val width: Int, val height: Int, val pixels: IntArray, val view: View = View.BOTTOM) {
     enum class View {
-        /** Écran du bas de la NDS ou de la 3DS. */
+        /** Écran du bas de la NDS ou de la 3DS, ou celui du GamePad de la Wii U. */
         BOTTOM,
         /** Tout l'écran du jeu. */
         GAME,
@@ -122,6 +124,9 @@ class PadLink(
 
     fun toggleFastForward() { outbox += byteArrayOf(COMMAND, 2) }
 
+    /** Wii U : passe de la télé au GamePad, ou l'inverse. */
+    fun switchScreen() { if (fullControls) outbox += byteArrayOf(COMMAND, 3) }
+
     /** Demande tout le jeu ici (vrai), ou seulement l'écran du bas (NDS, 3DS). Sans effet sur un PC pas à jour. */
     @Synchronized
     fun playHere(on: Boolean) {
@@ -153,12 +158,13 @@ class PadLink(
         when (m.firstOrNull()) {
             STATUS -> {
                 val s = PadStatus(
-                    platform = listOf(null, "gba", "gbc", "nds", "rpgm", "3ds").getOrNull(m[1].toInt()),
+                    platform = listOf(null, "gba", "gbc", "nds", "rpgm", "3ds", "wiiu").getOrNull(m[1].toInt()),
                     menuOpen = m[2].toInt() and 1 != 0,
                     fastForward = m[2].toInt() and 2 != 0,
                     title = String(m, 3, m.size - 3, Charsets.UTF_8),
                     canPlayHere = m[2].toInt() and 4 != 0,
                     fullControls = m[2].toInt() and 8 != 0,
+                    wantsText = m[2].toInt() and 16 != 0,
                 )
                 able = s.canPlayHere
                 fullControls = s.fullControls

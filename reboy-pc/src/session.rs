@@ -9,7 +9,7 @@ use crate::pad::{Hub, Shot, View};
 use crate::platform::Platform;
 use crate::rpgm;
 use crate::saves::{self, SavePaths};
-use crate::settings::{ConsoleSettings, Settings};
+use crate::settings::{ConsoleSettings, Settings, WiiUScreen};
 use crate::video::{self, Part, Renderer};
 use eframe::glow;
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 pub const SLOTS: usize = 10;
 /// Taille maximale d'une sauvegarde rapide de RPG Maker, en Mio. Pokémon Z en demande déjà 175 au début du jeu.
 const STATE_MIB: usize = 512;
+/// Version d'OpenGL dont Cemu a besoin.
+const CEMU_GL: (u32, u32) = (4, 5);
 
 pub enum Command {
     SaveState(usize),
@@ -48,6 +50,8 @@ pub struct Session {
     saved_ram: Vec<u8>,
     ram_checked: Instant,
     clock: Clock,
+    /// Voir show_screen.
+    screen: Option<WiiUScreen>,
 }
 
 /// Combien d'images calculer à chaque rafraîchissement de l'écran.
@@ -115,7 +119,8 @@ fn n3ds_on_gpu() -> bool {
 }
 
 /// Réglages de ReBoy traduits en options des moteurs.
-fn core_options(p: Platform, settings: &Settings) -> Vec<Rule> {
+/// `screen` : ce que montre l'image sur Wii U ; le réglage du joueur si `None`.
+fn core_options(p: Platform, settings: &Settings, screen: Option<WiiUScreen>) -> Vec<Rule> {
     let s = settings.console(p);
     match p {
         Platform::Gba | Platform::Gbc => {
@@ -153,6 +158,18 @@ fn core_options(p: Platform, settings: &Settings) -> Vec<Rule> {
                 rule("sysfile_mode", &["builtin", "built-in", "built_in"]),
                 rule("use_external_bios", &["disabled"]),
                 rule("jit_enable", &["enabled"]),
+            ]
+        }
+        Platform::WiiU => {
+            vec![
+                // ReBoy dessine en OpenGL
+                rule("cemu_gpu_api", &["OpenGL"]),
+                rule("cemu_console_language", &["French"]),
+                rule("cemu_internal_resolution", &[["native", "2x", "3x"][s.resolution.clamp(1, 3) as usize - 1]]),
+                // ReBoy change d'écran lui-même (voir App::wii_u_screen)
+                rule("cemu_number_of_screen_layouts", &["1"]),
+                rule("cemu_screen_layout1", &[screen.unwrap_or(s.wiiu_screen).option()]),
+                rule("cemu_drc_position", &[if s.swap_screens && screen.is_none() { "swapped" } else { "normal" }]),
             ]
         }
         Platform::N3ds => {
@@ -215,6 +232,10 @@ impl Session {
     pub fn start(root: &Path, game: &Game, settings: &Settings) -> Result<Session, String> {
         let core_path = find_core(game.platform)
             .ok_or_else(|| format!("Le moteur {} est introuvable. Réinstalle ReBoy avec son dossier « cores ».", game.platform.name()))?;
+        if game.platform == Platform::WiiU && !libretro::has_gl(CEMU_GL) {
+            let (major, minor) = libretro::gl_version();
+            return Err(format!("La Wii U demande une carte graphique avec OpenGL 4.5, et celle-ci s'arrête à {major}.{minor}. Si elle est récente, mets son pilote à jour."));
+        }
         let paths = SavePaths::new(root, game, &settings.profile);
         // Une sauvegarde présente mais illisible ne doit surtout pas être remplacée par une vide.
         let sav = paths.sav();
@@ -223,11 +244,10 @@ impl Session {
 
         // DeSmuME (secours sous Linux) range ses propres fichiers et plante en voulant importer notre .sav
         let desmume = core_path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("desmume"));
-        let folder = game.platform == Platform::Rpgm;
         let n3ds = game.platform == Platform::N3ds;
         let core_saves = match () {
             _ if desmume => paths.save_dir.join("desmume"),
-            _ if folder => paths.game_dir(),
+            _ if matches!(game.platform, Platform::Rpgm | Platform::WiiU) => paths.game_dir(),
             _ => paths.save_dir.clone(),
         };
         let system_dir = root.join("system").join(game.platform.id());
@@ -245,8 +265,9 @@ impl Session {
             system_dir: &system_dir,
             save_dir: &core_saves,
             cache_dir: &root.join("cache"),
-            options: &core_options(game.platform, settings),
-            in_place: folder || n3ds,
+            options: &core_options(game.platform, settings, None),
+            in_place: game.platform.in_place(),
+            cemu: game.platform == Platform::WiiU,
         })
         .map_err(|e| if n3ds { n3ds::explain(e) } else { e })?;
         let mut saved_ram = Vec::new();
@@ -275,12 +296,26 @@ impl Session {
             saved_ram,
             ram_checked: Instant::now(),
             clock: Clock::new(),
+            screen: None,
         })
     }
 
     pub fn apply(&mut self, settings: &Settings) {
         self.audio.volume = settings.gain();
-        libretro::apply_options(&core_options(self.game.platform, settings));
+        libretro::apply_options(&core_options(self.game.platform, settings, self.screen));
+    }
+
+    /// Wii U : écran à montrer à la place de celui des réglages.
+    pub fn show_screen(&mut self, screen: Option<WiiUScreen>, settings: &Settings) {
+        if self.screen != screen {
+            self.screen = screen;
+            self.apply(settings);
+        }
+    }
+
+    /// Le téléphone montre l'écran du GamePad, la fenêtre celui de la télé.
+    pub fn split(&self) -> bool {
+        self.screen == Some(WiiUScreen::Vertical)
     }
 
     /// Avance le jeu et dessine. Le contexte OpenGL de la fenêtre doit être actif.
@@ -298,8 +333,15 @@ impl Session {
             let view = match on_phone {
                 Some(_) if self.paused => None,
                 Some(_) => Some(View::Game),
-                None => p.dual_screen().then_some(View::Bottom),
+                None => (p.dual_screen() || self.split()).then_some(View::Bottom),
             };
+            if view == Some(View::Bottom) && self.split() {
+                if let Some((width, height, pixels)) = r.read_game_pad(gl, &f, video::TV_PART, video::GAME_PAD) {
+                    hub.show(Shot { view: View::Bottom, width, height, pixels });
+                }
+                r.draw(gl, &f, parts, console.filter, screen);
+                return;
+            }
             if let Some((view, (width, height, pixels))) = view.and_then(|v| Some((v, r.read_for_phone(gl, &f, p, v == View::Game, scale)?))) {
                 hub.show(Shot { view, width, height, pixels });
             }
@@ -344,7 +386,10 @@ impl Session {
             self.clock.last = None;
             0
         } else {
-            self.clock.steps(Instant::now(), self.core.av().timing.fps) * self.fast_forward.max(1)
+            let due = self.clock.steps(Instant::now(), self.core.av().timing.fps);
+            // Cemu attend lui-même chaque image : rattraper un retard ne ferait que l'aggraver
+            let due = if self.game.platform == Platform::WiiU { due.min(1) } else { due };
+            due * self.fast_forward.max(1)
         };
         // Tout premier jeu 3DS : la console vient de créer ses réglages. On y met le nom, et le jeu recommence
         if let Some((root, name)) = self.name_later.take_if(|_| self.frames > 0) {

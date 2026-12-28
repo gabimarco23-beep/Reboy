@@ -94,4 +94,16 @@ for n in 1 4; do
   test -s "$out/suite-$n/7.png"
   for i in 8 9 11; do expect "suite-$n/$i" 50 25 r; expect "suite-$n/$i" 50 75 g; done
 done
+# Wii U : télé rouge avec un carré blanc, GamePad vert. Le deuxième lancement vérifie aussi que le premier s'est bien fermé.
+"$here/test-roms/wiiu.sh" "$tmp/roms"
+wiiu() { # écran
+  echo "{\"consoles\":{\"wiiu\":{\"filter\":\"Smooth\",\"resolution\":1,\"wiiu_screen\":\"$1\"}}}" >"$REBOY_HOME/settings.json"
+}
+wiiu Tv
+shot wiiu "Test Wii U.rpx" 200
+expect wiiu 50 50 r
+test -d "$REBOY_HOME/saves/wiiu/Joueur 1/Cemu/mlc01"
+wiiu GamePad
+shot wiiu-gamepad "Test Wii U.rpx" 200
+expect wiiu-gamepad 50 50 g
 echo "Tout est bon."

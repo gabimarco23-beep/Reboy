@@ -34,6 +34,8 @@ const SOUND: u8 = 4;
 const CAN_PLAY_ON_PHONE: u8 = 4;
 /// Ce PC comprend STICKS et TEXT ; un plus ancien coupe la liaison en les recevant.
 const STICKS_AND_TEXT: u8 = 8;
+/// Le jeu attend un texte : le téléphone montre son clavier.
+const WANTS_TEXT: u8 = 16;
 // Drapeaux de SCREEN ; sans GAME ni WINDOW, c'est l'écran du bas
 const DELTA: u8 = 1;
 const GAME: u8 = 2;
@@ -57,6 +59,8 @@ const SLOW_FOR: Duration = Duration::from_secs(15);
 pub enum Command {
     Menu,
     Turbo,
+    /// Wii U : passer de la télé au GamePad, ou l'inverse.
+    Screen,
 }
 
 /// Ce que le PC affiche, pour que le téléphone montre la bonne manette.
@@ -65,6 +69,8 @@ pub struct Status {
     pub platform: Option<Platform>,
     pub menu: bool,
     pub turbo: bool,
+    /// Le jeu attend un texte.
+    pub typing: bool,
     pub title: String,
 }
 
@@ -278,6 +284,7 @@ impl Hub {
                 }
                 [COMMAND, 1] => st.commands.push(Command::Menu),
                 [COMMAND, 2] => st.commands.push(Command::Turbo),
+                [COMMAND, 3] => st.commands.push(Command::Screen),
                 [PING, a, b, c, d] => {
                     st.pongs.push([a, b, c, d]);
                     drop(st);
@@ -327,8 +334,9 @@ impl Hub {
                     Some(Platform::Nds) => 3,
                     Some(Platform::Rpgm) => 4,
                     Some(Platform::N3ds) => 5,
+                    Some(Platform::WiiU) => 6,
                 };
-                tx.send(&[&[STATUS, platform, s.menu as u8 | (s.turbo as u8) << 1 | CAN_PLAY_ON_PHONE | STICKS_AND_TEXT][..], s.title.as_bytes()].concat())?;
+                tx.send(&[&[STATUS, platform, s.menu as u8 | (s.turbo as u8) << 1 | CAN_PLAY_ON_PHONE | STICKS_AND_TEXT | s.typing as u8 * WANTS_TEXT][..], s.title.as_bytes()].concat())?;
             }
             if !sound.is_empty() {
                 tx.send(&std::iter::once(SOUND).chain(sound.iter().flat_map(|s| s.to_le_bytes())).collect::<Vec<u8>>())?;
@@ -372,7 +380,9 @@ impl Encoder {
         };
         let now = Instant::now();
         let mut out = None;
-        if s.view == View::Bottom || same || !(slow || self.jpeg_until.is_some_and(|t| t > now)) {
+        // L'écran d'une NDS reste petit ; celui du GamePad de la Wii U est trop lourd pour partir toujours sans perte
+        let light = same || (s.view == View::Bottom && s.width <= 512);
+        if light || !(slow || self.jpeg_until.is_some_and(|t| t > now)) {
             let old = old.as_ref().filter(|o| o.4).map(|o| &o.3);
             let mut z = ZlibEncoder::new(header(old.is_some() as u8 * DELTA), Compression::fast());
             let done = match old {
@@ -381,7 +391,7 @@ impl Encoder {
             };
             done.expect("écriture en mémoire");
             let m = z.finish().expect("écriture en mémoire");
-            if s.view == View::Bottom || same || m.len() <= HEAVY {
+            if light || m.len() <= HEAVY {
                 out = Some(m);
             } else {
                 self.jpeg_until = Some(now + JPEG_FOR);

@@ -119,7 +119,7 @@ class LibraryRepository(context: Context, scope: CoroutineScope) {
         _scanning.value = true
         try {
             val result = withContext(Dispatchers.IO) {
-                Platform.entries.flatMap { platform ->
+                Platform.onPhone.flatMap { platform ->
                     folders(platform).first().flatMap { scanFolder(Uri.parse(it), platform) }
                 }.distinctBy { it.uri.toString() }
             }

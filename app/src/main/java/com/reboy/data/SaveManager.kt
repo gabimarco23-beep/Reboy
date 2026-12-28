@@ -105,7 +105,7 @@ class SaveManager(context: Context) {
     /** Crée l'arborescence pour qu'elle soit déjà visible dans l'appli Fichiers. */
     fun ensureFolders() {
         inboxDir
-        Platform.entries.forEach { p ->
+        Platform.onPhone.forEach { p ->
             File(root, "saves/${p.id}").mkdirs()
             File(root, "states/${p.id}").mkdirs()
         }

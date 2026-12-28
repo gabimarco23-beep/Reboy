@@ -93,6 +93,7 @@ class CoverFetcher(context: Context, private val library: LibraryRepository, pri
         Platform.GBA -> listOf("Nintendo - Game Boy Advance")
         Platform.NDS -> listOf("Nintendo - Nintendo DS")
         Platform.N3DS -> listOf("Nintendo - Nintendo 3DS")
+        Platform.WIIU -> emptyList() // ses jeux sont sur le PC
         Platform.RPGM -> emptyList() // fan games : pas de catalogue de jaquettes, le joueur en choisit une
         Platform.GBC -> if (game.fileName.endsWith(".gb", ignoreCase = true)) {
             listOf("Nintendo - Game Boy", "Nintendo - Game Boy Color")

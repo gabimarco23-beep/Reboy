@@ -6,7 +6,9 @@ import android.view.KeyEvent
 enum class EmuButton {
     UP, DOWN, LEFT, RIGHT, A, B, X, Y, L, R, START, SELECT,
     // Toujours à la fin : la place d'un bouton est son numéro dans ReBoy Remote
-    ZL, ZR;
+    ZL, ZR,
+    // Clic des sticks (Wii U)
+    L3, R3;
 
     val defaultKeyCode: Int
         get() = when (this) {
@@ -26,6 +28,8 @@ enum class EmuButton {
             SELECT -> KeyEvent.KEYCODE_BUTTON_SELECT
             ZL -> KeyEvent.KEYCODE_BUTTON_L2
             ZR -> KeyEvent.KEYCODE_BUTTON_R2
+            L3 -> KeyEvent.KEYCODE_BUTTON_THUMBL
+            R3 -> KeyEvent.KEYCODE_BUTTON_THUMBR
         }
 }
 
@@ -82,12 +86,25 @@ enum class Platform(
         ),
         // RPG Maker XP : 640 × 480 (VX / VX Ace : 544 × 416, centré dans la même image)
         frameWidth = 640, frameHeight = 480, plannedEngine = "mkxp-z",
+    ),
+
+    /** Seulement sur ReBoy PC : le téléphone en est la manette, avec l'écran tactile du GamePad (mode ReboyRemote). */
+    WIIU(
+        id = "wiiu", displayName = "Wii U", extensions = emptySet(),
+        buttons = DPAD + listOf(
+            EmuButton.A, EmuButton.B, EmuButton.X, EmuButton.Y,
+            EmuButton.L, EmuButton.R, EmuButton.ZL, EmuButton.ZR, EmuButton.L3, EmuButton.R3, EmuButton.START, EmuButton.SELECT,
+        ),
+        frameWidth = 1280, frameHeight = 720, plannedEngine = "Cemu",
     );
 
     val isDualScreen: Boolean get() = this == NDS || this == N3DS
 
     companion object {
         const val RPGM_MARKER = "Game.ini"
+
+        /** Les consoles dont les jeux tournent sur le téléphone. */
+        val onPhone: List<Platform> = entries - WIIU
 
         fun fromId(id: String?): Platform? = entries.firstOrNull { it.id == id }
 

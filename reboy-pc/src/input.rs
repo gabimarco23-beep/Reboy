@@ -105,14 +105,19 @@ impl Input {
     /// flèches) déplace aussi ce stick tant qu'il est au repos : beaucoup de jeux ne marchent qu'avec lui.
     pub fn n3ds(&self, ctx: &egui::Context, controls: &Controls, phone: [i8; 4]) -> (u32, [i16; 4]) {
         let mask = without_opposites(keyboard(ctx, controls) | self.pads(controls, false));
+        (mask & Button::N3DS, self.both_sticks(phone, mask, [Button::Left, Button::Right, Button::Up, Button::Down]))
+    }
+
+    /// Sticks gauche et droit : manettes, téléphone, et clavier (`left` : gauche, droite, haut, bas du stick gauche).
+    fn both_sticks(&self, phone: [i8; 4], mask: u32, left: [Button; 4]) -> [i16; 4] {
         let stick = |x: Axis, y: Axis| {
             let all = self.gilrs.iter().flat_map(|g| g.gamepads().map(|(_, p)| (p.value(x), -p.value(y))));
             all.fold((0.0, 0.0), |a: (f32, f32), b| if b.0.hypot(b.1) > a.0.hypot(a.1) { b } else { a })
         };
         let [lx, ly, rx, ry] = phone.map(|v| v as f32 / 127.0);
-        let left = circle_pad(stick(Axis::LeftStickX, Axis::LeftStickY), (lx, ly), cross(mask, [Button::Left, Button::Right, Button::Up, Button::Down]));
+        let left = circle_pad(stick(Axis::LeftStickX, Axis::LeftStickY), (lx, ly), cross(mask, left));
         let right = circle_pad(stick(Axis::RightStickX, Axis::RightStickY), (rx, ry), cross(mask, [Button::CLeft, Button::CRight, Button::CUp, Button::CDown]));
-        (mask & Button::N3DS, [left[0], left[1], right[0], right[1]])
+        [left[0], left[1], right[0], right[1]]
     }
 
     /// Manettes et téléphone, sans le clavier.
@@ -150,6 +155,20 @@ impl Input {
         (without_opposites(mask | self.pads(controls, true) & Button::COMMON), codes)
     }
 
+    /// Wii U : boutons (numéros libretro) et sticks. Quand le jeu attend du texte (`typing`), le clavier
+    /// n'est plus une manette.
+    pub fn wii_u(&mut self, ctx: &egui::Context, controls: &Controls, phone: [i8; 4], typing: bool) -> (u32, [i16; 4]) {
+        let down = ctx.input(|i| i.keys_down.iter().copied().collect::<Vec<Key>>());
+        if typing != self.typing {
+            self.typing = typing;
+            self.stale = down.clone();
+        }
+        self.stale.retain(|k| down.contains(k));
+        let keys = if typing { 0 } else { wii_u_keys(&down, &self.stale, controls) };
+        let mask = without_opposites(keys | self.pads(controls, false));
+        (mask & 0xffff, self.both_sticks(phone, mask, [Button::LeftLeft, Button::LeftRight, Button::LeftUp, Button::LeftDown]))
+    }
+
     /// Ouvre le menu en jeu : bouton central, ou Select + Start.
     pub fn menu_pressed(&self) -> bool {
         self.was_pressed("Mode")
@@ -176,6 +195,11 @@ impl Input {
         }
         out
     }
+}
+
+fn wii_u_keys(down: &[Key], stale: &[Key], controls: &Controls) -> u32 {
+    let held = |k: &Key| down.contains(k) && !stale.contains(k);
+    controls.keys.iter().filter(|(_, keys)| keys.iter().any(held)).fold(0, |m, (b, _)| m | b.bit())
 }
 
 /// Boutons Y et Z de RPG Maker, que les consoles n'ont pas : clics des deux sticks pour le moteur.
@@ -442,6 +466,18 @@ mod tests {
     }
 
     #[test]
+    fn wii_u_keyboard() {
+        let c = Controls::wii_u();
+        // Chaque bouton du GamePad a sa touche, et aucune ne sert deux fois
+        assert!(Button::WII_U.iter().all(|b| c.keys.get(b).is_some_and(|k| !k.is_empty())));
+        let all: Vec<Key> = c.keys.values().flatten().copied().collect();
+        assert!(all.iter().all(|k| all.iter().filter(|x| *x == k).count() == 1));
+        let m = wii_u_keys(&[Key::X, Key::ArrowUp, Key::E, Key::J], &[], &c);
+        assert_eq!(m, Button::A.bit() | Button::LeftUp.bit() | Button::Zl.bit() | Button::CLeft.bit());
+        assert_eq!(wii_u_keys(&[Key::Enter], &[Key::Enter], &c), 0, "la touche qui a validé le texte n'est pas un bouton");
+    }
+
+    #[test]
     fn phone_text() {
         let short: Vec<String> = typed_events("Léa\u{8}\n").iter().map(|e| match e {
             egui::Event::Text(t) => t.clone(),
@@ -469,7 +505,7 @@ mod tests {
     #[test]
     fn default_pad_names_exist() {
         let names: Vec<String> = PADS.iter().map(|b| format!("{b:?}")).collect();
-        for n in Controls::default().pad.values() {
+        for n in Controls::default().pad.values().chain(Controls::wii_u().pad.values()) {
             assert!(names.contains(n), "{n}");
         }
     }

@@ -1,6 +1,7 @@
 //! Fenêtre de ReBoy : paramètres, jeu et menu en jeu. L'accueil est dans `home`.
 
 mod home;
+mod keys;
 
 use crate::audio::Audio;
 use crate::cast::Cast;
@@ -13,7 +14,7 @@ use crate::pad;
 use crate::platform::{Button, Platform};
 use crate::saves::SavePaths;
 use crate::session::{self, Command, Session, SLOTS};
-use crate::settings::{Filter, NdsLayout, Scale, Settings, TextureFilter, N3DS_LANGUAGES, N3DS_REGIONS};
+use crate::settings::{Filter, NdsLayout, Scale, Settings, TextureFilter, WiiUScreen, N3DS_LANGUAGES, N3DS_REGIONS};
 use crate::sync::{Event, SaveSync};
 use crate::ui::{self as w, BLACK, LINE, MUTED, SURFACE, SURFACE_HIGH, WHITE};
 use crate::video::{self, Part, Renderer};
@@ -121,6 +122,10 @@ pub struct App {
     typed: std::collections::VecDeque<char>,
     typed_at: Option<Instant>,
     waiting: Option<Waiting>,
+    /// L'écran « Touches » montre celles de la Wii U.
+    wii_u_controls: bool,
+    /// Wii U : l'autre écran que celui des réglages (GamePad au lieu de la télé, ou l'inverse).
+    other_screen: bool,
     toasts: Vec<(String, Instant)>,
     error: Option<String>,
     started: Instant,
@@ -196,6 +201,8 @@ impl App {
             typed: Default::default(),
             typed_at: None,
             waiting: None,
+            wii_u_controls: false,
+            other_screen: false,
             toasts: vec![],
             error: None,
             started: Instant::now(),
@@ -251,7 +258,7 @@ impl App {
                 return;
             }
         }
-        if game.platform == Platform::Rpgm {
+        if game.platform.in_place() {
             self.pending = Some(game.clone());
             self.announce = 15;
             return;
@@ -282,6 +289,7 @@ impl App {
                 self.menu = None;
                 self.turbo = false;
                 self.typing = false;
+                self.other_screen = false;
                 self.typed.clear();
                 self.typed_at = None;
                 if game.platform == Platform::N3ds {
@@ -394,7 +402,7 @@ impl App {
     }
 
     fn pick_folder(&mut self) {
-        if let Some(dir) = rfd::FileDialog::new().set_title("Dossier des jeux GBA, GBC, NDS, 3DS et RPG Maker").pick_folder() {
+        if let Some(dir) = rfd::FileDialog::new().set_title("Dossier des jeux GBA, GBC, NDS, 3DS, RPG Maker et Wii U").pick_folder() {
             self.settings.add_folder(dir);
             self.folders_changed();
         }
@@ -531,7 +539,7 @@ impl App {
             ui.label(RichText::new(e).color(WHITE));
         }
         ui.add_space(16.0);
-        if w::toggle(ui, "Écran du bas (NDS, 3DS) sur le téléphone", &mut self.settings.phone_screen) {
+        if w::toggle(ui, "Écran tactile sur le téléphone (NDS, 3DS, Wii U)", &mut self.settings.phone_screen) {
             self.changed();
         }
         let pad = self.sync.pad().connected();
@@ -586,22 +594,50 @@ impl App {
     fn controls_tab(&mut self, ui: &mut Ui, playing: Option<Platform>) {
         let pads = self.input.names();
         ui.label(RichText::new(if pads.is_empty() { "Aucune manette branchée. Xbox, PS4, PS5 et Switch Pro sont reconnues.".to_string() } else { format!("Manette : {}", pads.join(", ")) }).color(MUTED));
+        match playing {
+            Some(p) => self.wii_u_controls = p == Platform::WiiU,
+            None => {
+                w::choice(ui, "Console", &mut self.wii_u_controls, &[(false, "GBA, GBC, NDS, 3DS, RPG Maker".to_string()), (true, "Wii U".into())]);
+                ui.add_space(6.0);
+            }
+        }
+        let wii_u = self.wii_u_controls;
+        if wii_u {
+            ui.label(RichText::new("Clique sur un bouton du GamePad pour changer sa touche.").color(MUTED));
+            let waiting = if let Some(Waiting::Key(b)) = self.waiting { Some(b) } else { None };
+            let width = ui.available_width().min(900.0);
+            if let Some(b) = keys::game_pad(ui, &self.settings.controls_wiiu, width, waiting) {
+                self.waiting = Some(Waiting::Key(b));
+            }
+            ui.add_space(12.0);
+        }
+        let controls = if wii_u { &self.settings.controls_wiiu } else { &self.settings.controls };
         let n3ds = playing.is_none_or(|p| p == Platform::N3ds);
+        let buttons: Vec<Button> = if wii_u {
+            Button::WII_U.to_vec()
+        } else {
+            Button::ALL.into_iter().chain(Button::N3DS_ONLY.into_iter().filter(|_| n3ds)).collect()
+        };
         egui::Grid::new("touches").num_columns(3).spacing(vec2(24.0, 8.0)).show(ui, |ui| {
             for t in ["Bouton", "Clavier", "Manette"] {
                 ui.label(RichText::new(t).color(MUTED));
             }
             ui.end_row();
-            for b in Button::ALL.into_iter().chain(Button::N3DS_ONLY.into_iter().filter(|_| n3ds)) {
-                if b == Button::Zl && playing.is_none() {
+            for b in buttons {
+                if b == Button::Zl && playing.is_none() && !wii_u {
                     ui.label(RichText::new("Seulement sur 3DS").color(MUTED));
                     ui.end_row();
                 }
-                ui.label(RichText::new(b.label()).size(17.0).strong().color(WHITE));
-                let keys = self.settings.controls.keys.get(&b).map(|k| k.iter().map(|k| key_label(*k)).collect::<Vec<_>>().join(" ou ")).unwrap_or_default();
-                let stick = if b.bit() > Button::N3DS { "Stick droit" } else { "" };
-                let pad = self.settings.controls.pad.get(&b).map(|n| input::pad_label(n).to_string()).unwrap_or_else(|| stick.into());
+                ui.label(RichText::new(if wii_u { b.wii_u_label() } else { b.label() }).size(17.0).strong().color(WHITE));
+                let keys = controls.keys.get(&b).map(|k| k.iter().map(|k| key_label(*k)).collect::<Vec<_>>().join(" ou ")).unwrap_or_default();
+                let pad = controls.pad.get(&b).map(|n| input::pad_label(n).to_string()).unwrap_or_default();
+                // Les sticks d'une manette sont ceux de la console : rien à choisir
+                let stick = b as u32 >= Button::CUp as u32;
                 for (what, text) in [(Waiting::Key(b), keys), (Waiting::Pad(b), pad)] {
+                    if stick && matches!(what, Waiting::Pad(_)) {
+                        ui.label(RichText::new("Le stick de la manette").color(MUTED));
+                        continue;
+                    }
                     let waiting = self.waiting.as_ref() == Some(&what);
                     let r = ui.add_sized(vec2(190.0, 34.0), egui::Button::new(RichText::new(if waiting { "Appuie…".to_string() } else { text }).size(16.0).strong().color(WHITE)));
                     w::focus_ring(ui, &r);
@@ -620,10 +656,14 @@ impl App {
         let r = ui.button("Touches d'origine");
         w::focus_ring(ui, &r);
         if r.clicked() {
-            self.settings.controls = Default::default();
+            if wii_u {
+                self.settings.controls_wiiu = crate::settings::Controls::wii_u();
+            } else {
+                self.settings.controls = Default::default();
+            }
             self.changed();
         }
-        ui.label(RichText::new("En jeu : Échap ou bouton central = menu, Tab ou RT = avance rapide (RT est ZR sur 3DS), F5 = sauvegarde rapide, F8 = la charger, F12 = capture. Dans les jeux RPG Maker, les lettres gardent leur rôle d'origine : C ou Entrée valide, X annule.").small().color(MUTED));
+        ui.label(RichText::new("En jeu : Échap ou bouton central = menu, Tab ou RT = avance rapide (RT est ZR sur 3DS et Wii U), F5 = sauvegarde rapide, F8 = la charger, F12 = capture. Dans les jeux RPG Maker, les lettres gardent leur rôle d'origine : C ou Entrée valide, X annule. Sur Wii U : F6 passe de la télé au GamePad (à la manette, Select + clic du stick droit).").small().color(MUTED));
     }
 
     /// Une touche attendue par l'écran « Touches ».
@@ -634,17 +674,18 @@ impl App {
             self.waiting = None;
             return;
         }
+        let controls = if self.wii_u_controls { &mut self.settings.controls_wiiu } else { &mut self.settings.controls };
         match waiting {
             Waiting::Key(b) => {
                 let Some(k) = key else { return };
-                let keys = &mut self.settings.controls.keys;
+                let keys = &mut controls.keys;
                 keys.values_mut().for_each(|v| v.retain(|x| *x != k)); // une touche ne sert qu'à un bouton
                 keys.insert(*b, vec![k]);
             }
             Waiting::Pad(b) => {
                 let Some(n) = self.input.pressed.first().cloned() else { return };
-                self.settings.controls.pad.retain(|_, x| *x != n);
-                self.settings.controls.pad.insert(*b, n);
+                controls.pad.retain(|_, x| *x != n);
+                controls.pad.insert(*b, n);
             }
         }
         self.waiting = None;
@@ -652,7 +693,7 @@ impl App {
     }
 
     fn games_tab(&mut self, ui: &mut Ui) {
-        ui.label("ReBoy range tout seul chaque jeu dans sa console (.gba, .gb, .gbc, .nds, .3ds), même dans les sous-dossiers.");
+        ui.label("ReBoy range tout seul chaque jeu dans sa console (.gba, .gb, .gbc, .nds, .3ds, .wua, .wux, .wud), même dans les sous-dossiers.");
         ui.label(RichText::new("La liste se met à jour quand tu reviens sur ReBoy. Tu peux aussi glisser un jeu ou un dossier dans la fenêtre.").small().color(MUTED));
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
@@ -709,6 +750,9 @@ impl App {
 
     /// Image et options d'une console ; les mêmes dans les paramètres et dans le menu en jeu.
     fn console_settings(&mut self, ui: &mut Ui, p: Platform) -> bool {
+        if p == Platform::WiiU {
+            self.wii_u_keys(ui);
+        }
         let c = self.settings.console_mut(p);
         let mut changed = w::choice(ui, "Filtre", &mut c.filter, &Filter::ALL.map(|f| (f, f.label().to_string())));
         changed |= w::choice(ui, "Taille de l'image", &mut c.scale, &Scale::ALL.map(|s| (s, s.label().to_string())));
@@ -721,11 +765,35 @@ impl App {
             if p == Platform::N3ds {
                 changed |= self.n3ds_settings(ui);
             }
+        } else if p == Platform::WiiU {
+            changed |= w::choice(ui, "Définition de la 3D", &mut c.resolution, &[(1, "Origine".to_string()), (2, "2×".into()), (3, "3×".into())]);
+            ui.label(RichText::new("Prise en compte au prochain lancement du jeu. 2× et 3× demandent une bonne carte graphique.").small().color(MUTED));
+            changed |= w::choice(ui, "Écran", &mut c.wiiu_screen, &WiiUScreen::ALL.map(|s| (s, s.label().to_string())));
+            changed |= w::toggle(ui, "GamePad de l'autre côté", &mut c.swap_screens);
+            ui.label(RichText::new("La souris touche l'écran du GamePad. En jeu, F6 ou Select + clic du stick droit passe de la télé au GamePad. Avec le téléphone comme manette, il montre l'écran du GamePad et le PC celui de la télé.").small().color(MUTED));
         } else if p != Platform::Rpgm {
             changed |= w::toggle(ui, "Couleurs d'origine", &mut c.color_correction);
             changed |= w::toggle(ui, "Anti-scintillement", &mut c.frame_blending);
         }
         changed
+    }
+
+    /// Les images disque (.wud, .wux) sont chiffrées : leurs clés viennent de la console du joueur.
+    fn wii_u_keys(&mut self, ui: &mut Ui) {
+        let keys = self.root.join("system/wiiu/Cemu/keys.txt");
+        w::row(ui, "Clés des disques", |ui| {
+            let r = ui.button("Importer keys.txt…");
+            w::focus_ring(ui, &r);
+            if r.clicked() {
+                if let Some(f) = rfd::FileDialog::new().set_title("Fichier keys.txt").add_filter("Clés", &["txt"]).pick_file() {
+                    let done = std::fs::read(&f).and_then(|d| crate::saves::write_atomic(&keys, &d));
+                    let text = done.map_or_else(|e| format!("Import impossible : {e}"), |_| "Clés importées".into());
+                    self.toasts.push((text, Instant::now()));
+                }
+            }
+        });
+        ui.label(RichText::new("Pour les jeux .wud et .wux seulement. ReBoy n'en fournit pas : elles se lisent sur ta propre Wii U.").small().color(MUTED));
+        ui.add_space(8.0);
     }
 
     fn n3ds_settings(&mut self, ui: &mut Ui) -> bool {
@@ -771,15 +839,27 @@ impl App {
         let console = self.settings.console(platform).clone();
         let full = self.sync.pad().full();
         // Seulement l'écran du bas sur le téléphone : celui du haut prend toute la fenêtre
-        let on_phone = platform.dual_screen() && self.settings.phone_screen && !full && self.sync.pad().connected().is_some();
-        let parts = if on_phone { video::top_only(platform, area, console.scale) } else {
-            // Un jeu RPG Maker choisit la taille de son image
+        let on_phone = (platform.dual_screen() || platform == Platform::WiiU) && self.settings.phone_screen && !full && self.sync.pad().connected().is_some();
+        let mut split = false;
+        if platform == Platform::WiiU {
+            let screen = match (on_phone, self.other_screen) {
+                (true, _) => Some(WiiUScreen::Vertical),
+                (_, true) if console.wiiu_screen == WiiUScreen::Tv => Some(WiiUScreen::GamePad),
+                (_, true) => Some(WiiUScreen::Tv),
+                _ => None,
+            };
+            if let Some(s) = &mut lock(&self.stage).session {
+                s.show_screen(screen, &self.settings);
+                split = s.split();
+            }
+        }
+        let parts = if split { video::tv_only(area, console.scale) } else if on_phone { video::top_only(platform, area, console.scale) } else {
             let f = libretro::frame();
-            let size = if platform == Platform::Rpgm && f.width > 0 && f.height > 0 { (f.width, f.height) } else { platform.frame_size() };
+            let size = if platform.own_size() && f.width > 0 && f.height > 0 { (f.width, f.height) } else { platform.frame_size() };
             drop(f);
             video::layout(platform, size, area, &console)
         };
-        self.game_input(&ctx, platform, &parts);
+        self.game_input(&ctx, platform, &parts, split);
         if self.view != View::Game {
             return;
         }
@@ -820,15 +900,16 @@ impl App {
     }
 
     fn turbo_on(&self, ctx: &egui::Context, platform: Platform) -> bool {
-        // Sur 3DS, cette gâchette est le bouton ZR
-        let trigger = platform != Platform::N3ds && self.input.is_down("RightTrigger2");
+        // Sur 3DS et Wii U, cette gâchette est le bouton ZR
+        let trigger = !matches!(platform, Platform::N3ds | Platform::WiiU) && self.input.is_down("RightTrigger2");
         self.turbo || ctx.input(|i| i.key_down(Key::Tab)) || trigger
     }
 
-    fn game_input(&mut self, ctx: &egui::Context, platform: Platform, parts: &[Part]) {
+    fn game_input(&mut self, ctx: &egui::Context, platform: Platform, parts: &[Part], split: bool) {
         let key = |k| ctx.input(|i| i.key_pressed(k));
         let back = self.menu.is_some() && self.input.was_pressed("East");
-        let asked = |c| self.phone.commands.contains(&c);
+        let commands = self.phone.commands.clone();
+        let asked = |c| commands.contains(&c);
         if asked(pad::Command::Turbo) {
             self.turbo = !self.turbo;
         }
@@ -839,10 +920,11 @@ impl App {
                 Some(MenuPage::Main) => self.menu = None,
             }
         }
-        if key(Key::F5) {
+        if (key(Key::F5) || key(Key::F8)) && !platform.quick_saves() {
+            self.toasts.push((NO_QUICK_SAVES.into(), Instant::now()));
+        } else if key(Key::F5) {
             self.command(Command::SaveState(self.slot));
-        }
-        if key(Key::F8) {
+        } else if key(Key::F8) {
             self.command(Command::LoadState(self.slot));
         }
         if key(Key::F12) {
@@ -850,10 +932,23 @@ impl App {
         }
         let playing = self.menu.is_none();
         let mut sticks = [0; 4];
+        let typing = self.typing || libretro::text_mode();
+        if platform == Platform::WiiU {
+            let combo = self.input.is_down("Select") && self.input.was_pressed("RightThumb");
+            if key(Key::F6) || combo || asked(pad::Command::Screen) {
+                self.other_screen = !self.other_screen;
+            }
+            let mut text = std::mem::take(&mut self.phone.text);
+            if playing && typing {
+                text += &typed(ctx);
+                self.typing &= !text.contains('\n');
+            }
+            libretro::type_text(&text);
+        }
         let (buttons, keys) = match platform {
             _ if !playing => (0, vec![]),
             Platform::Rpgm => {
-                let (buttons, keys) = self.input.rpg_maker(ctx, &self.settings.controls, self.typing || libretro::text_mode());
+                let (buttons, keys) = self.input.rpg_maker(ctx, &self.settings.controls, typing);
                 match self.typed_keys(ctx) {
                     Some((enter, typed)) => (if enter { buttons | Button::A.bit() } else { buttons }, typed),
                     None => (buttons, keys),
@@ -861,6 +956,11 @@ impl App {
             }
             Platform::N3ds => {
                 let (buttons, s) = self.input.n3ds(ctx, &self.settings.controls, self.phone.sticks);
+                sticks = s;
+                (buttons, vec![])
+            }
+            Platform::WiiU => {
+                let (buttons, s) = self.input.wii_u(ctx, &self.settings.controls_wiiu, self.phone.sticks, typing);
                 sticks = s;
                 (buttons, vec![])
             }
@@ -876,7 +976,8 @@ impl App {
                 let [left, top, w, h] = p.bottom_screen();
                 Some((left + x * w, top + y * h))
             }
-            Platform::Rpgm => Some((x, y)),
+            Platform::WiiU if split => Some((x, video::TV_PART + y * (1.0 - video::TV_PART))),
+            Platform::Rpgm | Platform::WiiU => Some((x, y)),
             _ => None,
         });
         libretro::set_touch(phone.or_else(|| touch.and_then(|pos| {
@@ -890,11 +991,11 @@ impl App {
         })));
         let turbo = self.turbo_on(ctx, platform);
         let mut stage = lock(&self.stage);
-        let mut fatal = false;
+        let (mut fatal, mut frames) = (false, 0);
         if let Some(s) = &mut stage.session {
             s.paused = !playing;
             s.fast_forward = if turbo { self.settings.fast_forward } else { 1 };
-            fatal = s.fatal;
+            (fatal, frames) = (s.fatal, s.frames);
             if fatal && !s.notices.is_empty() {
                 self.error = Some(std::mem::take(&mut s.notices).join(" "));
             }
@@ -909,6 +1010,12 @@ impl App {
         if let Some(why) = libretro::crashed().filter(|_| !fatal && self.view == View::Game) {
             self.failed.store(true, Ordering::Relaxed);
             self.error = Some(format!("Ce jeu s'est arrêté sur une erreur de son programme : {why}"));
+            self.quit_game();
+        } else if libretro::ended() && !fatal && platform == Platform::WiiU && frames < 5 {
+            // Cemu ne dit pas pourquoi : seul son journal le sait
+            self.failed.store(true, Ordering::Relaxed);
+            let log = self.root.join("system/wiiu/Cemu/log.txt");
+            self.error = Some(format!("Cemu n'a pas pu lancer ce jeu. Le fichier est peut-être abîmé ou incomplet, ou sa clé manque.\n\nDétails : {}", log.display()));
             self.quit_game();
         } else if libretro::ended() && !fatal {
             // « Quitter » choisi dans le jeu
@@ -955,7 +1062,7 @@ impl App {
                     ui.label(RichText::new(format!("{} · {engine}", platform.name())).small().color(MUTED));
                     ui.add_space(8.0);
                     match page {
-                        MenuPage::Main => self.menu_main(ui, &paths, platform == Platform::Rpgm, width),
+                        MenuPage::Main => self.menu_main(ui, &paths, platform, width),
                         MenuPage::Controls => {
                             self.controls_tab(ui, Some(platform));
                             ui.add_space(8.0);
@@ -981,7 +1088,7 @@ impl App {
         });
     }
 
-    fn menu_main(&mut self, ui: &mut Ui, paths: &SavePaths, rpgm: bool, width: f32) {
+    fn menu_main(&mut self, ui: &mut Ui, paths: &SavePaths, platform: Platform, width: f32) {
         let ctx = ui.ctx().clone();
         ui.horizontal_wrapped(|ui| {
             let r = w::primary(ui, "Reprendre");
@@ -1003,11 +1110,15 @@ impl App {
             if button("Touches") {
                 self.menu = Some(MenuPage::Controls);
             }
+            if platform == Platform::WiiU && button("Télé / GamePad") {
+                self.other_screen = !self.other_screen;
+                self.menu = None;
+            }
             if button(if self.turbo { "Vitesse normale" } else { "Avance rapide" }) {
                 self.turbo = !self.turbo;
                 self.menu = None;
             }
-            if rpgm && button(if self.typing { "Clavier : jouer" } else { "Clavier : écrire du texte" }) {
+            if platform.in_place() && button(if self.typing { "Clavier : jouer" } else { "Clavier : écrire du texte" }) {
                 self.typing = !self.typing;
                 self.menu = None;
             }
@@ -1023,6 +1134,11 @@ impl App {
             }
         });
         ui.add_space(10.0);
+        if !platform.quick_saves() {
+            ui.label(RichText::new(NO_QUICK_SAVES).color(MUTED));
+            ctx.request_repaint();
+            return;
+        }
         ui.label(RichText::new("Sauvegardes rapides").color(MUTED));
         let cell = (width - 4.0 * 10.0) / 5.0;
         for line in 0..2 {
@@ -1079,6 +1195,10 @@ impl App {
             }
             v
         };
+        // Le texte tapé sur Wii U se met à jour sur place
+        if new.iter().any(|t| t.starts_with(libretro::TYPING)) {
+            self.toasts.retain(|(t, _)| !t.starts_with(libretro::TYPING));
+        }
         self.toasts.extend(new.into_iter().map(|t| (t, Instant::now())));
         self.toasts.retain(|(_, t)| t.elapsed() < Duration::from_secs(4));
         if !self.toasts.is_empty() {
@@ -1091,11 +1211,21 @@ impl App {
             });
             ctx.request_repaint_after(Duration::from_millis(200));
         }
-        if let Some(g) = self.pending.as_ref().filter(|g| g.platform == Platform::Rpgm) {
+        if let Some(g) = self.pending.as_ref().filter(|g| g.platform.in_place()) {
             egui::Modal::new(egui::Id::unique("chargement")).show(ctx, |ui| {
-                ui.set_max_width(460.0);
-                ui.label(RichText::new(format!("Chargement de {}…", g.title)).size(20.0).color(WHITE));
-                ui.label("Un gros jeu RPG Maker peut demander une trentaine de secondes. La fenêtre ne répond pas pendant ce temps.");
+                let wii_u = g.platform == Platform::WiiU;
+                let width = if wii_u { (ctx.content_rect().width() - 90.0).clamp(300.0, 780.0) } else { 460.0 };
+                ui.set_max_width(width);
+                ui.label(RichText::new(format!("Chargement de {}…", g.label())).size(20.0).color(WHITE));
+                ui.label(if g.platform == Platform::WiiU {
+                    "Un jeu Wii U peut demander une minute, surtout la première fois. La fenêtre ne répond pas pendant ce temps."
+                } else {
+                    "Un gros jeu RPG Maker peut demander une trentaine de secondes. La fenêtre ne répond pas pendant ce temps."
+                });
+                if wii_u {
+                    ui.add_space(8.0);
+                    keys::game_pad(ui, &self.settings.controls_wiiu, width, None);
+                }
             });
         }
         if let Some(e) = &self.error {
@@ -1346,7 +1476,7 @@ impl eframe::App for App {
         self.overlays(&ctx);
         self.serve_phone(&ctx);
         self.sync.pad().set_status(match &lock(&self.stage).session {
-            Some(s) if self.view == View::Game => pad::Status { platform: Some(s.game.platform), menu: self.menu.is_some(), turbo: self.turbo, title: s.game.title.clone() },
+            Some(s) if self.view == View::Game => pad::Status { platform: Some(s.game.platform), menu: self.menu.is_some(), turbo: self.turbo, typing: libretro::text_mode(), title: s.game.title.clone() },
             _ => Default::default(),
         });
         // La partie n'est vraiment finie qu'une fois sa dernière sauvegarde écrite
@@ -1383,6 +1513,23 @@ impl eframe::App for App {
         drop(stage);
         self.settings.save(&self.root);
     }
+}
+
+const NO_QUICK_SAVES: &str = "Pas de sauvegarde rapide sur Wii U : utilise celle du jeu.";
+
+/// Ce que le joueur vient d'écrire au clavier : « \u{8} » efface, « \n » valide.
+fn typed(ctx: &egui::Context) -> String {
+    ctx.input(|i| {
+        i.events.iter().fold(String::new(), |mut s, e| {
+            match e {
+                egui::Event::Text(t) => s.push_str(t),
+                egui::Event::Key { key: Key::Backspace, pressed: true, .. } => s.push('\u{8}'),
+                egui::Event::Key { key: Key::Enter, pressed: true, .. } => s.push('\n'),
+                _ => {}
+            }
+            s
+        })
+    })
 }
 
 fn key_label(k: Key) -> &'static str {

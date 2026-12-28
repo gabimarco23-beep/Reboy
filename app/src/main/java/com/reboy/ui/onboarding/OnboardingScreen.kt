@@ -118,7 +118,7 @@ fun OnboardingScreen(onDone: (StartInterface) -> Unit) {
                 else -> {
                     Text(stringResource(R.string.onboarding_folders), style = MaterialTheme.typography.headlineSmall)
                     Spacer(Modifier.height(16.dp))
-                    Platform.entries.forEach { platform ->
+                    Platform.onPhone.forEach { platform ->
                         val count = games.count { it.platform == platform }
                         ActionRow(
                             title = stringResource(R.string.add_folder_for, platform.displayName),

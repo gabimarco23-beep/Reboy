@@ -71,6 +71,41 @@ impl NdsLayout {
     }
 }
 
+/// Ce que montre l'image d'un jeu Wii U : la télé, l'écran du GamePad, ou les deux.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+pub enum WiiUScreen {
+    #[default]
+    Tv,
+    GamePad,
+    Inset,
+    SideBySide,
+    Vertical,
+}
+
+impl WiiUScreen {
+    pub const ALL: [WiiUScreen; 5] = [WiiUScreen::Tv, WiiUScreen::GamePad, WiiUScreen::Inset, WiiUScreen::SideBySide, WiiUScreen::Vertical];
+    pub fn label(self) -> &'static str {
+        match self {
+            WiiUScreen::Tv => "Télé",
+            WiiUScreen::GamePad => "GamePad",
+            WiiUScreen::Inset => "GamePad incrusté",
+            WiiUScreen::SideBySide => "Côte à côte",
+            WiiUScreen::Vertical => "L'un sur l'autre",
+        }
+    }
+
+    /// Nom pour Cemu.
+    pub fn option(self) -> &'static str {
+        match self {
+            WiiUScreen::Tv => "Default Screen",
+            WiiUScreen::GamePad => "GamePad Screen",
+            WiiUScreen::Inset => "Picture in Picture",
+            WiiUScreen::SideBySide => "Side by Side",
+            WiiUScreen::Vertical => "Top Bottom",
+        }
+    }
+}
+
 /// Fond animé de l'accueil, les mêmes que sur le téléphone.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
 pub enum Background {
@@ -114,10 +149,12 @@ pub struct ConsoleSettings {
     /// Couleurs proches de l'écran d'origine (GBA / GBC).
     pub color_correction: bool,
     pub frame_blending: bool,
-    /// NDS et 3DS : la 3D est calculée en `n` fois la définition d'origine.
+    /// NDS, 3DS et Wii U : la 3D est calculée en `n` fois la définition d'origine.
     pub resolution: u32,
     pub layout: NdsLayout,
+    /// NDS : écrans inversés. Wii U : GamePad de l'autre côté.
     pub swap_screens: bool,
+    pub wiiu_screen: WiiUScreen,
 }
 
 impl Default for ConsoleSettings {
@@ -131,14 +168,20 @@ impl Default for ConsoleSettings {
             resolution: 4,
             layout: NdsLayout::default(),
             swap_screens: false,
+            wiiu_screen: WiiUScreen::default(),
         }
     }
 }
 
 impl ConsoleSettings {
-    /// La 3DS demande bien plus à la carte graphique que la NDS.
-    fn new(p: Platform) -> ConsoleSettings {
-        ConsoleSettings { resolution: if p == Platform::N3ds { 2 } else { 4 }, ..Default::default() }
+    pub fn new(p: Platform) -> ConsoleSettings {
+        match p {
+            // La 3DS demande bien plus à la carte graphique que la NDS
+            Platform::N3ds => ConsoleSettings { resolution: 2, ..Default::default() },
+            // Déjà en 720p : ni pixels à souligner, ni définition à multiplier sur un PC ordinaire
+            Platform::WiiU => ConsoleSettings { filter: Filter::Smooth, resolution: 1, ..Default::default() },
+            _ => Default::default(),
+        }
     }
 }
 
@@ -286,6 +329,22 @@ impl Default for Controls {
 }
 
 impl Controls {
+    /// Wii U : les flèches sont le stick gauche, et tous les boutons du GamePad ont leur touche.
+    pub fn wii_u() -> Controls {
+        use Button::*;
+        let mut c = Controls::default();
+        let keys = [
+            (LeftUp, Key::ArrowUp), (LeftDown, Key::ArrowDown), (LeftLeft, Key::ArrowLeft), (LeftRight, Key::ArrowRight),
+            (CUp, Key::I), (CDown, Key::K), (CLeft, Key::J), (CRight, Key::L),
+            (Up, Key::T), (Down, Key::G), (Left, Key::F), (Right, Key::H),
+            (Zl, Key::E), (Zr, Key::R), (L3, Key::V), (R3, Key::B),
+        ];
+        c.keys.extend(keys.map(|(b, k)| (b, vec![k])));
+        let pad = [(Zl, "LeftTrigger2"), (Zr, "RightTrigger2"), (L3, "LeftThumb"), (R3, "RightThumb")];
+        c.pad.extend(pad.map(|(b, n)| (b, n.to_string())));
+        c
+    }
+
     /// Réglages d'avant la 3DS : ses boutons reçoivent leur touche d'origine, si elle est encore libre.
     fn add_new_buttons(&mut self) {
         let origin = Controls::default();
@@ -351,6 +410,8 @@ pub struct Settings {
     /// Accepter les jeux que le téléphone diffuse vers ce PC (cast.rs).
     pub receive_cast: bool,
     pub controls: Controls,
+    /// Touches de la Wii U, qui a bien plus de boutons.
+    pub controls_wiiu: Controls,
     pub consoles: BTreeMap<Platform, ConsoleSettings>,
     pub n3ds: N3dsSettings,
     /// Clé : chemin du jeu.
@@ -376,6 +437,7 @@ impl Default for Settings {
             phone_screen: true,
             receive_cast: false,
             controls: Controls::default(),
+            controls_wiiu: Controls::wii_u(),
             consoles: Platform::ALL.into_iter().map(|p| (p, ConsoleSettings::new(p))).collect(),
             n3ds: N3dsSettings::default(),
             games: BTreeMap::new(),
@@ -443,7 +505,7 @@ impl Settings {
     }
 
     pub fn console_mut(&mut self, p: Platform) -> &mut ConsoleSettings {
-        self.consoles.entry(p).or_default()
+        self.consoles.entry(p).or_insert_with(|| ConsoleSettings::new(p))
     }
 }
 
@@ -469,6 +531,8 @@ mod tests {
         r.migrate();
         assert_eq!(r.folders, ["/a", "/b", "/c"].map(PathBuf::from));
         assert_eq!(r.console(Platform::Nds).resolution, 3);
+        // Console ajoutée depuis : ses propres réglages de départ
+        assert_eq!(r.console(Platform::WiiU).resolution, 1);
         // Réglages d'avant la 3DS
         assert_eq!(r.console(Platform::N3ds).resolution, 2);
         let mut old = Settings::default();
@@ -497,5 +561,6 @@ mod tests {
         let r: Settings = serde_json::from_str(r#"{"profile":"X"}"#).unwrap();
         assert_eq!(r.volume, 100);
         assert_eq!(r.controls.keys.len(), 18);
+        assert_eq!(r.controls_wiiu.keys.len(), Button::WII_U.len());
     }
 }

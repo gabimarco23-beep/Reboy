@@ -112,7 +112,9 @@ fn find(root: &Path, game: &Game, online: bool, catalog: &mut Catalog) -> Option
     if !online {
         return None;
     }
-    let stem = game.path.file_stem()?.to_string_lossy().into_owned();
+    // Le programme d'un jeu Wii U a un nom de code (« U-King.rpx »)
+    let rpx = game.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("rpx"));
+    let stem = if rpx { game.title.clone() } else { game.path.file_stem()?.to_string_lossy().into_owned() };
     for system in systems(game) {
         let Some(name) = catalog.names(system).and_then(|l| best_match(&[&stem, &game.title], l)) else { continue };
         let urls = [
@@ -143,6 +145,7 @@ fn systems(game: &Game) -> &'static [&'static str] {
         Platform::Nds => &["Nintendo - Nintendo DS"],
         Platform::N3ds => &["Nintendo - Nintendo 3DS"],
         Platform::Rpgm => &[],
+        Platform::WiiU => &["Nintendo - Wii U"],
         Platform::Gbc if gb => &["Nintendo - Game Boy", "Nintendo - Game Boy Color"],
         Platform::Gbc => &["Nintendo - Game Boy Color", "Nintendo - Game Boy"],
     }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.hardware.input.InputManager
 import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import com.reboy.R
 
 /**
@@ -15,6 +16,10 @@ import com.reboy.R
 object InputHub {
     @Volatile
     var interceptor: ((KeyEvent) -> Boolean)? = null
+
+    /** Sticks, croix et gâchettes d'une manette, pour un écran qui sait s'en servir. Sinon, Android en fait des touches. */
+    @Volatile
+    var motion: ((MotionEvent) -> Boolean)? = null
 
     /**
      * Raccourcis d'un écran (Start, Select, L, R du mode ReBoy). Reçus même quand aucun élément

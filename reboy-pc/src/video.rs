@@ -15,13 +15,24 @@ pub struct Part {
     pub touch: bool,
 }
 
-/// `size` : taille de l'image, qui n'est pas la même pour tous les jeux RPG Maker.
+/// Cemu met la télé sur les sept premiers dixièmes de l'image quand elle est au-dessus du GamePad.
+pub const TV_PART: f32 = 0.7;
+/// Écran du GamePad.
+pub const GAME_PAD: (u32, u32) = (854, 480);
+
+/// Wii U avec le GamePad sur le téléphone : la télé seule, remise en 16/9.
+pub fn tv_only(area: Rect, scale: Scale) -> Vec<Part> {
+    let src = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, TV_PART));
+    vec![Part { src, dst: fit(vec2(1280.0, 720.0), area, scale), touch: false }]
+}
+
+/// `size` : taille de l'image, qui change d'un jeu à l'autre pour RPG Maker et la Wii U.
 pub fn layout(platform: Platform, size: (u32, u32), area: Rect, s: &ConsoleSettings) -> Vec<Part> {
     let (w, h) = size;
     let unit = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     if !platform.dual_screen() {
-        // Certains jeux RPG Maker se jouent à la souris
-        return vec![Part { src: unit, dst: fit(vec2(w as f32, h as f32), area, s.scale), touch: platform == Platform::Rpgm }];
+        // Certains jeux RPG Maker se jouent à la souris ; sur Wii U, elle touche l'écran du GamePad
+        return vec![Part { src: unit, dst: fit(vec2(w as f32, h as f32), area, s.scale), touch: platform.own_size() }];
     }
     // Les deux écrans de la 3DS n'ont pas la même largeur
     let half = h as f32 / 2.0;
@@ -325,6 +336,15 @@ impl Renderer {
             (false, false) => (fh / 2, fh),
         };
         self.copy(gl, Some(fbo), [left as i32, y0, (left + width).min(fw as u32) as i32, y1], size)
+    }
+
+    /// L'écran du GamePad seul, pour le téléphone : l'image du jeu à partir de la hauteur `from` (de 0 à 1).
+    pub fn read_game_pad(&mut self, gl: &glow::Context, f: &Frame, from: f32, size: (u32, u32)) -> Option<(u32, u32, Vec<u8>)> {
+        let t = self.target.as_ref().filter(|_| f.hardware && f.width > 0)?;
+        let (fbo, w, h) = (t.fbo, f.width.min(t.size.0) as i32, f.height.min(t.size.1) as i32);
+        let y = (h as f32 * from) as i32;
+        let zone = if self.flip { [0, h - y, w, 0] } else { [0, y, w, h] };
+        self.copy(gl, Some(fbo), zone, size)
     }
 
     /// Ce que montre la fenêtre, pour le téléphone. À appeler une fois tout le reste dessiné.

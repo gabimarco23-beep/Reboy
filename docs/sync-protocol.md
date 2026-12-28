@@ -76,10 +76,10 @@ attendre de réponse. Code : `pad/PadLink.kt` et `reboy-pc/src/pad.rs`. Test : `
 
 | Téléphone vers PC | Contenu |
 | --- | --- |
-| `1` touches | u16 : tous les boutons enfoncés, un bit par numéro libretro (ZL et ZR : 12 et 13) |
+| `1` touches | u16 : tous les boutons enfoncés, un bit par numéro libretro (ZL et ZR : 12 et 13 ; clics des sticks : 14 et 15) |
 | `2` écran tactile | appuyé (u8), x et y (u16, de 0 à 65535 sur l'écran du bas) |
 | `3` image reçue | |
-| `4` commande | `1` menu, `2` avance rapide |
+| `4` commande | `1` menu, `2` avance rapide, `3` télé ou GamePad (seulement si la console est la Wii U) |
 | `5` signe de vie | u32 renvoyé tel quel, chaque seconde |
 | `6` mode | `1` tout le jeu sur le téléphone, `0` seulement l'écran du bas ; seulement si le PC l'annonce |
 | `7` sticks | gauche x, y, droit x, y (i8, de -127 à 127, y vers le bas) ; seulement si le PC l'annonce |
@@ -87,8 +87,8 @@ attendre de réponse. Code : `pad/PadLink.kt` et `reboy-pc/src/pad.rs`. Test : `
 
 | PC vers téléphone | Contenu |
 | --- | --- |
-| `1` état | console (0 aucune, 1 GBA, 2 GBC, 3 NDS, 4 RPG Maker, 5 3DS), bits : 1 menu ouvert, 2 avance rapide, 4 « je sais envoyer tout le jeu », 8 « je comprends les messages 7 et 8 », puis nom du jeu |
-| `2` image | drapeaux (u8 : 1 différence, 2 jeu entier, 4 fenêtre de ReBoy, 8 JPEG ; ni 2 ni 4 = écran du bas), largeur et hauteur (u16), RVB compressé par zlib, en XOR avec l'image d'avant si différence |
+| `1` état | console (0 aucune, 1 GBA, 2 GBC, 3 NDS, 4 RPG Maker, 5 3DS, 6 Wii U), bits : 1 menu ouvert, 2 avance rapide, 4 « je sais envoyer tout le jeu », 8 « je comprends les messages 7 et 8 », 16 « le jeu attend un texte », puis nom du jeu |
+| `2` image | drapeaux (u8 : 1 différence, 2 jeu entier, 4 fenêtre de ReBoy, 8 JPEG ; ni 2 ni 4 = écran du bas, ou celui du GamePad de la Wii U), largeur et hauteur (u16), RVB compressé par zlib, en XOR avec l'image d'avant si différence |
 | `3` signe de vie | le u32 reçu |
 | `4` son | stéréo 16 bits, 48 kHz, en mode « tout le jeu » |
 

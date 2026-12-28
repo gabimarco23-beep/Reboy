@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import com.reboy.update.UpdateManager
 import com.reboy.update.UpdateWorker
 import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
@@ -64,6 +65,11 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         if (isFinishing) ReBoyCast.stop()
         super.onDestroy()
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (!ReBoyCast.active.value) InputHub.motion?.let { if (it(event)) return true }
+        return super.dispatchGenericMotionEvent(event)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

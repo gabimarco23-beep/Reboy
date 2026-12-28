@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -77,7 +78,7 @@ fun VirtualGamepad(
     modifier: Modifier = Modifier,
     skin: PadSkin = PadSkin.AZAHAR,
     onAnalog: (Float, Float) -> Unit = { _, _ -> },
-    /** Stick C de la 3DS ; null = pas de stick droit. */
+    /** Stick C de la 3DS, stick droit de la Wii U ; null = pas de stick droit. */
     onRightStick: ((Float, Float) -> Unit)? = null,
     onKey: (Int, Boolean) -> Unit = { _, _ -> },
     layout: Map<String, PadPlacement> = emptyMap(),
@@ -86,7 +87,9 @@ fun VirtualGamepad(
     onLayoutChange: (Map<String, PadPlacement>) -> Unit = {},
     onEditDone: () -> Unit = {},
 ) {
-    val unit = 56.dp * (sizePercent / 100f)
+    val wiiU = platform == Platform.WIIU
+    val screen = LocalConfiguration.current
+    val unit = 56.dp * (fittingPadSize(platform, sizePercent, screen.screenWidthDp, screen.screenHeightDp, portrait) / 100f)
     val style = padStyle(platform)
     val dpad = unit * style.dpadScale
     val action = unit * style.actionScale
@@ -135,11 +138,12 @@ fun VirtualGamepad(
         if (has(EmuButton.R)) group("R", Modifier.align(Alignment.TopEnd)) {
             PadButton("R", EmuButton.R, unit * 1.65f, unit * 0.78f, RoundedCornerShape(topStart = 10.dp, topEnd = 20.dp, bottomStart = 16.dp, bottomEnd = 10.dp), skin, vibration, onButton)
         }
-        // ZL / ZR, sous L et R
-        if (has(EmuButton.ZL)) group("ZL", Modifier.align(Alignment.TopStart).padding(top = unit * 0.9f)) {
+        // ZL / ZR, sous L et R ; à côté quand les sticks de la Wii U prennent toute la hauteur
+        val beside = wiiU && !portrait
+        if (has(EmuButton.ZL)) group("ZL", Modifier.align(Alignment.TopStart).then(if (beside) Modifier.padding(start = unit * 1.65f + 8.dp) else Modifier.padding(top = unit * 0.9f))) {
             PadButton("ZL", EmuButton.ZL, unit * 1.3f, unit * 0.62f, RoundedCornerShape(12.dp), skin, vibration, onButton)
         }
-        if (has(EmuButton.ZR)) group("ZR", Modifier.align(Alignment.TopEnd).padding(top = unit * 0.9f)) {
+        if (has(EmuButton.ZR)) group("ZR", Modifier.align(Alignment.TopEnd).then(if (beside) Modifier.padding(end = unit * 1.65f + 8.dp) else Modifier.padding(top = unit * 0.9f))) {
             PadButton("ZR", EmuButton.ZR, unit * 1.3f, unit * 0.62f, RoundedCornerShape(12.dp), skin, vibration, onButton)
         }
         // RPG Maker : touches ESC, DEL (effacer) et ENTER dédiées (façon JoiPlay)
@@ -199,8 +203,29 @@ fun VirtualGamepad(
             }
         }
 
+        // GamePad de la Wii U : les sticks au-dessus de la croix et des boutons, comme sur la vraie
+        if (wiiU) {
+            val above = clusterLift + unit * WII_U_CLUSTER + 10.dp
+            group("lstick", Modifier.align(Alignment.BottomStart).padding(bottom = above)) {
+                CirclePad(unit * WII_U_STICK, skin, vibration, onAnalog, "L") { onButton(EmuButton.L3, it) }
+            }
+            if (onRightStick != null) group("rstick", Modifier.align(Alignment.BottomEnd).padding(bottom = above)) {
+                CirclePad(unit * WII_U_STICK, skin, vibration, onRightStick, "R") { onButton(EmuButton.R3, it) }
+            }
+            Row(Modifier.align(Alignment.BottomCenter), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val pill: @Composable (String, String, EmuButton) -> Unit = { id, label, b ->
+                    Box { group(id, Modifier) { PadButton(label, b, unit * 0.9f, unit * 0.52f, RoundedCornerShape(50), skin, vibration, onButton) } }
+                }
+                pill("select", "−", EmuButton.SELECT)
+                pill("l3", "L3", EmuButton.L3)
+                Box { group("ff", Modifier) { ToggleChip("▶▶", unit * 1.1f, unit * 0.52f, fastForward, skin, onFastForward) } }
+                pill("r3", "R3", EmuButton.R3)
+                pill("start", "+", EmuButton.START)
+            }
+        }
+
         // Select / Start / avance rapide
-        Row(Modifier.align(Alignment.BottomCenter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!wiiU) Row(Modifier.align(Alignment.BottomCenter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box { group("select", Modifier) { PadButton("SELECT", EmuButton.SELECT, unit * 1.4f, unit * 0.52f, RoundedCornerShape(50), skin, vibration, onButton) } }
             Box { group("ff", Modifier) { ToggleChip(if (fastForward) "▶▶ ON" else "▶▶", unit * 1.25f, unit * 0.52f, fastForward, skin, onFastForward) } }
             Box { group("start", Modifier) { PadButton("START", EmuButton.START, unit * 1.4f, unit * 0.52f, RoundedCornerShape(50), skin, vibration, onButton) } }
@@ -422,12 +447,24 @@ private fun EditChip(label: String, onClick: () -> Unit) {
     ) { Text(label, color = Color.White, fontSize = 14.sp) }
 }
 
+/** Wii U : diamètre d'un stick, et hauteur de la croix ou des quatre boutons. */
+private const val WII_U_STICK = 1.75f
+private const val WII_U_CLUSTER = 2.4f
+
 private data class PadStyle(val dpadScale: Float, val actionScale: Float)
 
 private fun padStyle(platform: Platform) = when (platform) {
     Platform.GBC -> PadStyle(dpadScale = 1.1f, actionScale = 1.3f)
     Platform.GBA -> PadStyle(dpadScale = 1.0f, actionScale = 1.15f)
     Platform.NDS, Platform.N3DS, Platform.RPGM -> PadStyle(dpadScale = 0.9f, actionScale = 0.9f)
+    Platform.WIIU -> PadStyle(dpadScale = 0.76f, actionScale = WII_U_CLUSTER / 3f)
+}
+
+/** Taille de la manette, réduite si besoin : avec deux sticks, la croix et quatre boutons, elle se toucherait sur un petit téléphone. */
+fun fittingPadSize(platform: Platform, sizePercent: Int, widthDp: Int, heightDp: Int, portrait: Boolean): Int {
+    if (platform != Platform.WIIU) return sizePercent
+    val unit = if (portrait) (widthDp - 60) / 4.9f else (heightDp - 58) / 5.5f
+    return minOf(sizePercent, (unit / 56f * 100).toInt())
 }
 
 fun virtualPadBottomHeight(platform: Platform, sizePercent: Int): Dp {
@@ -435,7 +472,7 @@ fun virtualPadBottomHeight(platform: Platform, sizePercent: Int): Dp {
     val style = padStyle(platform)
     val actions = if (EmuButton.X in platform.buttons) unit * style.actionScale * 3f else unit * style.actionScale * 1.55f
     val left = if (platform == Platform.N3DS) unit * 2.05f + 10.dp + unit * 0.62f * 3f else unit * style.dpadScale * 3f
-    val cluster = maxOf(left, actions)
+    val cluster = maxOf(left, actions) + if (platform == Platform.WIIU) unit * WII_U_STICK + 10.dp else 0.dp
     return cluster + unit * 0.55f + 12.dp + 16.dp * 2
 }
 
@@ -535,7 +572,7 @@ private fun PadButton(
         Text(
             label,
             color = textCol,
-            fontSize = if (isPill) 10.sp else 14.sp,
+            fontSize = if (label == "+" || label == "−") 18.sp else if (isPill) 10.sp else 14.sp,
             fontWeight = if (skin == PadSkin.MINIMAL) FontWeight.Normal else FontWeight.Bold,
             letterSpacing = if (isPill) 0.8.sp else 0.sp,
         )
@@ -559,11 +596,15 @@ private fun CirclePad(
     skin: PadSkin,
     vibration: Boolean,
     onAnalog: (Float, Float) -> Unit,
+    label: String? = null,
+    /** Stick cliquable : toucher deux fois et garder le doigt posé l'enfonce, tout en laissant le pousser. */
+    onClick: ((Boolean) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val currentCallback by rememberUpdatedState(onAnalog)
     var knob by remember { mutableStateOf(Offset.Zero) }
+    val currentClick by rememberUpdatedState(onClick)
     var active by remember { mutableStateOf(false) }
     val palette = skinPalette(skin)
     val knobSize = size * 0.48f
@@ -583,8 +624,13 @@ private fun CirclePad(
                 shape = CircleShape,
             )
             .pointerInput(Unit) {
+                var lastTap = Long.MIN_VALUE / 2
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    val clicked = currentClick != null && down.uptimeMillis - lastTap < 280
+                    var still = true
+                    var end = down.uptimeMillis
+                    if (clicked) currentClick?.invoke(true)
                     active = true
                     if (vibration) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     val center = Offset(this.size.width / 2f, this.size.height / 2f)
@@ -600,6 +646,8 @@ private fun CirclePad(
                     do {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        end = change.uptimeMillis
+                        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) still = false
                         if (change.pressed) {
                             change.consume()
                             update(change.position)
@@ -608,6 +656,8 @@ private fun CirclePad(
                     active = false
                     knob = Offset.Zero
                     currentCallback(0f, 0f)
+                    if (clicked) currentClick?.invoke(false)
+                    lastTap = if (still && !clicked && end - down.uptimeMillis < 220) end else Long.MIN_VALUE / 2
                 }
             },
         contentAlignment = Alignment.Center,
@@ -643,6 +693,7 @@ private fun CirclePad(
                 .border(1.5.dp, if (active) palette.borderPressed else palette.border, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
+            if (label != null) Text(label, color = palette.glyph.copy(alpha = 0.8f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
             if (skin != PadSkin.MINIMAL) {
                 Canvas(Modifier.fillMaxSize()) {
                     val r = this.size.minDimension / 2f

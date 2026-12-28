@@ -25,6 +25,7 @@ fetch mgba
 fetch sameboy || echo "- sameboy absent : mGBA fera tourner les jeux GBC"
 fetch melondsds || fetch melonds
 fetch azahar
+fetch cemu
 # Pas chez libretro : compilé par .github/workflows/mkxp-z-pc.yml
 curl -fsSL --retry 3 -o "$out/mkxp-z_libretro.$ext" "https://github.com/gabimarco23-beep/reboy/releases/download/moteur-mkxp-z-pc/mkxp-z_libretro.$ext"
 echo "+ mkxp-z"

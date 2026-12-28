@@ -411,7 +411,7 @@ class RemoteSession(
         const val KIND_INTERFACE = 3
 
         val Platform.remoteKind: Int
-            get() = when (this) { Platform.GBA -> 0; Platform.GBC -> 1; Platform.NDS, Platform.N3DS -> 2; Platform.RPGM -> 4 }
+            get() = when (this) { Platform.GBA -> 0; Platform.GBC -> 1; Platform.NDS, Platform.N3DS -> 2; Platform.RPGM -> 4; Platform.WIIU -> 6 }
 
         fun writeMessage(out: OutputStream, kind: Int, payload: ByteArray, length: Int = payload.size) {
             val head = ByteArray(5)

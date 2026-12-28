@@ -41,7 +41,7 @@ export default async function Home() {
         <section className="wrap hero">
           <CubeWord />
           <div className="intro">
-            <h1>Tes jeux Game Boy Color, Game Boy Advance, DS et 3DS, sur ton téléphone et ton PC.</h1>
+            <h1>Tes jeux Game Boy Color, Game Boy Advance, DS et 3DS, sur ton téléphone et ton PC. La Wii U, sur ton PC.</h1>
             <div className="downloads" id="telecharger">
               <DownloadButton
                 label="Télécharger pour Android"
@@ -51,8 +51,8 @@ export default async function Home() {
               />
               <DownloadButton
                 label="Télécharger pour Windows"
-                consoles="GBC, GBA, DS, 3DS et RPG Maker"
-                needs="Windows 64 bits, OpenGL 4.3 pour la 3DS"
+                consoles="GBC, GBA, DS, 3DS, Wii U et RPG Maker"
+                needs="Windows 64 bits"
                 download={windows}
               />
             </div>
@@ -78,7 +78,12 @@ export default async function Home() {
             </p>
             <p>
               Tes sauvegardes GBC, GBA, DS et RPG Maker passent du téléphone au PC sur le même Wi-Fi, et le téléphone
-              peut servir de manette. Les jeux 3DS doivent être déchiffrés.
+              peut servir de manette. Les jeux 3DS doivent être déchiffrés et
+              demandent, sur PC, une carte graphique avec OpenGL 4.3.
+            </p>
+            <p>
+              La Wii U demande un PC de jeu avec OpenGL 4.5, et ton téléphone peut servir de GamePad. ReBoy lit les formats .wua, .rpx,
+              .wux et .wud, ces deux derniers avec les clés de ta propre console.
             </p>
           </div>
         </section>

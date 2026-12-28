@@ -11,6 +11,8 @@ pub struct Input {
     /// Boutons de manette appuyés depuis la dernière image, par nom.
     pub pressed: Vec<String>,
     stick: [bool; 4],
+    /// Sticks gauche et droit, de -1 à 1, vers la droite et vers le bas.
+    sticks: [(f32, f32); 2],
     /// Le téléphone en mode ReboyRemote : boutons enfoncés, et boutons appuyés à l'instant.
     phone: u32,
     phone_pressed: Vec<&'static str>,
@@ -31,7 +33,7 @@ impl Input {
                 None
             }
         };
-        Input { gilrs, pressed: vec![], stick: [false; 4], phone: 0, phone_pressed: vec![], phone_hold: None, stale: vec![], typing: false }
+        Input { gilrs, pressed: vec![], stick: [false; 4], sticks: [(0.0, 0.0); 2], phone: 0, phone_pressed: vec![], phone_hold: None, stale: vec![], typing: false }
     }
 
     pub fn poll(&mut self) {
@@ -46,8 +48,11 @@ impl Input {
         }
         // Le stick gauche sert aussi de croix, dans les jeux comme dans les menus
         let mut now = [false; 4];
+        self.sticks = [(0.0, 0.0); 2];
         for (_, p) in g.gamepads() {
             let (x, y) = (p.value(Axis::LeftStickX), p.value(Axis::LeftStickY));
+            self.sticks[0] = furthest(self.sticks[0], (x, -y));
+            self.sticks[1] = furthest(self.sticks[1], (p.value(Axis::RightStickX), -p.value(Axis::RightStickY)));
             now = [now[0] || y > STICK, now[1] || y < -STICK, now[2] || x < -STICK, now[3] || x > STICK];
         }
         for (i, name) in ["DPadUp", "DPadDown", "DPadLeft", "DPadRight"].into_iter().enumerate() {
@@ -115,7 +120,8 @@ impl Input {
                 mask |= b.bit();
             }
         }
-        mask | self.phone
+        // Les autres boutons du téléphone n'existent que sur Wii U
+        mask | self.phone & 0xfff
     }
 
     /// Jeux RPG Maker, prévus pour le clavier : boutons enfoncés, et touches à donner telles quelles.
@@ -135,6 +141,21 @@ impl Input {
             }
         }
         (without_opposites(mask | self.pads(controls)), codes)
+    }
+
+    /// Wii U : boutons (numéros libretro) et sticks. Quand le jeu attend du texte (`typing`), le clavier
+    /// n'est plus une manette.
+    pub fn wii_u(&mut self, ctx: &egui::Context, controls: &Controls, typing: bool) -> (u32, [(f32, f32); 2]) {
+        let down = ctx.input(|i| i.keys_down.iter().copied().collect::<Vec<Key>>());
+        if typing != self.typing {
+            self.typing = typing;
+            self.stale = down.clone();
+        }
+        self.stale.retain(|k| down.contains(k));
+        let pad = controls.pad.iter().filter(|(_, name)| self.is_down(name)).fold(0, |m, (b, _)| m | b.bit());
+        let keys = if typing { 0 } else { wii_u_keys(&down, &self.stale, controls) };
+        let mask = without_opposites((pad | keys | self.phone) & 0xffff);
+        (mask, [furthest(self.sticks[0], direction(keys >> Button::LeftUp as u32)), furthest(self.sticks[1], direction(keys >> Button::RightUp as u32))])
     }
 
     /// Ouvre le menu en jeu : bouton central, ou Select + Start.
@@ -163,6 +184,24 @@ impl Input {
         }
         out
     }
+}
+
+/// La position la plus éloignée du centre.
+fn furthest(a: (f32, f32), b: (f32, f32)) -> (f32, f32) {
+    if a.0.hypot(a.1) >= b.0.hypot(b.1) { a } else { b }
+}
+
+/// Stick poussé à fond : un bit par sens, dans l'ordre haut, bas, gauche, droite.
+fn direction(bits: u32) -> (f32, f32) {
+    let on = |i: u32| (bits >> i & 1) as f32;
+    let (x, y) = (on(3) - on(2), on(1) - on(0));
+    let k = x.hypot(y).max(1.0);
+    (x / k, y / k)
+}
+
+fn wii_u_keys(down: &[Key], stale: &[Key], controls: &Controls) -> u32 {
+    let held = |k: &Key| down.contains(k) && !stale.contains(k);
+    controls.keys.iter().filter(|(_, keys)| keys.iter().any(held)).fold(0, |m, (b, _)| m | b.bit())
 }
 
 /// Boutons Y et Z de RPG Maker, que les consoles n'ont pas : clics des deux sticks pour le moteur.
@@ -358,8 +397,26 @@ mod tests {
     }
 
     #[test]
+    fn wii_u_keyboard() {
+        let c = Controls::wii_u();
+        // Chaque bouton du GamePad a sa touche, et aucune ne sert deux fois
+        assert!(Button::WII_U.iter().all(|b| c.keys.get(b).is_some_and(|k| !k.is_empty())));
+        let all: Vec<Key> = c.keys.values().flatten().copied().collect();
+        assert!(all.iter().all(|k| all.iter().filter(|x| *x == k).count() == 1));
+        let m = wii_u_keys(&[Key::X, Key::ArrowUp, Key::E, Key::J], &[], &c);
+        assert_eq!(m, Button::A.bit() | Button::LeftUp.bit() | Button::ZL.bit() | Button::RightLeft.bit());
+        assert_eq!(direction(m >> Button::LeftUp as u32 & 15), (0.0, -1.0));
+        assert_eq!(direction(m >> Button::RightUp as u32), (-1.0, 0.0));
+        assert_eq!(wii_u_keys(&[Key::Enter], &[Key::Enter], &c), 0, "la touche qui a validé le texte n'est pas un bouton");
+        assert_eq!(direction(0b1100), (0.0, 0.0));
+        let (x, y) = direction(0b1010);
+        assert!(x > 0.7 && y > 0.7 && x.hypot(y) < 1.001);
+        assert_eq!(furthest((0.1, 0.0), (0.0, -1.0)), (0.0, -1.0));
+    }
+
+    #[test]
     fn phone_moves_in_menus() {
-        let mut i = Input { gilrs: None, pressed: vec![], stick: [false; 4], phone: 0, phone_pressed: vec![], phone_hold: None, stale: vec![], typing: false };
+        let mut i = Input { gilrs: None, pressed: vec![], stick: [false; 4], sticks: [(0.0, 0.0); 2], phone: 0, phone_pressed: vec![], phone_hold: None, stale: vec![], typing: false };
         i.set_phone(Button::Down.bit(), Button::Down.bit());
         assert!(i.was_pressed("DPadDown"));
         i.set_phone(Button::Down.bit(), 0);
@@ -374,7 +431,7 @@ mod tests {
     #[test]
     fn default_pad_names_exist() {
         let names: Vec<String> = PADS.iter().map(|b| format!("{b:?}")).collect();
-        for n in Controls::default().pad.values() {
+        for n in Controls::default().pad.values().chain(Controls::wii_u().pad.values()) {
             assert!(names.contains(n), "{n}");
         }
     }

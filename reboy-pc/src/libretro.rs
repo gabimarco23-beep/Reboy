@@ -10,6 +10,8 @@ use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI16, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
+use crate::platform::Button;
+use std::time::{Duration, Instant};
 
 pub type GlLoader = Arc<dyn Fn(&CStr) -> *const c_void + Send + Sync>;
 
@@ -185,11 +187,15 @@ static BUTTONS: AtomicU32 = AtomicU32::new(0);
 static TOUCH: AtomicBool = AtomicBool::new(false);
 static TOUCH_X: AtomicI16 = AtomicI16::new(0);
 static TOUCH_Y: AtomicI16 = AtomicI16::new(0);
+/// Sticks : gauche x, y, droit x, y, vers la droite et vers le bas.
+static STICKS: [AtomicI16; 4] = [const { AtomicI16::new(0) }; 4];
 static MUTED: AtomicBool = AtomicBool::new(false);
 static KEYBOARD: Mutex<Option<KeyboardCallback>> = Mutex::new(None);
 /// Touches du clavier à donner au moteur (codes RETROK), et celles qu'il croit enfoncées.
 static KEYS: Mutex<(Vec<u32>, Vec<u32>)> = Mutex::new((Vec::new(), Vec::new()));
-/// Le jeu attend du texte (script assets/reboy_text_input.rb).
+/// Texte pas encore donné à Cemu, et quand le dernier a été validé.
+static TYPED: Mutex<(String, Option<Instant>)> = Mutex::new((String::new(), None));
+/// Le jeu attend du texte (script assets/reboy_text_input.rb, ou clavier de la Wii U).
 static TEXT_MODE: AtomicBool = AtomicBool::new(false);
 /// Le jeu s'est terminé de lui-même.
 static ENDED: AtomicBool = AtomicBool::new(false);
@@ -224,9 +230,26 @@ pub fn set_buttons(mask: u32) {
     BUTTONS.store(mask, Relaxed);
 }
 
+/// Position des sticks, de -1 à 1, vers la droite et vers le bas.
+pub fn set_sticks(left: (f32, f32), right: (f32, f32)) {
+    for (to, v) in STICKS.iter().zip([left.0, left.1, right.0, right.1]) {
+        to.store((v.clamp(-1.0, 1.0) * 32767.0) as i16, Relaxed);
+    }
+}
+
+/// Version OpenGL de la fenêtre.
+pub fn gl_version() -> (u32, u32) {
+    lock(&GL).as_ref().map_or((0, 0), |g| g.version)
+}
+
 /// Touches du clavier enfoncées (codes RETROK), pour les jeux qui le lisent directement.
 pub fn set_keys(codes: Vec<u32>) {
     lock(&KEYS).0 = codes;
+}
+
+/// Texte à écrire dans un jeu Wii U : « \u{8} » efface, « \n » valide.
+pub fn type_text(text: &str) {
+    lock(&TYPED).0.push_str(text);
 }
 
 pub fn text_mode() -> bool {
@@ -332,6 +355,8 @@ unsafe extern "C" fn cb_input_state(port: u32, device: u32, index: u32, id: u32)
     match (device & 0xff, id) {
         (1, 256) => buttons as i16,
         (1, 0..=15) => (buttons >> id & 1) as i16,
+        // Sticks : `index` 0 à gauche, 1 à droite ; `id` 0 pour x, 1 pour y
+        (5, 0 | 1) if index < 2 => STICKS[(index * 2 + id) as usize].load(Relaxed),
         // Souris : seulement le clic, la position passe par le pointeur
         (2, 2) => TOUCH.load(Relaxed) as i16,
         (6, _) if index > 0 => 0,
@@ -467,12 +492,37 @@ unsafe fn accept_hw(cb: *mut HwRender) -> bool {
 
 const EXPERIMENTAL: u32 = 0x10000;
 
+/// Début du message qui montre le texte en cours.
+pub const TYPING: &str = "Texte : ";
+
+/// Messages de Cemu que le joueur peut voir. Ils disent aussi quand le jeu attend un texte.
+fn in_french(m: String) -> String {
+    if m.starts_with("No disc key for ") {
+        return "Ce disque est chiffré et sa clé manque. Importe ton fichier keys.txt dans Paramètres > Wii U, ou mets la clé à côté du jeu, sous le même nom avec l'extension .key.".into();
+    }
+    if m.starts_with("Software keyboard:") {
+        *lock(&TYPED) = Default::default();
+        TEXT_MODE.store(true, Relaxed);
+        return "Le jeu attend un texte : écris-le au clavier ou sur le téléphone, puis Entrée.".into();
+    }
+    match m.strip_prefix("Keyboard: ") {
+        Some(t) => {
+            // Entrée refusée (texte trop court) : le jeu attend toujours
+            if lock(&TYPED).1.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
+                TEXT_MODE.store(true, Relaxed);
+            }
+            format!("{TYPING}{t}")
+        }
+        None => m,
+    }
+}
+
 unsafe extern "C" fn cb_environment(cmd: u32, data: *mut c_void) -> bool {
     match cmd {
         3 => *(data as *mut bool) = true, // GET_CAN_DUPE
         6 | 60 if SHOW_MESSAGES.load(Relaxed) => {
             // SET_MESSAGE, SET_MESSAGE_EXT : le texte est au même endroit
-            let m = text((*(data as *const Message)).msg);
+            let m = in_french(text((*(data as *const Message)).msg));
             // Déjà dit en français par rpgm::prepare
             if !m.is_empty() && !m.contains("run time package") {
                 lock(&MESSAGES).push(m);
@@ -602,14 +652,17 @@ pub struct LoadRequest<'a> {
     pub save_dir: &'a Path,
     pub cache_dir: &'a Path,
     pub options: &'a [Rule],
-    /// Le jeu est un dossier (RPG Maker) : le moteur reçoit son vrai chemin et ses messages sont montrés.
-    pub folder: bool,
+    /// Voir `Platform::in_place`.
+    pub in_place: bool,
+    /// Cemu veut être prévenu que l'image s'en va avant la fermeture du jeu, et lit les caractères tapés.
+    pub cemu: bool,
 }
 
 pub struct Core {
     api: Api,
     pub name: String,
     hw_ready: bool,
+    cemu: bool,
     // Gardés tant que le jeu tourne : certains moteurs lisent directement dedans.
     _rom: Vec<u8>,
     _path: CString,
@@ -661,6 +714,19 @@ fn apply_rules() {
     }
 }
 
+/// Cemu cherche les fonctions de GLX parmi celles du programme, où la fenêtre ne les met pas : sans elles,
+/// il ne trouve pas son contexte OpenGL et l'image reste noire.
+#[cfg(target_os = "linux")]
+fn share_gl() {
+    use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_NOW};
+    for name in ["libGL.so.1", "libX11.so.6"] {
+        match unsafe { Library::open(Some(name), RTLD_NOW | RTLD_GLOBAL) } {
+            Ok(l) => std::mem::forget(l),
+            Err(e) => eprintln!("{name} : {e}"),
+        }
+    }
+}
+
 impl Core {
     pub fn load(req: &LoadRequest) -> Result<Core, String> {
         for d in [req.system_dir, req.save_dir, req.cache_dir] {
@@ -677,15 +743,21 @@ impl Core {
         MUTED.store(false, Relaxed);
         set_buttons(0);
         set_touch(None);
+        set_sticks((0.0, 0.0), (0.0, 0.0));
         *lock(&KEYBOARD) = None;
         *lock(&KEYS) = Default::default();
+        *lock(&TYPED) = Default::default();
         TEXT_MODE.store(false, Relaxed);
         ENDED.store(false, Relaxed);
         *lock(&CRASH) = (None, false);
-        SHOW_MESSAGES.store(req.folder, Relaxed);
+        SHOW_MESSAGES.store(req.in_place, Relaxed);
         lock(&MESSAGES).clear();
         *lock(&DIRS) = Some(Dirs { system: cstring(&req.system_dir.to_string_lossy()), save: cstring(&req.save_dir.to_string_lossy()) });
 
+        #[cfg(target_os = "linux")]
+        if req.cemu {
+            share_gl();
+        }
         unsafe {
             let api = Api::open(&fresh_copy(req.core, req.cache_dir))?;
             (api.set_environment)(cb_environment);
@@ -700,9 +772,9 @@ impl Core {
             let name = format!("{} {}", text(info.library_name), text(info.library_version));
 
             let ext = req.rom.extension().unwrap_or_default().to_string_lossy();
-            let named: PathBuf = if req.folder { req.rom.to_path_buf() } else { req.cache_dir.join(format!("{}.{ext}", req.name)) };
+            let named: PathBuf = if req.in_place { req.rom.to_path_buf() } else { req.cache_dir.join(format!("{}.{ext}", req.name)) };
             let mut rom = Vec::new();
-            if req.folder {
+            if req.in_place {
                 // Rien à copier
             } else if info.need_fullpath {
                 if let Err(e) = link_rom(req.rom, &named) {
@@ -736,7 +808,7 @@ impl Core {
                 av.timing.fps = 60.0;
             }
             *lock(&AV) = Some(av);
-            Ok(Core { api, name, hw_ready: false, _rom: rom, _path: path })
+            Ok(Core { api, name, hw_ready: false, cemu: req.cemu, _rom: rom, _path: path })
         }
     }
 
@@ -763,7 +835,16 @@ impl Core {
     }
 
     pub fn run(&mut self) {
-        send_keys();
+        if self.cemu {
+            send_text();
+        } else {
+            send_keys();
+        }
+        // Start valide aussi le clavier de la Wii U
+        if self.cemu && BUTTONS.load(Relaxed) & Button::Start.bit() != 0 && text_mode() {
+            lock(&TYPED).1 = Some(Instant::now());
+            TEXT_MODE.store(false, Relaxed);
+        }
         unsafe { (self.api.run)() }
     }
 
@@ -800,11 +881,13 @@ impl Core {
 impl Drop for Core {
     fn drop(&mut self) {
         unsafe {
+            let destroy = self.hw().and_then(|hw| hw.context_destroy).filter(|_| self.hw_ready);
+            if let Some(f) = destroy.filter(|_| self.cemu) {
+                f();
+            }
             (self.api.unload_game)();
-            if self.hw_ready {
-                if let Some(HwRender { context_destroy: Some(f), .. }) = self.hw() {
-                    f();
-                }
+            if let Some(f) = destroy.filter(|_| !self.cemu) {
+                f();
             }
             (self.api.deinit)();
         }
@@ -826,6 +909,28 @@ fn send_keys() {
     };
     for (down, code) in changes {
         unsafe { send(down, code, 0, 0) };
+    }
+}
+
+/// Donne à Cemu le texte tapé, caractère par caractère. Son clavier ne lit que les caractères, Entrée et Effacer.
+fn send_text() {
+    let Some(KeyboardCallback { callback: Some(send) }) = *lock(&KEYBOARD) else { return };
+    let text = std::mem::take(&mut lock(&TYPED).0);
+    for c in text.chars() {
+        let code = match c {
+            '\n' => 13,
+            '\u{8}' => 8,
+            c if c.is_control() => continue,
+            c => c as u32,
+        };
+        if c == '\n' {
+            lock(&TYPED).1 = Some(Instant::now());
+            TEXT_MODE.store(false, Relaxed);
+        }
+        unsafe {
+            send(true, code, if c.is_control() { 0 } else { code }, 0);
+            send(false, code, 0, 0);
+        }
     }
 }
 

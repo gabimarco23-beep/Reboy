@@ -1,6 +1,6 @@
 # ReBoy PC
 
-Émulateur **GBA, GBC, NDS et RPG Maker** (XP, VX, VX Ace) pour Windows, écrit en Rust : c'est l'ordinateur qui fait tourner le jeu.
+Émulateur **GBA, GBC, NDS, RPG Maker** (XP, VX, VX Ace) **et Wii U** pour Windows, écrit en Rust : c'est l'ordinateur qui fait tourner le jeu.
 
 **Télécharger** : [ReBoyPC-Installer.exe](https://github.com/gabimarco23-beep/reboy/releases/tag/reboy-pc) (sans droits administrateur).
 
@@ -8,8 +8,11 @@
 - **Jeux** : ajoute un dossier, ReBoy range chaque jeu dans sa console et relit la liste quand tu reviens sur la fenêtre.
 - **Image** : filtres (pixels nets, lissé, Anime4K léger, HQ, LCD, CRT) calculés à la taille de l'écran ; 3D de la NDS jusqu'à 8× la définition d'origine.
 - **Écrans NDS** : quatre dispositions, inversion, stylet à la souris.
+- **Wii U** (moteur Cemu) : jeux `.wua`, `.wux`, `.wud` et dossiers `code` / `content` / `meta`. Télé, GamePad ou les deux à l'écran, tactile à la souris, 3D jusqu'à 3×. Il faut un PC de jeu avec OpenGL 4.5. Les `.wux` et `.wud` demandent les clés lues sur ta console (*Paramètres > Wii U*).
 - **Manettes** Xbox, PlayStation, Switch Pro ; touches modifiables dans *Paramètres > Touches*.
 - **Sauvegardes** dans `ReBoy` (dossier de l'utilisateur), rangées et nommées comme sur le téléphone : `saves/gba/Jeu - Profil.sav`. Elles sont écrites dès que le jeu les change ; celle d'avant la partie reste en `.sav.bak`.
+
+Wii U : chaque profil a sa propre console (`saves/wiiu/Profil`), avec les sauvegardes de tous ses jeux. Pas de sauvegarde rapide : Cemu ne sait pas en faire. Mises à jour et DLC : utilise un `.wua` qui les contient. Au clavier : flèches = stick gauche, I J K L = stick droit, T F G H = croix, E / R = ZL / ZR, V / B = clics des sticks.
 
 En jeu : Échap = menu, Tab = avance rapide, F5 / F8 = sauvegarde rapide / chargement, F11 = plein écran, F12 = capture.
 
@@ -28,7 +31,7 @@ En jeu : Échap = menu, Tab = avance rapide, F5 / F8 = sauvegarde rapide / charg
 | `app.rs`, `app/home.rs`, `background.rs`, `wallpaper.rs`, `ui.rs` | interface (egui) : paramètres et jeu, mode ReBoy, fonds animés, fonds GIF et vidéo, éléments |
 | `library.rs`, `covers.rs`, `saves.rs`, `settings.rs` | jeux, jaquettes, fichiers, réglages |
 
-Les moteurs restent en C/C++ : mGBA, SameBoy, melonDS DS et mkxp-z (voir `MOTEURS.txt`).
+Les moteurs restent en C/C++ : mGBA, SameBoy, melonDS DS, mkxp-z et Cemu (voir `MOTEURS.txt`).
 
 ```sh
 scripts/fetch-cores.sh windows target/release/cores   # ou linux

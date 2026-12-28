@@ -2,6 +2,7 @@
 //!
 //! - saves/<console>/« Jeu - Profil.sav » : la sauvegarde de la cartouche
 //! - saves/rpgm/« Jeu - Profil »/ : les fichiers de sauvegarde d'un jeu RPG Maker
+//! - saves/wiiu/« Profil »/ : la mémoire de la Wii U de ce profil, avec les sauvegardes de tous ses jeux
 //! - states/<console>/« Jeu - Profil.stateN » : les sauvegardes rapides et leur aperçu .png
 //! - screenshots/, covers/
 
@@ -48,13 +49,19 @@ pub struct SavePaths {
     pub base: String,
     pub save_dir: PathBuf,
     pub state_dir: PathBuf,
+    game_dir: PathBuf,
+    platform: Platform,
 }
 
 impl SavePaths {
     pub fn new(root: &Path, game: &Game, profile: &str) -> SavePaths {
+        let base = safe_file_name(&format!("{} - {}", game.title, profile));
+        let save_dir = root.join("saves").join(game.platform.id());
         SavePaths {
-            base: safe_file_name(&format!("{} - {}", game.title, profile)),
-            save_dir: root.join("saves").join(game.platform.id()),
+            game_dir: save_dir.join(if game.platform == Platform::WiiU { safe_file_name(profile) } else { base.clone() }),
+            platform: game.platform,
+            base,
+            save_dir,
             state_dir: root.join("states").join(game.platform.id()),
         }
     }
@@ -63,13 +70,16 @@ impl SavePaths {
         self.save_dir.join(format!("{}.sav", self.base))
     }
 
-    /// RPG Maker : le jeu écrit lui-même ses fichiers, dans un dossier par profil.
+    /// RPG Maker : le jeu écrit lui-même ses fichiers, dans un dossier par profil. Wii U : une console par profil.
     pub fn game_dir(&self) -> PathBuf {
-        self.save_dir.join(&self.base)
+        self.game_dir.clone()
     }
 
-    /// Date de la sauvegarde, s'il y en a une.
+    /// Date de la sauvegarde, s'il y en a une. Inconnue pour la Wii U, qui range les jeux par numéro.
     pub fn saved_at(&self) -> Option<SystemTime> {
+        if self.platform == Platform::WiiU {
+            return None;
+        }
         std::fs::metadata(self.sav()).and_then(|m| m.modified()).ok().max(newest_save(&self.game_dir()))
     }
 
@@ -173,7 +183,12 @@ pub fn known_profiles(root: &Path) -> Vec<String> {
     let mut names: Vec<String> = Platform::ALL
         .into_iter()
         .filter_map(|p| Some((p, std::fs::read_dir(root.join("saves").join(p.id())).ok()?)))
-        .flat_map(|(p, d)| d.flatten().filter_map(move |e| Some(save_name(p, &e)?.rsplit_once(" - ")?.1.to_string())))
+        .flat_map(|(p, d)| {
+            d.flatten().filter_map(move |e| match p {
+                Platform::WiiU => e.path().is_dir().then(|| e.file_name().to_string_lossy().into_owned()),
+                _ => Some(save_name(p, &e)?.rsplit_once(" - ")?.1.to_string()),
+            })
+        })
         .collect();
     names.sort();
     names.dedup();
@@ -240,6 +255,18 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("Game.rxdata.bak")).unwrap(), b"un");
         assert!(p.saved_at().is_some());
         assert_eq!(SavePaths::new(&root, &game, "Joueur 1").other_profiles(&game, "Joueur 1"), ["Merniss"]);
+        assert_eq!(known_profiles(&root), ["Merniss"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn one_wii_u_per_profile() {
+        let root = std::env::temp_dir().join(format!("reboy-wiiu-saves-{}", std::process::id()));
+        let game = |n: &str| Game { path: format!("/x/{n}.wua").into(), title: n.into(), platform: Platform::WiiU };
+        let a = SavePaths::new(&root, &game("Kart"), "Merniss");
+        assert_eq!(a.game_dir(), SavePaths::new(&root, &game("Zelda"), "Merniss").game_dir());
+        assert_ne!(a.game_dir(), SavePaths::new(&root, &game("Kart"), "Joueur 1").game_dir());
+        std::fs::create_dir_all(a.game_dir()).unwrap();
         assert_eq!(known_profiles(&root), ["Merniss"]);
         std::fs::remove_dir_all(&root).unwrap();
     }

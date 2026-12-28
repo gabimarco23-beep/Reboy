@@ -132,7 +132,9 @@ jobs:
               assert (min(carre) > 220) == (n == 2), "la sauvegarde n'est pas relue"
           P
 
+  # Seule la branche main remplace l'installateur public ; les autres le laissent dans les fichiers du build.
   release:
+    if: github.ref == 'refs/heads/main'
     needs: [linux, windows, windows-jeu]
     runs-on: ubuntu-latest
     permissions:
@@ -154,4 +156,4 @@ jobs:
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "ReBoy pour PC (${GITHUB_REF_NAME})" \
-            --notes "Émulateur GBA, GBC, NDS et RPG Maker pour Windows, compilé depuis ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::7}). Télécharge ReBoyPC-Installer.exe et lance-le. Si Windows affiche « Windows a protégé votre ordinateur », clique sur Informations complémentaires puis Exécuter quand même."
+            --notes "Émulateur GBA, GBC, NDS, RPG Maker et Wii U pour Windows, compilé depuis ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::7}). Télécharge ReBoyPC-Installer.exe et lance-le. Si Windows affiche « Windows a protégé votre ordinateur », clique sur Informations complémentaires puis Exécuter quand même."

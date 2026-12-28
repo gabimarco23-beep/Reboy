@@ -6,7 +6,7 @@
 //! un réseau trop lent montre juste moins d'images.
 
 use crate::audio::Resampler;
-use crate::platform::{Button, Platform};
+use crate::platform::Platform;
 use crate::sync::{Receiver, Sender};
 use flate2::{write::ZlibEncoder, Compression};
 use std::collections::VecDeque;
@@ -53,6 +53,8 @@ const SLOW_FOR: Duration = Duration::from_secs(15);
 pub enum Command {
     Menu,
     Turbo,
+    /// Wii U : passer de la télé au GamePad, ou l'inverse.
+    Screen,
 }
 
 /// Ce que le PC affiche, pour que le téléphone montre la bonne manette.
@@ -229,7 +231,7 @@ impl Hub {
             }
             match m[..] {
                 [BUTTONS, a, b] => {
-                    let mask = u16::from_le_bytes([a, b]) as u32 & Button::ALL.iter().fold(0, |m, b| m | b.bit());
+                    let mask = u16::from_le_bytes([a, b]) as u32;
                     st.pressed |= mask & !st.mask;
                     st.mask = mask;
                 }
@@ -260,6 +262,7 @@ impl Hub {
                 }
                 [COMMAND, 1] => st.commands.push(Command::Menu),
                 [COMMAND, 2] => st.commands.push(Command::Turbo),
+                [COMMAND, 3] => st.commands.push(Command::Screen),
                 [PING, a, b, c, d] => {
                     st.pongs.push([a, b, c, d]);
                     drop(st);
@@ -308,6 +311,8 @@ impl Hub {
                     Some(Platform::Gbc) => 2,
                     Some(Platform::Nds) => 3,
                     Some(Platform::Rpgm) => 4,
+                    // 5 : 3DS
+                    Some(Platform::WiiU) => 6,
                 };
                 tx.send(&[&[STATUS, platform, s.menu as u8 | (s.turbo as u8) << 1 | CAN_PLAY_ON_PHONE][..], s.title.as_bytes()].concat())?;
             }
@@ -388,6 +393,7 @@ impl Encoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::Button;
 
     #[test]
     fn short_presses_are_never_lost() {

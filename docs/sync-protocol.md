@@ -77,13 +77,13 @@ attendre de réponse. Code : `pad/PadLink.kt` et `reboy-pc/src/pad.rs`. Test : `
 | `1` touches | u16 : tous les boutons enfoncés, un bit par numéro libretro |
 | `2` écran tactile | appuyé (u8), x et y (u16, de 0 à 65535 sur l'écran du bas) |
 | `3` image reçue | |
-| `4` commande | `1` menu, `2` avance rapide |
+| `4` commande | `1` menu, `2` avance rapide, `3` télé ou GamePad (seulement si la console est la Wii U) |
 | `5` signe de vie | u32 renvoyé tel quel, chaque seconde |
 | `6` mode | `1` tout le jeu sur le téléphone, `0` seulement l'écran du bas ; seulement si le PC l'annonce |
 
 | PC vers téléphone | Contenu |
 | --- | --- |
-| `1` état | console (0 aucune, 1 GBA, 2 GBC, 3 NDS, 4 RPG Maker), bits : menu ouvert, avance rapide, « je sais envoyer tout le jeu », puis nom du jeu |
+| `1` état | console (0 aucune, 1 GBA, 2 GBC, 3 NDS, 4 RPG Maker, 6 Wii U), bits : menu ouvert, avance rapide, « je sais envoyer tout le jeu », puis nom du jeu |
 | `2` image | drapeaux (u8 : 1 différence, 2 jeu entier, 4 fenêtre de ReBoy, 8 JPEG ; ni 2 ni 4 = écran du bas), largeur et hauteur (u16), RVB compressé par zlib, en XOR avec l'image d'avant si différence |
 | `3` signe de vie | le u32 reçu |
 | `4` son | stéréo 16 bits, 48 kHz, en mode « tout le jeu » |

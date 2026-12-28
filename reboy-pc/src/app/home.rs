@@ -373,9 +373,9 @@ impl App {
         let text = if self.scan.is_some() {
             "Recherche des jeux…"
         } else if self.settings.folders.is_empty() {
-            "Choisis le dossier où sont tes jeux. GBA, GBC, NDS et RPG Maker peuvent être mélangés."
+            "Choisis le dossier où sont tes jeux. GBA, GBC, NDS, RPG Maker et Wii U peuvent être mélangés."
         } else {
-            "Aucun jeu GBA, GBC ou NDS dans les dossiers choisis. Ajoute un autre dossier."
+            "Aucun jeu trouvé dans les dossiers choisis. Ajoute un autre dossier."
         };
         p.text(card.center_bottom() + vec2(0.0, 26.0), Align2::CENTER_CENTER, text, FontId::proportional(15.0), MUTED);
         if r.clicked() {
@@ -684,7 +684,8 @@ impl App {
         let paths = SavePaths::new(&self.root, g, &self.settings.profile);
         let meta = self.settings.games.get(&g.key()).copied().unwrap_or_default();
         let saved = paths.saved_at();
-        let rpgm = g.platform == Platform::Rpgm;
+        let (rpgm, wii_u) = (g.platform == Platform::Rpgm, g.platform == Platform::WiiU);
+        let cartridge = !rpgm && !wii_u;
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(116.0, 116.0), Sense::hover());
             ui.painter().rect_filled(rect, 8.0, BLACK);
@@ -693,6 +694,7 @@ impl App {
             ui.vertical(|ui| {
                 ui.add(egui::Label::new(RichText::new(g.label()).size(21.0).color(WHITE)).wrap());
                 let save = saved.map_or("aucune sauvegarde".into(), |t| chrono::DateTime::<chrono::Local>::from(t).format("sauvegarde du %d/%m/%Y à %H:%M").to_string());
+                let save = if wii_u { "sauvegardes gardées dans sa propre Wii U".into() } else { save };
                 for t in [format!("{} · {}", g.platform.name(), play_time(meta.play_seconds)), format!("Profil {} : {save}", self.settings.profile)] {
                     ui.label(RichText::new(t).small().color(MUTED));
                 }
@@ -719,18 +721,21 @@ impl App {
         if rpgm {
             self.rpgm_saves(ui, g, &paths);
         }
+        if wii_u && paths.game_dir().is_dir() && self.item(ui, "📁", "Ouvrir le dossier des sauvegardes", false) {
+            open_folder(&paths.game_dir());
+        }
         // Sauvegarde laissée à côté du jeu par un autre émulateur
         let beside = g.path.with_extension("sav");
-        if !rpgm && saved.is_none() && beside.is_file() && self.item(ui, "💾", "Reprendre la sauvegarde trouvée à côté du jeu", false) {
+        if cartridge && saved.is_none() && beside.is_file() && self.item(ui, "💾", "Reprendre la sauvegarde trouvée à côté du jeu", false) {
             self.import_save(&paths, &beside);
         }
         let text = if saved.is_some() { "Remplacer la sauvegarde par un fichier…" } else { "Importer une sauvegarde…" };
-        if !rpgm && self.item(ui, "📥", text, false) {
+        if cartridge && self.item(ui, "📥", text, false) {
             if let Some(f) = rfd::FileDialog::new().set_title("Sauvegarde à importer").add_filter("Sauvegardes", &["sav", "dsv", "srm"]).pick_file() {
                 self.import_save(&paths, &f);
             }
         }
-        if !rpgm && saved.is_some() && self.item(ui, "📤", "Exporter la sauvegarde…", false) {
+        if cartridge && saved.is_some() && self.item(ui, "📤", "Exporter la sauvegarde…", false) {
             if let Some(f) = rfd::FileDialog::new().set_title("Exporter la sauvegarde").set_file_name(format!("{}.sav", paths.base)).save_file() {
                 let text = match std::fs::copy(paths.sav(), &f) {
                     Ok(_) => format!("Sauvegarde exportée : {}", f.display()),

@@ -1,4 +1,4 @@
-// Le mode ReboyRemote : la manette de l'appli Android joue à de vrais jeux NDS, 3DS et RPG Maker sur ReBoy PC. Lancé par scripts/pad-test.sh.
+// Le mode ReboyRemote : la manette de l'appli Android joue à de vrais jeux NDS, 3DS, RPG Maker et Wii U sur ReBoy PC. Lancé par scripts/pad-test.sh.
 import com.reboy.pad.PadLink
 import com.reboy.pad.PadScreen
 import com.reboy.pad.SoundBuffer
@@ -40,7 +40,7 @@ fun testSound() {
     }
 }
 
-/** args : code d'association, image reçue à écrire, facteur attendu (1 ou 2), bouton « Reprendre », console (nds, 3ds ou rpgm). */
+/** args : code d'association, image reçue à écrire, facteur attendu (1 ou 2), bouton « Reprendre », console (nds, 3ds, rpgm ou wiiu). */
 fun main(args: Array<String>) {
     testSound()
     val pc = SyncProtocol.pair("127.0.0.1", SyncProtocol.PORT, PHONE, "Téléphone de test", args[0])
@@ -75,6 +75,63 @@ fun main(args: Array<String>) {
         expect("le texte tapé sur le téléphone arrive dans le jeu") {
             synchronized(frames) { last.size == before.size && last.indices.count { i -> (0..16 step 8).any { kotlin.math.abs((last[i] shr it and 0xff) - (before[i] shr it and 0xff)) > 60 } } > last.size / 200 }
         }
+        pad.close()
+        println("Tout est bon.")
+        kotlin.system.exitProcess(0)
+    }
+    if (args[4] == "wiiu") {
+        thread { runCatching { pad.run() } }
+        // Le JPEG change un peu les couleurs ; le jeu de test les prend à 0xe0 au plus
+        fun rgb(x: Float, y: Float) = at(x, y).let { c -> listOf(16, 8, 0).map { c shr it and 0xff > 128 } }
+        val red = listOf(true, false, false); val green = listOf(false, true, false); val blue = listOf(false, false, true)
+        val white = listOf(true, true, true); val black = listOf(false, false, false)
+        expect("le PC annonce le jeu Wii U et comprend toute la manette") { status.platform == "wiiu" && status.fullControls && !status.wantsText }
+        expect("l'écran du GamePad arrive, seul et entier", 60) {
+            size == 854 to 480 && view == PadScreen.View.BOTTOM && listOf(0.01f to 0.01f, 0.99f to 0.01f, 0.01f to 0.99f, 0.99f to 0.99f).all { (x, y) -> rgb(x, y) == green }
+        }
+        for ((x, y) in listOf(0.5f to 0.5f, 0.1f to 0.1f, 0.9f to 0.9f)) {
+            pad.touch(x, y, true)
+            expect("toucher le GamePad en $x, $y") { rgb(x, y) == white }
+            pad.touch(0f, 0f, false)
+            expect("lever le doigt") { rgb(x, y) == green }
+        }
+        pad.playHere(true)
+        expect("la télé arrive, entière", 30) { view == PadScreen.View.GAME && rgb(0.01f, 0.99f) == red && rgb(0.99f, 0.01f) == red && rgb(70 / 1280f, 70 / 720f) == white }
+        // Dans l'ordre des carrés du jeu de test (voir test-roms/wiiu.cpp)
+        val buttons = listOf("A" to 8, "B" to 0, "X" to 9, "Y" to 1, "L" to 10, "R" to 11, "ZL" to 12, "ZR" to 13, "+" to 3, "−" to 2, "haut" to 4, "bas" to 5, "gauche" to 6, "droite" to 7, "clic du stick gauche" to 14, "clic du stick droit" to 15)
+        fun lit() = buttons.indices.filter { rgb((70 + 72 * it) / 1280f, 650 / 720f) == white }
+        for ((i, b) in buttons.withIndex()) {
+            pad.button(b.second, true)
+            expect("${b.first}, seul") { lit() == listOf(i) }
+            pad.button(b.second, false)
+            expect("relâché") { lit().isEmpty() }
+        }
+        fun stick(name: String, x0: Int, color: List<Boolean>, move: (Float, Float) -> Unit) {
+            for ((x, y) in listOf(1f to 0f, -1f to 0f, 0f to 1f, 0f to -1f)) {
+                move(x, y)
+                expect("stick $name vers $x, $y") { rgb((x0 + 30 + 190 * x) / 1280f, (360 + 190 * y) / 720f) == color }
+                move(0f, 0f)
+                expect("il revient au centre") { rgb((x0 + 30 + 190 * x) / 1280f, (360 + 190 * y) / 720f) == red }
+            }
+        }
+        stick("gauche", 370, white, pad::leftStick)
+        stick("droit", 850, black, pad::rightStick)
+        pad.switchScreen()
+        expect("le GamePad à la place de la télé", 20) { view == PadScreen.View.GAME && rgb(0.5f, 0.5f) == green && rgb(0.02f, 0.98f) == green }
+        pad.touch(0.3f, 0.6f, true)
+        expect("et il répond au doigt") { rgb(0.3f, 0.6f) == white }
+        pad.touch(0f, 0f, false)
+        pad.switchScreen()
+        expect("retour à la télé", 20) { rgb(0.5f, 0.2f) == red }
+        pad.button(12, true); pad.button(13, true)
+        expect("le jeu demande un texte, le téléphone le sait", 20) { status.wantsText }
+        pad.button(12, false); pad.button(13, false)
+        Thread.sleep(1000)
+        pad.type("Zoé 2"); pad.type("\b"); pad.type("1")
+        Thread.sleep(500)
+        pad.type("\n")
+        expect("le texte arrive exactement dans le jeu, accent compris", 20) { rgb(0.5f, 0.2f) == blue }
+        expect("et le clavier peut se refermer") { !status.wantsText }
         pad.close()
         println("Tout est bon.")
         kotlin.system.exitProcess(0)

@@ -23,44 +23,54 @@ pub fn layout(platform: Platform, size: (u32, u32), area: Rect, s: &ConsoleSetti
         // Certains jeux RPG Maker se jouent à la souris
         return vec![Part { src: unit, dst: fit(vec2(w as f32, h as f32), area, s.scale), touch: platform == Platform::Rpgm }];
     }
-    let screen = vec2(w as f32, h as f32 / 2.0);
+    // Les deux écrans de la 3DS n'ont pas la même largeur
+    let half = h as f32 / 2.0;
     let top = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 0.5));
-    let bottom = Rect::from_min_max(pos2(0.0, 0.5), pos2(1.0, 1.0));
+    let bottom = bottom_screen(platform);
     let (first, second) = if s.swap_screens { (bottom, top) } else { (top, bottom) };
+    let (one, two) = (vec2(w as f32 * first.width(), half), vec2(w as f32 * second.width(), half));
     let (a, b) = match s.layout {
         NdsLayout::Vertical => {
-            let r = fit(vec2(screen.x, screen.y * 2.0), area, s.scale);
-            r.split_top_bottom_at_fraction(0.5)
+            let r = fit(vec2(one.x.max(two.x), half * 2.0), area, s.scale);
+            let (a, b) = r.split_top_bottom_at_fraction(0.5);
+            let centered = |r: Rect, x: f32| Rect::from_center_size(r.center(), vec2(r.width() * x / one.x.max(two.x), r.height()));
+            (centered(a, one.x), centered(b, two.x))
         }
         NdsLayout::SideBySide => {
-            let r = fit(vec2(screen.x * 2.0, screen.y), area, s.scale);
-            r.split_left_right_at_fraction(0.5)
+            let r = fit(vec2(one.x + two.x, half), area, s.scale);
+            r.split_left_right_at_fraction(one.x / (one.x + two.x))
         }
         NdsLayout::LargeSmall => {
-            let mut k = (area.height() / screen.y).min(area.width() / (screen.x * 1.35));
+            let mut k = (area.height() / half).min(area.width() / (one.x + two.x * 0.35));
             if s.scale == Scale::Integer && k >= 1.0 {
                 k = k.floor();
             }
-            let big = screen * k;
-            let small_k = ((area.width() - big.x) / screen.x).min(k * 0.6).max(0.0);
-            let small = screen * small_k;
+            let big = one * k;
+            let small = two * ((area.width() - big.x) / two.x).min(k * 0.6).max(0.0);
             let min = pos2(area.center().x - (big.x + small.x) / 2.0, area.center().y - big.y / 2.0);
             let big = Rect::from_min_size(min, big);
             (big, Rect::from_min_size(big.right_top(), small))
         }
         NdsLayout::TopFocus => {
-            let big = fit(screen, area, s.scale);
-            let small = big.size() * 0.3;
+            let big = fit(one, area, s.scale);
+            let small = vec2(big.width() * two.x / one.x, big.height()) * 0.3;
             (big, Rect::from_min_size(area.max - small, small))
         }
     };
     vec![Part { src: first, dst: a, touch: s.swap_screens }, Part { src: second, dst: b, touch: !s.swap_screens }]
 }
 
-/// NDS dont l'écran du bas est sur le téléphone : celui du haut prend toute la place.
-pub fn top_only(area: Rect, scale: Scale) -> Vec<Part> {
+/// Zone de l'écran du bas dans l'image, de 0 à 1.
+fn bottom_screen(platform: Platform) -> Rect {
+    let [x, y, w, h] = platform.bottom_screen();
+    Rect::from_min_size(pos2(x, y), vec2(w, h))
+}
+
+/// L'écran du bas est sur le téléphone : celui du haut prend toute la place.
+pub fn top_only(platform: Platform, area: Rect, scale: Scale) -> Vec<Part> {
     let src = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 0.5));
-    vec![Part { src, dst: fit(vec2(256.0, 192.0), area, scale), touch: false }]
+    let (w, h) = platform.frame_size();
+    vec![Part { src, dst: fit(vec2(w as f32, h as f32 / 2.0), area, scale), touch: false }]
 }
 
 /// Une image entière, par exemple celle que diffuse le téléphone.
@@ -271,34 +281,38 @@ impl Renderer {
         Some((w, h, px))
     }
 
-    /// Image du jeu pour le téléphone, en RGBA, tête en haut : l'écran du bas de la NDS, ou tout (`whole`).
-    /// `scale` limite la définition de la NDS, à `scale` × 256 × 192 par écran.
-    pub fn read_for_phone(&mut self, gl: &glow::Context, f: &Frame, nds: bool, whole: bool, scale: u32) -> Option<(u32, u32, Vec<u8>)> {
+    /// Image du jeu pour le téléphone, en RGBA, tête en haut : l'écran du bas, ou tout (`whole`).
+    /// `scale` limite la définition des consoles à deux écrans, à `scale` fois celle d'origine.
+    pub fn read_for_phone(&mut self, gl: &glow::Context, f: &Frame, platform: Platform, whole: bool, scale: u32) -> Option<(u32, u32, Vec<u8>)> {
         let (w, h) = (f.width, f.height);
         if w == 0 || h == 0 {
             return None;
         }
-        let top = if whole { 0 } else { h / 2 };
+        let dual = platform.dual_screen();
+        let native = platform.frame_size();
+        let [x, y, ww, _] = if whole { [0.0, 0.0, 1.0, 1.0] } else { platform.bottom_screen() };
+        let part = |size: u32, k: f32| (size as f32 * k).round() as u32;
+        let (left, top, width) = (part(w, x), part(h, y), part(w, ww));
         if !f.hardware {
             // Image calculée par le processeur : déjà en mémoire, réduite s'il le faut en sautant des pixels
-            let step = if nds { (w / (256 * scale)).max(1) } else { w.max(h).div_ceil(PHONE_MAX) };
+            let step = if dual { (w / (native.0 * scale)).max(1) } else { w.max(h).div_ceil(PHONE_MAX) };
             let (row, px) = (w as usize * 4, &f.pixels);
-            if step == 1 {
+            if step == 1 && width == w {
                 return px.get(row * top as usize..row * h as usize).map(|p| (w, h - top, p.to_vec()));
             }
-            let (sw, sh) = (w / step, (h - top) / step);
+            let (sw, sh) = (width / step, (h - top) / step);
             let mut out = Vec::with_capacity((sw * sh * 4) as usize);
             for y in 0..sh {
                 let line = px.get((top + y * step) as usize * row..)?.get(..row)?;
-                (0..sw).for_each(|x| out.extend(&line[(x * step) as usize * 4..][..4]));
+                (0..sw).for_each(|x| out.extend(&line[(left + x * step) as usize * 4..][..4]));
             }
             return Some((sw, sh, out));
         }
         let t = self.target.as_ref()?;
         let (fbo, fw, fh) = (t.fbo, w.min(t.size.0) as i32, h.min(t.size.1) as i32);
-        let size = if nds {
-            let k = (w / 256).clamp(1, scale);
-            (256 * k, if whole { 384 * k } else { 192 * k })
+        let size = if dual {
+            let k = (w / native.0).clamp(1, scale);
+            (part(native.0 * k, ww), if whole { native.1 * k } else { native.1 / 2 * k })
         } else {
             shrunk(w, h)
         };
@@ -310,7 +324,7 @@ impl Renderer {
             (false, true) => (0, fh),
             (false, false) => (fh / 2, fh),
         };
-        self.copy(gl, Some(fbo), [0, y0, fw, y1], size)
+        self.copy(gl, Some(fbo), [left as i32, y0, (left + width).min(fw as u32) as i32, y1], size)
     }
 
     /// Ce que montre la fenêtre, pour le téléphone. À appeler une fois tout le reste dessiné.
@@ -370,6 +384,14 @@ impl Renderer {
     }
 }
 
+/// L'interface dessine dans une zone limitée ; un moteur s'attend à pouvoir dessiner partout.
+pub fn before_core(gl: &glow::Context) {
+    unsafe {
+        gl.disable(glow::SCISSOR_TEST);
+        gl.disable(glow::FRAMEBUFFER_SRGB);
+    }
+}
+
 /// Un moteur laisse l'état OpenGL dans son propre désordre : on remet ce dont l'interface dépend
 /// et qu'elle ne remet pas elle-même.
 pub fn restore_gl(gl: &glow::Context) {
@@ -390,6 +412,8 @@ pub fn restore_gl(gl: &glow::Context) {
         gl.stencil_mask(0xff);
         if !gl.version().is_embedded {
             gl.disable(glow::COLOR_LOGIC_OP);
+            gl.disable(glow::CLIP_DISTANCE0);
+            gl.disable(glow::CLIP_DISTANCE1);
         }
         let v = gl.version();
         for unit in (0..8).rev() {
@@ -444,7 +468,7 @@ void main() {
 }
 ";
 
-/// `at` ne lit jamais hors de l'écran affiché : les deux écrans de la NDS ne débordent pas l'un sur l'autre.
+/// `at` ne lit jamais hors de l'écran affiché : les deux écrans d'une console ne débordent pas l'un sur l'autre.
 const COMMON: &str = "
 uniform sampler2D uTex;
 uniform vec2 uTexSize;
@@ -578,11 +602,25 @@ mod tests {
     #[test]
     fn touch_screen_is_always_the_bottom_one() {
         let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 700.0));
-        for swap in [false, true] {
+        for (p, swap) in [(Platform::Nds, false), (Platform::Nds, true), (Platform::N3ds, false), (Platform::N3ds, true)] {
             let s = ConsoleSettings { swap_screens: swap, ..Default::default() };
-            let t: Vec<_> = layout(Platform::Nds, Platform::Nds.frame_size(), area, &s).into_iter().filter(|p| p.touch).collect();
+            let t: Vec<_> = layout(p, p.frame_size(), area, &s).into_iter().filter(|p| p.touch).collect();
             assert_eq!(t.len(), 1);
             assert_eq!(t[0].src.min.y, 0.5);
+        }
+    }
+
+    #[test]
+    fn screens_keep_their_shape() {
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1366.0, 700.0));
+        for (l, swap) in NdsLayout::ALL.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+            let s = ConsoleSettings { layout: l, swap_screens: swap, ..Default::default() };
+            for (p, top) in [(Platform::Nds, 256.0 / 192.0), (Platform::N3ds, 400.0 / 240.0)] {
+                for part in layout(p, p.frame_size(), area, &s) {
+                    let want = if part.src.min.y == 0.0 { top } else { 4.0 / 3.0 };
+                    assert!((part.dst.width() / part.dst.height() - want).abs() < 0.01, "{p:?} {l:?} {swap} {part:?}");
+                }
+            }
         }
     }
 }

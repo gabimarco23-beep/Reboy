@@ -8,11 +8,12 @@ use crate::covers::Covers;
 use crate::input::{self, Input};
 use crate::library::{self, Game};
 use crate::libretro;
+use crate::n3ds;
 use crate::pad;
 use crate::platform::{Button, Platform};
 use crate::saves::SavePaths;
 use crate::session::{self, Command, Session, SLOTS};
-use crate::settings::{Filter, NdsLayout, Scale, Settings};
+use crate::settings::{Filter, NdsLayout, Scale, Settings, TextureFilter, N3DS_LANGUAGES, N3DS_REGIONS};
 use crate::sync::{Event, SaveSync};
 use crate::ui::{self as w, BLACK, LINE, MUTED, SURFACE, SURFACE_HIGH, WHITE};
 use crate::video::{self, Part, Renderer};
@@ -65,6 +66,7 @@ enum View {
 enum MenuPage {
     Main,
     Settings,
+    Controls,
 }
 
 #[derive(PartialEq)]
@@ -93,6 +95,8 @@ pub struct App {
     games: Vec<Game>,
     /// Recherche des jeux en cours, dans son propre fil.
     scan: Option<Receiver<Vec<Game>>>,
+    /// Copie d'une carte SD 3DS en cours ; donne le message de fin.
+    importing: Option<Receiver<String>>,
     /// Le joueur a demandé la recherche : on lui dit ce qu'elle donne.
     announce_scan: bool,
     scanned_once: bool,
@@ -113,6 +117,9 @@ pub struct App {
     turbo: bool,
     /// RPG Maker : le clavier sert à écrire, choisi à la main dans le menu.
     typing: bool,
+    /// Texte du téléphone pas encore donné au jeu, et depuis quand sa première lettre est enfoncée.
+    typed: std::collections::VecDeque<char>,
+    typed_at: Option<Instant>,
     waiting: Option<Waiting>,
     toasts: Vec<(String, Instant)>,
     error: Option<String>,
@@ -170,6 +177,7 @@ impl App {
         let mut app = App {
             games: vec![],
             scan: None,
+            importing: None,
             announce_scan: false,
             scanned_once: false,
             home: Home::new(matches!(start, Start::Home) && std::env::var_os("REBOY_NO_INTRO").is_none()),
@@ -185,6 +193,8 @@ impl App {
             thumbs: vec![],
             turbo: false,
             typing: false,
+            typed: Default::default(),
+            typed_at: None,
             waiting: None,
             toasts: vec![],
             error: None,
@@ -272,6 +282,11 @@ impl App {
                 self.menu = None;
                 self.turbo = false;
                 self.typing = false;
+                self.typed.clear();
+                self.typed_at = None;
+                if game.platform == Platform::N3ds {
+                    self.toasts.push(("Pour voir les touches : Échap, puis Touches".into(), Instant::now()));
+                }
                 self.slot = 0;
                 self.started = Instant::now();
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -379,7 +394,7 @@ impl App {
     }
 
     fn pick_folder(&mut self) {
-        if let Some(dir) = rfd::FileDialog::new().set_title("Dossier des jeux GBA, GBC, NDS et RPG Maker").pick_folder() {
+        if let Some(dir) = rfd::FileDialog::new().set_title("Dossier des jeux GBA, GBC, NDS, 3DS et RPG Maker").pick_folder() {
             self.settings.add_folder(dir);
             self.folders_changed();
         }
@@ -390,6 +405,22 @@ impl App {
             self.settings.files.push(f);
             self.folders_changed();
         }
+    }
+
+    /// Reprend les sauvegardes 3DS du téléphone, d'Azahar ou de Citra, sans bloquer la fenêtre : il peut y avoir des Go.
+    fn import_sdmc(&mut self) {
+        let Some(from) = rfd::FileDialog::new().set_title("Dossier « sdmc » d'Azahar, de Citra ou du téléphone").pick_folder() else { return };
+        let (send, done) = channel();
+        let (root, ctx) = (self.root.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let _ = send.send(match crate::n3ds::import_sdmc(&root, &from) {
+                Ok(n) => format!("Carte SD 3DS reprise : {n} fichiers. Les anciens fichiers différents sont gardés en .bak"),
+                Err(e) => format!("Import impossible : {e}"),
+            });
+            ctx.request_repaint();
+        });
+        self.importing = Some(done);
+        self.toasts.push(("Copie de la carte SD 3DS…".into(), Instant::now()));
     }
 
     fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
@@ -439,7 +470,7 @@ impl App {
             Tab::Look => self.look_tab(ui),
             Tab::Profiles => self.profiles_tab(ui),
             Tab::General => self.general_tab(ui),
-            Tab::Controls => self.controls_tab(ui),
+            Tab::Controls => self.controls_tab(ui, None),
             Tab::Phone => self.phone_tab(ui),
             Tab::Console(p) => {
                 if self.console_settings(ui, p) {
@@ -476,7 +507,7 @@ impl App {
 
     /// Sauvegardes partagées avec le téléphone.
     fn phone_tab(&mut self, ui: &mut Ui) {
-        ui.label("Une fois associé, le téléphone partage ses sauvegardes GBA, GBC, NDS et RPG Maker avec ce PC, et peut servir de manette (mode ReboyRemote).");
+        ui.label("Une fois associé, le téléphone partage ses sauvegardes GBA, GBC, NDS et RPG Maker avec ce PC, et peut servir de manette et de clavier (mode ReboyRemote). Les sauvegardes 3DS se reprennent depuis la fiche d'un jeu.");
         ui.label(RichText::new("Les deux doivent être sur le même réseau. Pour les sauvegardes, le jeu doit avoir le même nom de fichier et de profil des deux côtés.").small().color(MUTED));
         ui.add_space(12.0);
         if let Some((code, left)) = self.sync.pairing() {
@@ -500,7 +531,7 @@ impl App {
             ui.label(RichText::new(e).color(WHITE));
         }
         ui.add_space(16.0);
-        if w::toggle(ui, "Écran du bas NDS sur le téléphone", &mut self.settings.phone_screen) {
+        if w::toggle(ui, "Écran du bas (NDS, 3DS) sur le téléphone", &mut self.settings.phone_screen) {
             self.changed();
         }
         let pad = self.sync.pad().connected();
@@ -551,21 +582,28 @@ impl App {
         self.toasts.push((text, Instant::now()));
     }
 
-    fn controls_tab(&mut self, ui: &mut Ui) {
+    /// Toutes les touches, ou celles de la console du jeu en cours.
+    fn controls_tab(&mut self, ui: &mut Ui, playing: Option<Platform>) {
         let pads = self.input.names();
         ui.label(RichText::new(if pads.is_empty() { "Aucune manette branchée. Xbox, PS4, PS5 et Switch Pro sont reconnues.".to_string() } else { format!("Manette : {}", pads.join(", ")) }).color(MUTED));
+        let n3ds = playing.is_none_or(|p| p == Platform::N3ds);
         egui::Grid::new("touches").num_columns(3).spacing(vec2(24.0, 8.0)).show(ui, |ui| {
             for t in ["Bouton", "Clavier", "Manette"] {
                 ui.label(RichText::new(t).color(MUTED));
             }
             ui.end_row();
-            for b in Button::ALL {
-                ui.label(b.label());
+            for b in Button::ALL.into_iter().chain(Button::N3DS_ONLY.into_iter().filter(|_| n3ds)) {
+                if b == Button::Zl && playing.is_none() {
+                    ui.label(RichText::new("Seulement sur 3DS").color(MUTED));
+                    ui.end_row();
+                }
+                ui.label(RichText::new(b.label()).size(17.0).strong().color(WHITE));
                 let keys = self.settings.controls.keys.get(&b).map(|k| k.iter().map(|k| key_label(*k)).collect::<Vec<_>>().join(" ou ")).unwrap_or_default();
-                let pad = self.settings.controls.pad.get(&b).map(|n| input::pad_label(n).to_string()).unwrap_or_default();
+                let stick = if b.bit() > Button::N3DS { "Stick droit" } else { "" };
+                let pad = self.settings.controls.pad.get(&b).map(|n| input::pad_label(n).to_string()).unwrap_or_else(|| stick.into());
                 for (what, text) in [(Waiting::Key(b), keys), (Waiting::Pad(b), pad)] {
                     let waiting = self.waiting.as_ref() == Some(&what);
-                    let r = ui.add_sized(vec2(190.0, 34.0), egui::Button::new(if waiting { "Appuie…".to_string() } else { text }));
+                    let r = ui.add_sized(vec2(190.0, 34.0), egui::Button::new(RichText::new(if waiting { "Appuie…".to_string() } else { text }).size(16.0).strong().color(WHITE)));
                     w::focus_ring(ui, &r);
                     if r.clicked() {
                         self.waiting = Some(what);
@@ -574,6 +612,10 @@ impl App {
                 ui.end_row();
             }
         });
+        if n3ds {
+            ui.add_space(6.0);
+            ui.label(RichText::new("3DS : les flèches et la croix déplacent aussi le Circle Pad, le stick gauche de la manette est le Circle Pad, et la souris touche l'écran du bas.").color(MUTED));
+        }
         ui.add_space(8.0);
         let r = ui.button("Touches d'origine");
         w::focus_ring(ui, &r);
@@ -581,7 +623,7 @@ impl App {
             self.settings.controls = Default::default();
             self.changed();
         }
-        ui.label(RichText::new("En jeu : Échap ou bouton central = menu, Tab ou RT = avance rapide, F5 = sauvegarde rapide, F8 = la charger, F12 = capture. Dans les jeux RPG Maker, les lettres gardent leur rôle d'origine : C ou Entrée valide, X annule.").small().color(MUTED));
+        ui.label(RichText::new("En jeu : Échap ou bouton central = menu, Tab ou RT = avance rapide (RT est ZR sur 3DS), F5 = sauvegarde rapide, F8 = la charger, F12 = capture. Dans les jeux RPG Maker, les lettres gardent leur rôle d'origine : C ou Entrée valide, X annule.").small().color(MUTED));
     }
 
     /// Une touche attendue par l'écran « Touches ».
@@ -610,7 +652,7 @@ impl App {
     }
 
     fn games_tab(&mut self, ui: &mut Ui) {
-        ui.label("ReBoy range tout seul chaque jeu dans sa console (.gba, .gb, .gbc, .nds), même dans les sous-dossiers.");
+        ui.label("ReBoy range tout seul chaque jeu dans sa console (.gba, .gb, .gbc, .nds, .3ds), même dans les sous-dossiers.");
         ui.label(RichText::new("La liste se met à jour quand tu reviens sur ReBoy. Tu peux aussi glisser un jeu ou un dossier dans la fenêtre.").small().color(MUTED));
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
@@ -623,7 +665,7 @@ impl App {
                 match i {
                     0 => self.pick_folder(),
                     1 => {
-                        if let Some(f) = rfd::FileDialog::new().set_title("Jeu à ajouter").add_filter("Jeux", &["gba", "gb", "gbc", "nds"]).pick_file() {
+                        if let Some(f) = rfd::FileDialog::new().set_title("Jeu à ajouter").add_filter("Jeux", &Platform::ALL.iter().flat_map(|p| p.extensions()).collect::<Vec<_>>()).pick_file() {
                             self.add_file(f);
                         }
                     }
@@ -670,16 +712,50 @@ impl App {
         let c = self.settings.console_mut(p);
         let mut changed = w::choice(ui, "Filtre", &mut c.filter, &Filter::ALL.map(|f| (f, f.label().to_string())));
         changed |= w::choice(ui, "Taille de l'image", &mut c.scale, &Scale::ALL.map(|s| (s, s.label().to_string())));
-        if p == Platform::Nds {
+        if p.dual_screen() {
             let sizes = [1, 2, 3, 4, 6, 8].map(|n| (n, if n == 1 { "Origine".to_string() } else { format!("{n}×") }));
             changed |= w::choice(ui, "Définition de la 3D", &mut c.resolution, &sizes);
             ui.label(RichText::new("Selon le moteur, ce réglage peut n'agir qu'au prochain lancement du jeu.").small().color(MUTED));
             changed |= w::choice(ui, "Écrans", &mut c.layout, &NdsLayout::ALL.map(|l| (l, l.label().to_string())));
             changed |= w::toggle(ui, "Inverser les écrans", &mut c.swap_screens);
+            if p == Platform::N3ds {
+                changed |= self.n3ds_settings(ui);
+            }
         } else if p != Platform::Rpgm {
             changed |= w::toggle(ui, "Couleurs d'origine", &mut c.color_correction);
             changed |= w::toggle(ui, "Anti-scintillement", &mut c.frame_blending);
         }
+        changed
+    }
+
+    fn n3ds_settings(&mut self, ui: &mut Ui) -> bool {
+        let profile = n3ds::short_name(&self.settings.profile);
+        let s = &mut self.settings.n3ds;
+        let filters = TextureFilter::ALL.map(|f| (f, if f == TextureFilter::None { "Aucun".into() } else { f.core_value().to_string() }));
+        let mut changed = w::choice(ui, "Filtre des textures", &mut s.texture_filter, &filters);
+        changed |= w::toggle(ui, "Relief rouge et cyan (lunettes)", &mut s.anaglyph);
+        if s.anaglyph {
+            changed |= w::slider(ui, "Profondeur du relief", &mut s.depth, 0..=100, " %");
+        }
+        changed |= w::toggle(ui, "Calcul précis des ombres et couleurs (plus lent)", &mut s.accurate_mul);
+        changed |= w::toggle(ui, "Textures personnalisées", &mut s.custom_textures);
+        ui.add_space(8.0);
+        for (label, value, list) in [("Langue de la console", &mut s.language, &N3DS_LANGUAGES), ("Région", &mut s.region, &N3DS_REGIONS)] {
+            let mut i = list.iter().position(|(v, _)| v == value).unwrap_or(0);
+            let names: Vec<_> = list.iter().enumerate().map(|(i, (_, name))| (i, name.to_string())).collect();
+            if w::choice(ui, label, &mut i, &names) {
+                *value = list[i].0.into();
+                changed = true;
+            }
+        }
+        w::row(ui, "Nom du joueur", |ui| {
+            let r = ui.add(egui::TextEdit::singleline(&mut s.username).hint_text(&profile).char_limit(10).desired_width(200.0).margin(vec2(10.0, 8.0)));
+            changed |= r.changed();
+        });
+        ui.label(RichText::new("Quand un jeu ouvre le clavier de la 3DS, le moteur ne sait pas l'afficher et répond ce nom tout seul. Écris donc ici ce que le jeu demande, puis relance-le. Les jeux qui dessinent leur propre clavier marchent normalement, au stylet.").small().color(MUTED));
+        changed |= w::toggle(ui, "New 3DS (plus puissante)", &mut s.new_3ds);
+        changed |= w::slider(ui, "Vitesse du processeur", &mut s.cpu_clock, 25..=400, " %");
+        ui.label(RichText::new("La langue, la région, le nom et le modèle de console sont pris en compte au prochain lancement du jeu.").small().color(MUTED));
         changed
     }
 
@@ -695,8 +771,8 @@ impl App {
         let console = self.settings.console(platform).clone();
         let full = self.sync.pad().full();
         // Seulement l'écran du bas sur le téléphone : celui du haut prend toute la fenêtre
-        let on_phone = platform == Platform::Nds && self.settings.phone_screen && !full && self.sync.pad().connected().is_some();
-        let parts = if on_phone { video::top_only(area, console.scale) } else {
+        let on_phone = platform.dual_screen() && self.settings.phone_screen && !full && self.sync.pad().connected().is_some();
+        let parts = if on_phone { video::top_only(platform, area, console.scale) } else {
             // Un jeu RPG Maker choisit la taille de son image
             let f = libretro::frame();
             let size = if platform == Platform::Rpgm && f.width > 0 && f.height > 0 { (f.width, f.height) } else { platform.frame_size() };
@@ -708,7 +784,7 @@ impl App {
             return;
         }
         self.draw_stage(ui, area, parts, console, on_phone || full);
-        if self.turbo_on(&ctx) && self.menu.is_none() {
+        if self.turbo_on(&ctx, platform) && self.menu.is_none() {
             ui.painter().text(area.right_top() + vec2(-14.0, 12.0), Align2::RIGHT_TOP, format!("{}×", self.settings.fast_forward), w::mono(18.0), WHITE);
         }
         if self.settings.show_fps {
@@ -725,8 +801,28 @@ impl App {
         ctx.request_repaint();
     }
 
-    fn turbo_on(&self, ctx: &egui::Context) -> bool {
-        self.turbo || ctx.input(|i| i.key_down(Key::Tab)) || self.input.is_down("RightTrigger2")
+    /// Texte tapé sur le téléphone : une lettre à la fois, tenue assez longtemps pour que le jeu la voie, puis lâchée.
+    /// Dit aussi si c'est Entrée, que beaucoup de jeux lisent comme un bouton.
+    fn typed_keys(&mut self, ctx: &egui::Context) -> Option<(bool, Vec<u32>)> {
+        const HOLD: Duration = Duration::from_millis(60);
+        self.typed.extend(self.phone.text.drain(..));
+        let c = *self.typed.front()?;
+        ctx.request_repaint();
+        let since = self.typed_at.get_or_insert_with(Instant::now).elapsed();
+        if since < HOLD {
+            return Some((c == '\n', input::typed_keys(c)));
+        }
+        if since >= HOLD * 2 {
+            self.typed.pop_front();
+            self.typed_at = None;
+        }
+        Some((false, vec![]))
+    }
+
+    fn turbo_on(&self, ctx: &egui::Context, platform: Platform) -> bool {
+        // Sur 3DS, cette gâchette est le bouton ZR
+        let trigger = platform != Platform::N3ds && self.input.is_down("RightTrigger2");
+        self.turbo || ctx.input(|i| i.key_down(Key::Tab)) || trigger
     }
 
     fn game_input(&mut self, ctx: &egui::Context, platform: Platform, parts: &[Part]) {
@@ -739,7 +835,7 @@ impl App {
         if key(Key::Escape) || self.input.menu_pressed() || asked(pad::Command::Menu) || back {
             match self.menu {
                 None => self.open_menu(ctx),
-                Some(MenuPage::Settings) => self.menu = Some(MenuPage::Main),
+                Some(MenuPage::Settings | MenuPage::Controls) => self.menu = Some(MenuPage::Main),
                 Some(MenuPage::Main) => self.menu = None,
             }
         }
@@ -753,17 +849,33 @@ impl App {
             self.screenshot();
         }
         let playing = self.menu.is_none();
+        let mut sticks = [0; 4];
         let (buttons, keys) = match platform {
             _ if !playing => (0, vec![]),
-            Platform::Rpgm => self.input.rpg_maker(ctx, &self.settings.controls, self.typing || libretro::text_mode()),
-            _ => (self.input.mask(ctx, &self.settings.controls), vec![]),
+            Platform::Rpgm => {
+                let (buttons, keys) = self.input.rpg_maker(ctx, &self.settings.controls, self.typing || libretro::text_mode());
+                match self.typed_keys(ctx) {
+                    Some((enter, typed)) => (if enter { buttons | Button::A.bit() } else { buttons }, typed),
+                    None => (buttons, keys),
+                }
+            }
+            Platform::N3ds => {
+                let (buttons, s) = self.input.n3ds(ctx, &self.settings.controls, self.phone.sticks);
+                sticks = s;
+                (buttons, vec![])
+            }
+            _ => (self.input.mask(ctx, &self.settings.controls, Some(platform)), vec![]),
         };
+        libretro::set_sticks(sticks);
         libretro::set_buttons(buttons);
         libretro::set_keys(keys);
         let touch = ctx.input(|i| i.pointer.primary_down().then(|| i.pointer.interact_pos()).flatten()).filter(|_| playing);
         // Écran du bas touché sur le téléphone, sinon à la souris
         let phone = self.phone.touch.filter(|_| playing).and_then(|(x, y)| match platform {
-            Platform::Nds => Some((x, 0.5 + y * 0.5)),
+            p if p.dual_screen() => {
+                let [left, top, w, h] = p.bottom_screen();
+                Some((left + x * w, top + y * h))
+            }
             Platform::Rpgm => Some((x, y)),
             _ => None,
         });
@@ -776,13 +888,16 @@ impl App {
             let t = (pos - p.dst.min) / p.dst.size();
             Some((p.src.min.x + t.x * p.src.width(), p.src.min.y + t.y * p.src.height()))
         })));
-        let turbo = self.turbo_on(ctx);
+        let turbo = self.turbo_on(ctx, platform);
         let mut stage = lock(&self.stage);
         let mut fatal = false;
         if let Some(s) = &mut stage.session {
             s.paused = !playing;
             s.fast_forward = if turbo { self.settings.fast_forward } else { 1 };
             fatal = s.fatal;
+            if fatal && !s.notices.is_empty() {
+                self.error = Some(std::mem::take(&mut s.notices).join(" "));
+            }
             if let Some(shot) = &mut self.shot {
                 if s.frames >= shot.frames && !shot.asked {
                     s.commands.push(Command::Screenshot(shot.out.clone()));
@@ -841,6 +956,13 @@ impl App {
                     ui.add_space(8.0);
                     match page {
                         MenuPage::Main => self.menu_main(ui, &paths, platform == Platform::Rpgm, width),
+                        MenuPage::Controls => {
+                            self.controls_tab(ui, Some(platform));
+                            ui.add_space(8.0);
+                            if w::primary(ui, "Retour").clicked() {
+                                self.menu = Some(MenuPage::Main);
+                            }
+                        }
                         MenuPage::Settings => {
                             let mut changed = self.console_settings(ui, platform);
                             changed |= w::slider(ui, "Volume", &mut self.settings.volume, 0..=100, " %");
@@ -877,6 +999,9 @@ impl App {
             };
             if button("Réglages") {
                 self.menu = Some(MenuPage::Settings);
+            }
+            if button("Touches") {
+                self.menu = Some(MenuPage::Controls);
             }
             if button(if self.turbo { "Vitesse normale" } else { "Avance rapide" }) {
                 self.turbo = !self.turbo;
@@ -1048,7 +1173,7 @@ impl App {
             return;
         }
         let Some(info) = self.cast.info() else { return };
-        self.cast.set_buttons(if ctx.input(|i| i.focused) { self.input.mask(&ctx, &self.settings.controls) } else { 0 });
+        self.cast.set_buttons(if ctx.input(|i| i.focused) { self.input.mask(&ctx, &self.settings.controls, info.platform) } else { 0 });
         if let (Some(audio), Some((data, rate))) = (&mut self.cast_audio, self.cast.sound()) {
             audio.volume = self.settings.gain();
             audio.push(&data, rate);
@@ -1144,6 +1269,8 @@ impl eframe::App for App {
                 raw.events.extend(self.input.navigation());
             }
             self.phone_pointer(raw);
+            // Tapé sur le téléphone : comme au clavier du PC
+            raw.events.extend(input::typed_events(&std::mem::take(&mut self.phone.text)));
         }
     }
 
@@ -1157,6 +1284,10 @@ impl eframe::App for App {
             self.rescan();
         }
         self.scan_result();
+        if let Some(text) = self.importing.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.importing = None;
+            self.toasts.push((text, Instant::now()));
+        }
         if self.announce > 0 {
             self.announce -= 1;
             ctx.request_repaint();

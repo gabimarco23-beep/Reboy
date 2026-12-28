@@ -38,7 +38,7 @@ data class PadState(
 
 /**
  * Mode ReboyRemote : ReBoy PC fait tourner les jeux, le téléphone est la manette avec, au choix, tout l'écran
- * du jeu et le son (comme la manette de la Wii U), ou seulement l'écran tactile du bas de la NDS. Utilise le PC associé dans Paramètres > Sauvegardes (voir [SyncManager]).
+ * du jeu et le son (comme la manette de la Wii U), ou seulement l'écran tactile du bas (NDS, 3DS). Utilise le PC associé dans Paramètres > Sauvegardes (voir [SyncManager]).
  */
 class PadMode(private val app: Application, private val sync: SyncManager) {
     private val _active = MutableStateFlow(false)
@@ -165,6 +165,13 @@ class PadMode(private val app: Application, private val sync: SyncManager) {
 
     fun button(b: EmuButton, pressed: Boolean) { link?.button(b.libretroId, pressed) }
 
+    fun leftStick(x: Float, y: Float) { link?.leftStick(x, y) }
+
+    fun rightStick(x: Float, y: Float) { link?.rightStick(x, y) }
+
+    /** Texte tapé ici : « \b » efface, « \n » valide. */
+    fun type(text: String) { link?.type(text) }
+
     fun touch(x: Float, y: Float, down: Boolean) { link?.touch(x, y, down) }
 
     fun openMenu() { link?.openMenu() }
@@ -185,6 +192,8 @@ class PadMode(private val app: Application, private val sync: SyncManager) {
             EmuButton.X -> 9
             EmuButton.L -> 10
             EmuButton.R -> 11
+            EmuButton.ZL -> 12
+            EmuButton.ZR -> 13
         }
 
     private companion object {

@@ -4,7 +4,9 @@ import android.view.KeyEvent
 
 /** Boutons virtuels communs à toutes les consoles. Chaque console n'en utilise qu'une partie. */
 enum class EmuButton {
-    UP, DOWN, LEFT, RIGHT, A, B, X, Y, L, R, START, SELECT;
+    UP, DOWN, LEFT, RIGHT, A, B, X, Y, L, R, START, SELECT,
+    // Toujours à la fin : la place d'un bouton est son numéro dans ReBoy Remote
+    ZL, ZR;
 
     val defaultKeyCode: Int
         get() = when (this) {
@@ -22,6 +24,8 @@ enum class EmuButton {
             R -> KeyEvent.KEYCODE_BUTTON_R1
             START -> KeyEvent.KEYCODE_BUTTON_START
             SELECT -> KeyEvent.KEYCODE_BUTTON_SELECT
+            ZL -> KeyEvent.KEYCODE_BUTTON_L2
+            ZR -> KeyEvent.KEYCODE_BUTTON_R2
         }
 }
 
@@ -65,7 +69,7 @@ enum class Platform(
         extensions = setOf("3ds", "cci", "cxi", "3dsx", "app", "z3ds", "zcci", "zcxi"),
         buttons = DPAD + listOf(
             EmuButton.A, EmuButton.B, EmuButton.X, EmuButton.Y,
-            EmuButton.L, EmuButton.R, EmuButton.START, EmuButton.SELECT,
+            EmuButton.L, EmuButton.R, EmuButton.ZL, EmuButton.ZR, EmuButton.START, EmuButton.SELECT,
         ),
         // Azahar en mode Top-Bottom : haut 400 × 240, bas 320 × 240 centré (400 × 480)
         frameWidth = 400, frameHeight = 480, plannedEngine = "Azahar",

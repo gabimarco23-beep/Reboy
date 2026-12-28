@@ -11,11 +11,12 @@ FLAGS="-O2 -marm -ffreestanding -fno-builtin -nostdlib -Wl,--build-id=none -Wl,-
 link() { # fichier, adresse
   printf 'SECTIONS { . = %s; .all : { *(.start) *(.text*) *(.rodata*) *(.data*) *(.bss*) } /DISCARD/ : { *(.ARM.*) *(.comment) } }\n' "$2" >"$tmp/$1.ld"
 }
-link gba 0x08000000; link nds9 0x02000000; link nds7 0x02380000
+link gba 0x08000000; link nds9 0x02000000; link nds7 0x02380000; link n3ds 0x00100000
 $CC -mcpu=arm7tdmi $FLAGS -T "$tmp/gba.ld" "$here/gba.s" "$here/gba.c" -lgcc -o "$tmp/gba.elf"
 $CC -mcpu=arm946e-s $FLAGS -T "$tmp/nds9.ld" "$here/nds9.c" -lgcc -o "$tmp/nds9.elf"
 $CC -mcpu=arm7tdmi $FLAGS -T "$tmp/nds7.ld" "$here/nds7.c" -lgcc -o "$tmp/nds7.elf"
-for f in gba nds9 nds7; do arm-none-eabi-objcopy -O binary "$tmp/$f.elf" "$tmp/$f.bin"; done
+$CC -mcpu=mpcore $FLAGS -T "$tmp/n3ds.ld" "$here/n3ds.c" -lgcc -o "$tmp/n3ds.elf"
+for f in gba nds9 nds7 n3ds; do arm-none-eabi-objcopy -O binary "$tmp/$f.elf" "$tmp/$f.bin"; done
 python3 -I - "$tmp" "$out" <<'P'
 import struct, sys
 tmp, out = sys.argv[1:3]
@@ -49,6 +50,11 @@ struct.pack_into("<H", h, 0x15C, 0xCF56)
 struct.pack_into("<H", h, 0x15E, crc16(h[:0x15E]))
 rom = bytes(h).ljust(o9, b"\0") + a9.ljust(pad(len(a9)), b"\0") + a7
 open(f"{out}/Test NDS.nds", "wb").write(rom.ljust(0x20000, b"\0"))
+
+# 3DS : programme au format 3DSX, un seul bloc de code et rien à déplacer
+code = rd("n3ds")
+code = code.ljust((len(code) + 0xFFF) & ~0xFFF, b"\0")
+open(f"{out}/Test 3DS.3dsx", "wb").write(b"3DSX" + struct.pack("<HHIIIIII", 32, 8, 0, 0, len(code), 0, 0, 0) + bytes(24) + code)
 
 # GBC : palette 0 rouge, puis boucle. Assez pour vérifier l'image et les couleurs.
 gb = bytearray(0x8000)

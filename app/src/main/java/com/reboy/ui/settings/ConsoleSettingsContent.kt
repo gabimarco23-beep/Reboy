@@ -98,10 +98,12 @@ fun ConsoleSettingsContent(platform: Platform) {
         }
     }
 
+    // Les jeux Wii U tournent sur le PC : ici, seulement la manette
+    val onPhone = platform != Platform.WIIU
     Column {
-        SectionHeader(stringResource(R.string.engine))
+        if (onPhone) SectionHeader(stringResource(R.string.engine))
         val spec = CoreRegistry.engineFor(platform)
-        InfoRow(
+        if (onPhone) InfoRow(
             stringResource(R.string.engine),
             if (spec != null) stringResource(R.string.engine_details, spec.displayName, spec.license)
             else stringResource(R.string.engine_missing, platform.plannedEngine),
@@ -114,6 +116,7 @@ fun ConsoleSettingsContent(platform: Platform) {
         StepperRow(stringResource(R.string.pad_size), s.padSize, 60..160, step = 10, format = { "$it %" }) { v -> update { it.copy(padSize = v) } }
         ChoiceRow(stringResource(R.string.pad_skin), PadSkin.entries, s.padSkin, { stringResource(it.label()) }) { v -> update { it.copy(padSkin = v) } }
 
+        if (onPhone) {
         SectionHeader(stringResource(R.string.section_video))
         ChoiceRow(stringResource(R.string.scale), ScaleMode.entries, s.scale, { stringResource(it.label()) }) { v -> update { it.copy(scale = v) } }
         ChoiceRow(stringResource(R.string.filter), VideoFilter.entries, s.filter, { stringResource(it.label()) }) { v -> update { it.copy(filter = v) } }
@@ -132,6 +135,7 @@ fun ConsoleSettingsContent(platform: Platform) {
 
         SectionHeader(stringResource(R.string.section_sound))
         StepperRow(stringResource(R.string.console_volume), s.volume, 0..100, step = 10, format = { "$it %" }) { v -> update { it.copy(volume = v) } }
+        }
 
         if (platform == Platform.N3DS) {
             SectionHeader(stringResource(R.string.n3ds_section_graphics))
@@ -225,7 +229,7 @@ fun ConsoleSettingsContent(platform: Platform) {
             ) { v -> update { it.copy(n3dsMotionSensitivity = v) } }
         }
 
-        if (platform != Platform.RPGM && platform != Platform.N3DS) {
+        if (onPhone && platform != Platform.RPGM && platform != Platform.N3DS) {
         SectionHeader(stringResource(R.string.bios))
         ChoiceRow(
             stringResource(R.string.bios),

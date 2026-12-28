@@ -134,7 +134,7 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
     var homeJump by remember { mutableStateOf(0 to 0) }
     var focusedGame by remember { mutableStateOf<Game?>(null) }
     var intro by remember { mutableStateOf(!BootIntro.shown) }
-    val homeFilters = remember { listOf<Platform?>(null) + Platform.entries }
+    val homeFilters = remember { listOf<Platform?>(null) + Platform.onPhone }
 
     BackHandler {
         when {
@@ -163,7 +163,7 @@ fun ReBoyModeScreen(onPlay: (Game) -> Unit, onExitMode: () -> Unit) {
                     if (tab == Tab.HOME) {
                         homeJump = step * 5 to homeJump.second + 1
                     } else if (tab == Tab.LIBRARY) {
-                        val all = Platform.entries
+                        val all = Platform.onPhone
                         libraryPlatform = all[(libraryPlatform.ordinal + step + all.size) % all.size]
                     }
                 }
@@ -315,7 +315,7 @@ private fun LibraryTab(games: List<Game>, platform: Platform, onPlatform: (Platf
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             Text("L", color = ReBoyColors.Muted, style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.width(10.dp))
-            Platform.entries.forEach { p ->
+            Platform.onPhone.forEach { p ->
                 PillChip(p.displayName, p == platform) { onPlatform(p) }
             }
             Text("R", color = ReBoyColors.Muted, style = MaterialTheme.typography.labelLarge)

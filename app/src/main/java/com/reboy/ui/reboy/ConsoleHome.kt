@@ -336,7 +336,7 @@ fun ConsoleHome(
 /** Onglets de console en haut : TOUT · GBA · GBC · NDS, changés avec L / R. */
 @Composable
 fun ConsoleFilterBar(filter: Platform?, onFilter: (Platform?) -> Unit, showKeys: Boolean = true, modifier: Modifier = Modifier) {
-    val options = listOf<Platform?>(null) + Platform.entries
+    val options = listOf<Platform?>(null) + Platform.onPhone
     Row(
         modifier.fillMaxWidth().padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.Center,

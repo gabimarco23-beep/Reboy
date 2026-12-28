@@ -211,6 +211,7 @@ class LibretroCore(
                     add(Rule("frame_?skip$", "disabled", "off", "0"))
                     add(Rule("rgss_version$", "inherit", "auto"))
                 }
+                Platform.WIIU -> Unit
             }
         }
     }
@@ -229,7 +230,7 @@ class LibretroCore(
                 }
                 Platform.NDS -> add(Rule("language$", *c.ndsLanguage.coreValues))
                 Platform.N3DS -> addAll(n3dsRules(settings, liveOnly = true))
-                Platform.RPGM -> Unit
+                Platform.RPGM, Platform.WIIU -> Unit
             }
         }
         synchronized(LibretroBridge.lock) { applyOptions(rules) }
@@ -371,7 +372,7 @@ class LibretroCore(
                         else -> "firmware.bin"
                     },
                 )
-                Platform.N3DS, Platform.RPGM -> emptyList()
+                Platform.N3DS, Platform.RPGM, Platform.WIIU -> emptyList()
             }
             names.forEach { bios.file.copyTo(File(dir, it), overwrite = true) }
         }

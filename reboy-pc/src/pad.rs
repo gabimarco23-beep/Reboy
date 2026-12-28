@@ -358,7 +358,9 @@ impl Encoder {
         };
         let now = Instant::now();
         let mut out = None;
-        if s.view == View::Bottom || same || !(slow || self.jpeg_until.is_some_and(|t| t > now)) {
+        // L'écran d'une NDS reste petit ; celui du GamePad de la Wii U est trop lourd pour partir toujours sans perte
+        let light = same || (s.view == View::Bottom && s.width <= 512);
+        if light || !(slow || self.jpeg_until.is_some_and(|t| t > now)) {
             let old = old.as_ref().filter(|o| o.4).map(|o| &o.3);
             let mut z = ZlibEncoder::new(header(old.is_some() as u8 * DELTA), Compression::fast());
             let done = match old {
@@ -367,7 +369,7 @@ impl Encoder {
             };
             done.expect("écriture en mémoire");
             let m = z.finish().expect("écriture en mémoire");
-            if s.view == View::Bottom || same || m.len() <= HEAVY {
+            if light || m.len() <= HEAVY {
                 out = Some(m);
             } else {
                 self.jpeg_until = Some(now + JPEG_FOR);

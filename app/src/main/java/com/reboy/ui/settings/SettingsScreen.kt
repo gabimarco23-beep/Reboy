@@ -185,7 +185,7 @@ private fun RootSection(onOpen: (String) -> Unit) {
     ActionRow(stringResource(R.string.cast_title), stringResource(R.string.cast_hint), Icons.Filled.Cast) { onOpen("cast") }
     SectionHeader(stringResource(R.string.consoles))
     Platform.entries.forEach { p ->
-        ActionRow(stringResource(R.string.settings_console, p.displayName), stringResource(R.string.console_hint), Icons.Filled.SportsEsports) { onOpen(p.id) }
+        ActionRow(stringResource(R.string.settings_console, p.displayName), stringResource(if (p == Platform.WIIU) R.string.wiiu_hint else R.string.console_hint), Icons.Filled.SportsEsports) { onOpen(p.id) }
     }
     SectionHeader("")
     ActionRow(stringResource(R.string.about), null, Icons.Filled.Info) { onOpen("about") }
@@ -357,7 +357,7 @@ private fun LibrarySection() {
     val addFolder = rememberGameFolderPicker()
     val games by app.library.games.collectAsStateWithLifecycle()
 
-    Platform.entries.forEach { platform ->
+    Platform.onPhone.forEach { platform ->
         val folders by app.library.folders(platform).collectAsStateWithLifecycle(emptySet())
         val count = games.count { it.platform == platform }
         SectionHeader("${platform.displayName} · ${pluralStringResource(R.plurals.games_count, count, count)}")
@@ -442,7 +442,7 @@ private fun SavesSection() {
             title = { Text(stringResource(R.string.choose_game), color = Color.White) },
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                    Platform.entries.forEach { platform ->
+                    Platform.onPhone.forEach { platform ->
                         val list = games.filter { it.platform == platform }.sortedBy { it.title.lowercase() }
                         if (list.isNotEmpty()) {
                             SectionHeader(platform.displayName)
@@ -479,7 +479,7 @@ private fun AboutSection() {
     }
     InfoRow(stringResource(R.string.license), "GPL-3.0")
     SectionHeader(stringResource(R.string.engines))
-    Platform.entries.forEach { p ->
+    Platform.onPhone.forEach { p ->
         val spec = com.reboy.emulator.CoreRegistry.engineFor(p)
         InfoRow(p.displayName, spec?.let { "${it.displayName} (${it.license})" } ?: stringResource(R.string.engine_missing, p.plannedEngine))
     }

@@ -149,7 +149,7 @@ pub struct ConsoleSettings {
     /// Couleurs proches de l'écran d'origine (GBA / GBC).
     pub color_correction: bool,
     pub frame_blending: bool,
-    /// NDS et Wii U : la 3D est calculée en `n` fois la définition d'origine.
+    /// NDS, 3DS et Wii U : la 3D est calculée en `n` fois la définition d'origine.
     pub resolution: u32,
     pub layout: NdsLayout,
     /// NDS : écrans inversés. Wii U : GamePad de l'autre côté.
@@ -174,11 +174,98 @@ impl Default for ConsoleSettings {
 }
 
 impl ConsoleSettings {
-    pub fn for_console(p: Platform) -> ConsoleSettings {
+    pub fn new(p: Platform) -> ConsoleSettings {
         match p {
+            // La 3DS demande bien plus à la carte graphique que la NDS
+            Platform::N3ds => ConsoleSettings { resolution: 2, ..Default::default() },
             // Déjà en 720p : ni pixels à souligner, ni définition à multiplier sur un PC ordinaire
             Platform::WiiU => ConsoleSettings { filter: Filter::Smooth, resolution: 1, ..Default::default() },
             _ => Default::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+pub enum TextureFilter {
+    #[default]
+    None,
+    Anime4k,
+    Bicubic,
+    ScaleForce,
+    Xbrz,
+    Mmpx,
+}
+
+impl TextureFilter {
+    pub const ALL: [TextureFilter; 6] =
+        [TextureFilter::None, TextureFilter::Anime4k, TextureFilter::Bicubic, TextureFilter::ScaleForce, TextureFilter::Xbrz, TextureFilter::Mmpx];
+    /// Nom chez Azahar, montré tel quel sauf « none ».
+    pub fn core_value(self) -> &'static str {
+        match self {
+            TextureFilter::None => "none",
+            TextureFilter::Anime4k => "Anime4K",
+            TextureFilter::Bicubic => "Bicubic",
+            TextureFilter::ScaleForce => "ScaleForce",
+            TextureFilter::Xbrz => "xBRZ",
+            TextureFilter::Mmpx => "MMPX",
+        }
+    }
+}
+
+/// Langues et régions de la 3DS : nom chez Azahar, puis pour le joueur.
+pub const N3DS_LANGUAGES: [(&str, &str); 8] = [
+    ("French", "Français"),
+    ("English", "Anglais"),
+    ("Spanish", "Espagnol"),
+    ("German", "Allemand"),
+    ("Italian", "Italien"),
+    ("Dutch", "Néerlandais"),
+    ("Portuguese", "Portugais"),
+    ("Japanese", "Japonais"),
+];
+pub const N3DS_REGIONS: [(&str, &str); 8] = [
+    ("Auto", "Celle du jeu"),
+    ("Europe", "Europe"),
+    ("USA", "États-Unis"),
+    ("Japan", "Japon"),
+    ("Australia", "Australie"),
+    ("China", "Chine"),
+    ("Korea", "Corée"),
+    ("Taiwan", "Taïwan"),
+];
+
+/// Réglages propres à la 3DS, les principaux de ceux du téléphone.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct N3dsSettings {
+    pub texture_filter: TextureFilter,
+    pub custom_textures: bool,
+    pub accurate_mul: bool,
+    /// Relief en rouge et cyan, pour les lunettes en carton.
+    pub anaglyph: bool,
+    pub depth: u32,
+    pub language: String,
+    pub region: String,
+    pub new_3ds: bool,
+    /// Nom de la console, dix lettres au plus ; vide = celui du profil.
+    pub username: String,
+    /// Vitesse du processeur de la console, en pour cent.
+    pub cpu_clock: u32,
+}
+
+impl Default for N3dsSettings {
+    fn default() -> Self {
+        N3dsSettings {
+            texture_filter: TextureFilter::None,
+            custom_textures: false,
+            accurate_mul: false,
+            anaglyph: false,
+            depth: 50,
+            language: "French".into(),
+            region: "Auto".into(),
+            new_3ds: true,
+            username: String::new(),
+            cpu_clock: 100,
         }
     }
 }
@@ -209,6 +296,13 @@ impl Default for Controls {
             (R, vec![Key::C]),
             (Start, vec![Key::Enter]),
             (Select, vec![Key::Backspace]),
+            // Juste au-dessus de L et à côté de R ; stick C sous la main droite
+            (Zl, vec![Key::E]),
+            (Zr, vec![Key::V]),
+            (CUp, vec![Key::I]),
+            (CDown, vec![Key::K]),
+            (CLeft, vec![Key::J]),
+            (CRight, vec![Key::L]),
         ];
         // Par position, comme sur une vraie console : A = bouton de droite, B = bouton du bas.
         let pad = [
@@ -224,6 +318,8 @@ impl Default for Controls {
             (R, "RightTrigger"),
             (Start, "Start"),
             (Select, "Select"),
+            (Zl, "LeftTrigger2"),
+            (Zr, "RightTrigger2"),
         ];
         Controls {
             keys: keys.into_iter().collect(),
@@ -239,14 +335,28 @@ impl Controls {
         let mut c = Controls::default();
         let keys = [
             (LeftUp, Key::ArrowUp), (LeftDown, Key::ArrowDown), (LeftLeft, Key::ArrowLeft), (LeftRight, Key::ArrowRight),
-            (RightUp, Key::I), (RightDown, Key::K), (RightLeft, Key::J), (RightRight, Key::L),
+            (CUp, Key::I), (CDown, Key::K), (CLeft, Key::J), (CRight, Key::L),
             (Up, Key::T), (Down, Key::G), (Left, Key::F), (Right, Key::H),
-            (ZL, Key::E), (ZR, Key::R), (L3, Key::V), (R3, Key::B),
+            (Zl, Key::E), (Zr, Key::R), (L3, Key::V), (R3, Key::B),
         ];
         c.keys.extend(keys.map(|(b, k)| (b, vec![k])));
-        let pad = [(ZL, "LeftTrigger2"), (ZR, "RightTrigger2"), (L3, "LeftThumb"), (R3, "RightThumb")];
+        let pad = [(Zl, "LeftTrigger2"), (Zr, "RightTrigger2"), (L3, "LeftThumb"), (R3, "RightThumb")];
         c.pad.extend(pad.map(|(b, n)| (b, n.to_string())));
         c
+    }
+
+    /// Réglages d'avant la 3DS : ses boutons reçoivent leur touche d'origine, si elle est encore libre.
+    fn add_new_buttons(&mut self) {
+        let origin = Controls::default();
+        for b in Button::N3DS_ONLY {
+            if !self.keys.contains_key(&b) {
+                let free = origin.keys[&b].iter().copied().filter(|k| !self.keys.values().flatten().any(|x| x == k)).collect();
+                self.keys.insert(b, free);
+            }
+            if let Some(n) = origin.pad.get(&b).filter(|n| !self.pad.values().any(|x| x == *n)) {
+                self.pad.entry(b).or_insert_with(|| n.clone());
+            }
+        }
     }
 }
 
@@ -295,7 +405,7 @@ pub struct Settings {
     pub fast_forward: u32,
     pub fullscreen: bool,
     pub online_covers: bool,
-    /// Mode ReboyRemote : l'écran du bas de la NDS est sur le téléphone, le PC garde celui du haut.
+    /// Mode ReboyRemote : l'écran du bas de la NDS ou de la 3DS est sur le téléphone, le PC garde celui du haut.
     pub phone_screen: bool,
     /// Accepter les jeux que le téléphone diffuse vers ce PC (cast.rs).
     pub receive_cast: bool,
@@ -303,6 +413,7 @@ pub struct Settings {
     /// Touches de la Wii U, qui a bien plus de boutons.
     pub controls_wiiu: Controls,
     pub consoles: BTreeMap<Platform, ConsoleSettings>,
+    pub n3ds: N3dsSettings,
     /// Clé : chemin du jeu.
     pub games: BTreeMap<String, GameMeta>,
 }
@@ -327,7 +438,8 @@ impl Default for Settings {
             receive_cast: false,
             controls: Controls::default(),
             controls_wiiu: Controls::wii_u(),
-            consoles: Platform::ALL.into_iter().map(|p| (p, ConsoleSettings::for_console(p))).collect(),
+            consoles: Platform::ALL.into_iter().map(|p| (p, ConsoleSettings::new(p))).collect(),
+            n3ds: N3dsSettings::default(),
             games: BTreeMap::new(),
         }
     }
@@ -351,13 +463,20 @@ impl Settings {
         }
     }
 
+    /// Nom de la 3DS : c'est aussi ce qu'Azahar répond quand un jeu ouvre le clavier de la console.
+    pub fn n3ds_name(&self) -> String {
+        let own = self.n3ds.username.trim();
+        crate::n3ds::short_name(if own.is_empty() { &self.profile } else { own })
+    }
+
     fn migrate(&mut self) {
+        self.controls.add_new_buttons();
         // Avant la liste des fonds, il n'y en avait qu'un
         if let Some(f) = self.background_image.clone().filter(|f| !self.wallpapers.contains(f)) {
             self.wallpapers.push(f);
         }
         for p in Platform::ALL {
-            for dir in std::mem::take(&mut self.console_mut(p).folders) {
+            for dir in std::mem::take(&mut self.consoles.entry(p).or_insert_with(|| ConsoleSettings::new(p)).folders) {
                 self.add_folder(dir);
             }
         }
@@ -386,7 +505,7 @@ impl Settings {
     }
 
     pub fn console_mut(&mut self, p: Platform) -> &mut ConsoleSettings {
-        self.consoles.entry(p).or_insert_with(|| ConsoleSettings::for_console(p))
+        self.consoles.entry(p).or_insert_with(|| ConsoleSettings::new(p))
     }
 }
 
@@ -403,6 +522,7 @@ mod tests {
         assert_eq!(r.profile, "Gabriel");
         assert_eq!(r.console(Platform::Nds).resolution, 6);
         assert_eq!(r.controls.keys, s.controls.keys);
+        assert!(t.contains("\"3ds\":"), "même nom que le dossier des sauvegardes");
     }
 
     #[test]
@@ -413,6 +533,16 @@ mod tests {
         assert_eq!(r.console(Platform::Nds).resolution, 3);
         // Console ajoutée depuis : ses propres réglages de départ
         assert_eq!(r.console(Platform::WiiU).resolution, 1);
+        // Réglages d'avant la 3DS
+        assert_eq!(r.console(Platform::N3ds).resolution, 2);
+        let mut old = Settings::default();
+        old.controls.keys.retain(|b, _| Button::ALL.contains(b));
+        old.controls.pad.retain(|b, _| Button::ALL.contains(b));
+        old.controls.keys.insert(Button::L, vec![Key::E]);
+        old.migrate();
+        assert!(old.controls.keys[&Button::Zl].is_empty(), "déjà prise par L");
+        assert_eq!(old.controls.keys[&Button::Zr], [Key::V]);
+        assert_eq!(old.controls.pad[&Button::Zl], "LeftTrigger2");
         let again: Settings = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
         assert_eq!(again.folders.len(), 3);
         assert!(again.console(Platform::Gbc).folders.is_empty());
@@ -430,7 +560,7 @@ mod tests {
     fn old_or_partial_file_keeps_defaults() {
         let r: Settings = serde_json::from_str(r#"{"profile":"X"}"#).unwrap();
         assert_eq!(r.volume, 100);
-        assert_eq!(r.controls.keys.len(), 12);
+        assert_eq!(r.controls.keys.len(), 18);
         assert_eq!(r.controls_wiiu.keys.len(), Button::WII_U.len());
     }
 }

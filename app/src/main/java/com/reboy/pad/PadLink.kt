@@ -5,22 +5,25 @@ import java.io.IOException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.zip.Inflater
+import kotlin.math.roundToInt
 
 /** Ce que le PC affiche en ce moment. */
 data class PadStatus(
-    /** « gba », « gbc », « nds », ou null hors d'un jeu. */
+    /** « gba », « gbc », « nds », « rpgm », « 3ds », ou null hors d'un jeu. */
     val platform: String? = null,
     val menuOpen: Boolean = false,
     val fastForward: Boolean = false,
     val title: String = "",
     /** Ce PC sait envoyer tout le jeu, avec le son. */
     val canPlayHere: Boolean = false,
+    /** Ce PC comprend les sticks et le texte. */
+    val fullControls: Boolean = false,
 )
 
 /** Image reçue du PC, une couleur ARGB par pixel. */
 class PadScreen(val width: Int, val height: Int, val pixels: IntArray, val view: View = View.BOTTOM) {
     enum class View {
-        /** Écran du bas de la NDS. */
+        /** Écran du bas de la NDS ou de la 3DS. */
         BOTTOM,
         /** Tout l'écran du jeu. */
         GAME,
@@ -50,6 +53,8 @@ class PadLink(
     private val outbox = LinkedBlockingQueue<ByteArray>()
     @Volatile private var open = true
     private var mask = 0
+    private val sticks = ByteArray(4)
+    @Volatile private var fullControls = false
     private var rgb = ByteArray(0)
     private var spare = ByteArray(0)
     private var screen: PadScreen? = null
@@ -85,6 +90,27 @@ class PadLink(
         outbox += byteArrayOf(BUTTONS, mask.toByte(), (mask shr 8).toByte())
     }
 
+    /** De -1 à 1, y vers le bas. */
+    fun leftStick(x: Float, y: Float) = stick(0, x, y)
+
+    fun rightStick(x: Float, y: Float) = stick(2, x, y)
+
+    @Synchronized
+    private fun stick(at: Int, x: Float, y: Float) {
+        val nx = (x * 127).roundToInt().coerceIn(-127, 127).toByte()
+        val ny = (y * 127).roundToInt().coerceIn(-127, 127).toByte()
+        // Un PC pas à jour coupe la liaison quand il reçoit un message inconnu
+        if (!fullControls || sticks[at] == nx && sticks[at + 1] == ny) return
+        sticks[at] = nx
+        sticks[at + 1] = ny
+        outbox += byteArrayOf(STICKS) + sticks
+    }
+
+    /** Texte pour le PC : ses champs, ou le jeu s'il en attend. « \b » efface, « \n » valide. */
+    fun type(text: String) {
+        if (fullControls) text.chunked(500).forEach { outbox += byteArrayOf(TEXT) + it.toByteArray() }
+    }
+
     /** Position sur l'écran du bas, de 0 à 1. */
     fun touch(x: Float, y: Float, down: Boolean) {
         val px = (x * 65536).toInt().coerceIn(0, 65535)
@@ -96,7 +122,7 @@ class PadLink(
 
     fun toggleFastForward() { outbox += byteArrayOf(COMMAND, 2) }
 
-    /** Demande tout le jeu ici (vrai), ou seulement l'écran du bas de la NDS. Sans effet sur un PC pas à jour. */
+    /** Demande tout le jeu ici (vrai), ou seulement l'écran du bas (NDS, 3DS). Sans effet sur un PC pas à jour. */
     @Synchronized
     fun playHere(on: Boolean) {
         wanted = on
@@ -127,13 +153,15 @@ class PadLink(
         when (m.firstOrNull()) {
             STATUS -> {
                 val s = PadStatus(
-                    platform = listOf(null, "gba", "gbc", "nds", "rpgm").getOrNull(m[1].toInt()),
+                    platform = listOf(null, "gba", "gbc", "nds", "rpgm", "3ds").getOrNull(m[1].toInt()),
                     menuOpen = m[2].toInt() and 1 != 0,
                     fastForward = m[2].toInt() and 2 != 0,
                     title = String(m, 3, m.size - 3, Charsets.UTF_8),
                     canPlayHere = m[2].toInt() and 4 != 0,
+                    fullControls = m[2].toInt() and 8 != 0,
                 )
                 able = s.canPlayHere
+                fullControls = s.fullControls
                 playHere(wanted)
                 onStatus(s)
             }
@@ -200,6 +228,8 @@ class PadLink(
         const val COMMAND: Byte = 4
         const val PING: Byte = 5
         const val MODE: Byte = 6
+        const val STICKS: Byte = 7
+        const val TEXT: Byte = 8
         const val STATUS: Byte = 1
         const val SCREEN: Byte = 2
         const val PONG: Byte = 3

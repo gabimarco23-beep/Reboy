@@ -28,6 +28,9 @@ impl Game {
             let title = title.or_else(|| Some(pretty_title(&format!("{}.dir", dir.file_name()?.to_string_lossy()))))?;
             return Some(Game { path: path.to_path_buf(), title, platform });
         }
+        if platform == Platform::N3ds && is_3d_model(path) {
+            return None;
+        }
         let name = path.file_name()?.to_string_lossy();
         Some(Game { path: path.to_path_buf(), title: pretty_title(&name), platform })
     }
@@ -73,6 +76,13 @@ fn is_rpg_maker(path: &Path) -> bool {
     // Certains jeux l'écrivent en UTF-16
     let text = String::from_utf8_lossy(&start).replace('\0', "").to_lowercase();
     read.is_ok() && (text.contains("rgss") || text.contains("scripts="))
+}
+
+/// Les objets 3D de 3D Studio finissent aussi par `.3ds` ; un jeu a « NCSD » ou « NCCH » dans son en-tête.
+fn is_3d_model(path: &Path) -> bool {
+    let mut start = [0; 0x104];
+    let read = std::fs::File::open(path).and_then(|mut f| f.read(&mut start));
+    read.is_ok() && start.starts_with(b"MM") && !matches!(&start[0x100..], b"NCSD" | b"NCCH")
 }
 
 /// « Pokemon - Emeraude (France).gba » → « Pokemon - Emeraude ». Même règle que sur Android.
@@ -225,9 +235,10 @@ mod tests {
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();
             std::fs::write(f, b"x").unwrap();
         }
+        std::fs::write(dir.join("3DS/chaise.3ds"), b"MM objet 3D").unwrap();
         let games = scan(&[dir.join("NDS"), dir.clone()], &[dir.join("NDS/a.nds"), dir.join("absent.gba")]);
         std::fs::remove_dir_all(&dir).unwrap();
         let found: Vec<_> = games.iter().map(|g| (g.platform, g.title.as_str())).collect();
-        assert_eq!(found, [(Platform::Gba, "c"), (Platform::Gbc, "b"), (Platform::Nds, "a")]);
+        assert_eq!(found, [(Platform::Gba, "c"), (Platform::Gbc, "b"), (Platform::Nds, "a"), (Platform::N3ds, "d")]);
     }
 }

@@ -26,7 +26,7 @@ expect() { # nom, x, y (de 0 à 100 %), canal qui doit dominer
 # Couleurs brutes : la correction d'écran GBA / GBC changerait les teintes attendues
 settings() {
   mkdir -p "$REBOY_HOME"
-  echo "{\"consoles\":{\"gba\":{\"color_correction\":false},\"gbc\":{\"color_correction\":false},\"nds\":{\"resolution\":$1}}}" >"$REBOY_HOME/settings.json"
+  echo "{\"consoles\":{\"gba\":{\"color_correction\":false},\"gbc\":{\"color_correction\":false},\"nds\":{\"resolution\":$1},\"3ds\":{\"resolution\":$1}}}" >"$REBOY_HOME/settings.json"
 }
 
 settings 1
@@ -43,6 +43,22 @@ shot nds-4x "Test NDS.nds"
 expect nds-4x 14 42 r
 expect nds-4x 88 38 g
 test "$(identify -format '%w' "$out/nds-4x.png")" = 1024
+# 3DS : écran du haut rouge, celui du bas vert, plus étroit et centré, chacun avec un carré blanc en haut à gauche.
+# En bas à droite, un autre dit que le jeu a lu le nom du joueur
+for n in 1 2; do
+  settings "$n"
+  shot "3ds-${n}x" "Test 3DS.3dsx"
+  expect "3ds-${n}x" 50 25 r
+  expect "3ds-${n}x" 50 75 g
+  expect "3ds-${n}x" 12 98 g
+  test "$(identify -format '%wx%h' "$out/3ds-${n}x.png")" = "$((400 * n))x$((480 * n))"
+  convert "$out/3ds-${n}x.png" -format '%[fx:min(min(p{w*0.03,h*0.03},p{w*0.13,h*0.53}),p{w*0.87,h*0.97})>0.9&&p{w*0.05,h*0.75}<0.1]' info: | grep -qx 1
+done
+# Sans OpenGL 4.3 : image calculée par le processeur
+MESA_GL_VERSION_OVERRIDE=4.1 shot 3ds-processeur "Test 3DS.3dsx"
+expect 3ds-processeur 50 25 r
+expect 3ds-processeur 50 75 g
+settings 4
 # Deuxième lancement : la sauvegarde du premier est relue (deux carrés blancs)
 shot gba-2 "Test GBA.gba"
 convert "$out/gba-2.png" -crop 1x1+25+13 -format '%[fx:mean>0.9]' info: | grep -qx 1
@@ -65,16 +81,18 @@ for n in 1 4; do
   expect "nds-sauvegarde-${n}x" 14 42 r
   cmp "$sav" "$tmp/avant.sav"
 done
-# Plusieurs jeux à la suite sans fermer ReBoy, dont deux fois la même console
+# Plusieurs jeux à la suite sans fermer ReBoy, dont deux fois la même console, et la 3DS entre deux autres
 for n in 1 4; do
   echo "== suite, NDS en ${n}x"
   settings "$n"
   mkdir -p "$out/suite-$n"
-  xvfb-run -a -s "-screen 0 1280x800x24" timeout 200 "$reboy" --tour "$out/suite-$n" 60 \
-    "$tmp/roms/Test NDS.nds" "$tmp/roms/Test GBA.gba" "$tmp/roms/Test NDS.nds" "$tmp/roms/Test NDS.nds" "$tmp/roms/Test GBC.gbc" "$tmp/roms/Test GBA.gba" "$tmp/roms/Test GBC.gbc" 2>&1 | grep -v ALSA
-  for i in 1 3 4; do expect "suite-$n/$i" 14 42 r; done
+  xvfb-run -a -s "-screen 0 1280x800x24" timeout 300 "$reboy" --tour "$out/suite-$n" 60 \
+    "$tmp/roms/Test NDS.nds" "$tmp/roms/Test GBA.gba" "$tmp/roms/Test NDS.nds" "$tmp/roms/Test NDS.nds" "$tmp/roms/Test GBC.gbc" "$tmp/roms/Test GBA.gba" "$tmp/roms/Test GBC.gbc" \
+    "$tmp/roms/Test 3DS.3dsx" "$tmp/roms/Test 3DS.3dsx" "$tmp/roms/Test NDS.nds" "$tmp/roms/Test 3DS.3dsx" 2>&1 | grep -v ALSA
+  for i in 1 3 4 10; do expect "suite-$n/$i" 14 42 r; done
   for i in 2 6; do expect "suite-$n/$i" 50 50 r; done
   test -s "$out/suite-$n/7.png"
+  for i in 8 9 11; do expect "suite-$n/$i" 50 25 r; expect "suite-$n/$i" 50 75 g; done
 done
 # Wii U : télé rouge avec un carré blanc, GamePad vert. Le deuxième lancement vérifie aussi que le premier s'est bien fermé.
 "$here/test-roms/wiiu.sh" "$tmp/roms"

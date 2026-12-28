@@ -187,7 +187,7 @@ static BUTTONS: AtomicU32 = AtomicU32::new(0);
 static TOUCH: AtomicBool = AtomicBool::new(false);
 static TOUCH_X: AtomicI16 = AtomicI16::new(0);
 static TOUCH_Y: AtomicI16 = AtomicI16::new(0);
-/// Sticks : gauche x, y, droit x, y, vers la droite et vers le bas.
+/// Sticks gauche puis droit, x puis y (vers le bas).
 static STICKS: [AtomicI16; 4] = [const { AtomicI16::new(0) }; 4];
 static MUTED: AtomicBool = AtomicBool::new(false);
 static KEYBOARD: Mutex<Option<KeyboardCallback>> = Mutex::new(None);
@@ -228,13 +228,6 @@ pub fn frame() -> MutexGuard<'static, Frame> {
 
 pub fn set_buttons(mask: u32) {
     BUTTONS.store(mask, Relaxed);
-}
-
-/// Position des sticks, de -1 à 1, vers la droite et vers le bas.
-pub fn set_sticks(left: (f32, f32), right: (f32, f32)) {
-    for (to, v) in STICKS.iter().zip([left.0, left.1, right.0, right.1]) {
-        to.store((v.clamp(-1.0, 1.0) * 32767.0) as i16, Relaxed);
-    }
 }
 
 /// Version OpenGL de la fenêtre.
@@ -278,6 +271,15 @@ pub fn set_touch(pos: Option<(f32, f32)>) {
         TOUCH_Y.store(conv(y), Relaxed);
     }
     TOUCH.store(pos.is_some(), Relaxed);
+}
+
+pub fn set_sticks(sticks: [i16; 4]) {
+    STICKS.iter().zip(sticks).for_each(|(s, v)| s.store(v, Relaxed));
+}
+
+/// La fenêtre a au moins cette version d'OpenGL (le vrai, pas OpenGL ES).
+pub fn has_gl(version: (u32, u32)) -> bool {
+    lock(&GL).as_ref().is_some_and(|g| g.version >= version)
 }
 
 /// Image hors écran dans laquelle le moteur dessine.
@@ -355,10 +357,9 @@ unsafe extern "C" fn cb_input_state(port: u32, device: u32, index: u32, id: u32)
     match (device & 0xff, id) {
         (1, 256) => buttons as i16,
         (1, 0..=15) => (buttons >> id & 1) as i16,
-        // Sticks : `index` 0 à gauche, 1 à droite ; `id` 0 pour x, 1 pour y
-        (5, 0 | 1) if index < 2 => STICKS[(index * 2 + id) as usize].load(Relaxed),
         // Souris : seulement le clic, la position passe par le pointeur
         (2, 2) => TOUCH.load(Relaxed) as i16,
+        (5, 0 | 1) if index < 2 => STICKS[(index * 2 + id) as usize].load(Relaxed),
         (6, _) if index > 0 => 0,
         (6, 0) => TOUCH_X.load(Relaxed),
         (6, 1) => TOUCH_Y.load(Relaxed),
@@ -524,8 +525,9 @@ unsafe extern "C" fn cb_environment(cmd: u32, data: *mut c_void) -> bool {
             // SET_MESSAGE, SET_MESSAGE_EXT : le texte est au même endroit
             let m = in_french(text((*(data as *const Message)).msg));
             // Déjà dit en français par rpgm::prepare
-            if !m.is_empty() && !m.contains("run time package") {
-                lock(&MESSAGES).push(m);
+            let mut messages = lock(&MESSAGES);
+            if !m.is_empty() && !m.contains("run time package") && !messages.contains(&m) {
+                messages.push(m);
             }
         }
         7 => ENDED.store(true, Relaxed), // SHUTDOWN
@@ -652,9 +654,9 @@ pub struct LoadRequest<'a> {
     pub save_dir: &'a Path,
     pub cache_dir: &'a Path,
     pub options: &'a [Rule],
-    /// Voir `Platform::in_place`.
+    /// Dossier (RPG Maker) ou fichier de plusieurs Go (3DS, Wii U) : le moteur le lit sur place, et ses messages sont montrés.
     pub in_place: bool,
-    /// Cemu veut être prévenu que l'image s'en va avant la fermeture du jeu, et lit les caractères tapés.
+    /// Cemu lit les caractères tapés, et cherche lui-même son contexte OpenGL.
     pub cemu: bool,
 }
 
@@ -742,8 +744,8 @@ impl Core {
         FBO.store(0, Relaxed);
         MUTED.store(false, Relaxed);
         set_buttons(0);
+        set_sticks([0; 4]);
         set_touch(None);
-        set_sticks((0.0, 0.0), (0.0, 0.0));
         *lock(&KEYBOARD) = None;
         *lock(&KEYS) = Default::default();
         *lock(&TYPED) = Default::default();
@@ -881,14 +883,13 @@ impl Core {
 impl Drop for Core {
     fn drop(&mut self) {
         unsafe {
-            let destroy = self.hw().and_then(|hw| hw.context_destroy).filter(|_| self.hw_ready);
-            if let Some(f) = destroy.filter(|_| self.cemu) {
-                f();
+            // Dans l'ordre de RetroArch : Azahar range ses objets OpenGL tant que le jeu est encore là
+            if self.hw_ready {
+                if let Some(HwRender { context_destroy: Some(f), .. }) = self.hw() {
+                    f();
+                }
             }
             (self.api.unload_game)();
-            if let Some(f) = destroy.filter(|_| !self.cemu) {
-                f();
-            }
             (self.api.deinit)();
         }
         *lock(&HW) = None;

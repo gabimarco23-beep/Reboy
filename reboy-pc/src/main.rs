@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! ReBoy pour PC : l'ordinateur fait tourner les jeux GBA, GBC, NDS, RPG Maker et Wii U.
+//! ReBoy pour PC : l'ordinateur fait tourner les jeux GBA, GBC, NDS, 3DS, RPG Maker et Wii U.
 //!
 //! Usage : `reboy [jeu]`
 //!         `reboy --shot <jeu> <image.png> [images]` : lance le jeu, enregistre son image et quitte
@@ -18,6 +18,7 @@ mod covers;
 mod input;
 mod library;
 mod libretro;
+mod n3ds;
 mod pad;
 mod platform;
 mod rpgm;

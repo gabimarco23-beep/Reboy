@@ -209,6 +209,8 @@ object ReBoyCast {
             EmuButton.Y -> KeyEvent.KEYCODE_BUTTON_Y
             EmuButton.L -> KeyEvent.KEYCODE_BUTTON_L1
             EmuButton.R -> KeyEvent.KEYCODE_BUTTON_R1
+            EmuButton.ZL -> KeyEvent.KEYCODE_BUTTON_L2
+            EmuButton.ZR -> KeyEvent.KEYCODE_BUTTON_R2
             EmuButton.START -> KeyEvent.KEYCODE_BUTTON_START
             EmuButton.SELECT -> KeyEvent.KEYCODE_BUTTON_SELECT
         }

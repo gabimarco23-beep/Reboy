@@ -21,6 +21,8 @@ const ACK: u8 = 3;
 const COMMAND: u8 = 4;
 const PING: u8 = 5;
 const MODE: u8 = 6;
+const STICKS: u8 = 7;
+const TEXT: u8 = 8;
 // Du PC vers le téléphone
 const STATUS: u8 = 1;
 const SCREEN: u8 = 2;
@@ -30,6 +32,8 @@ const SOUND: u8 = 4;
 /// Bit de STATUS : ce PC sait envoyer tout le jeu. Un téléphone ne demande MODE qu'après l'avoir vu, et
 /// ne reçoit SOUND et les images entières qu'après l'avoir demandé : les versions d'avant restent compatibles.
 const CAN_PLAY_ON_PHONE: u8 = 4;
+/// Ce PC comprend STICKS et TEXT ; un plus ancien coupe la liaison en les recevant.
+const STICKS_AND_TEXT: u8 = 8;
 // Drapeaux de SCREEN ; sans GAME ni WINDOW, c'est l'écran du bas
 const DELTA: u8 = 1;
 const GAME: u8 = 2;
@@ -89,8 +93,12 @@ pub struct Pad {
     pub mask: u32,
     /// Boutons appuyés depuis la dernière lecture.
     pub pressed: u32,
-    /// Position de 0 à 1, sur l'écran du bas de la NDS ou sur l'image entière.
+    /// Position de 0 à 1, sur l'écran du bas (NDS, 3DS) ou sur l'image entière.
     pub touch: Option<(f32, f32)>,
+    /// Sticks gauche x, y puis droit x, y, de -127 à 127, y vers le bas (3DS).
+    pub sticks: [i8; 4],
+    /// Tapé sur le téléphone ; « \u{8} » efface, « \n » valide.
+    pub text: String,
     pub commands: Vec<Command>,
 }
 
@@ -105,6 +113,8 @@ struct State {
     touch: Option<(f32, f32)>,
     /// Toucher plus court qu'une image : gardé pour qu'un appui rapide ne se perde pas.
     tap: Option<(f32, f32)>,
+    sticks: [i8; 4],
+    text: String,
     commands: Vec<Command>,
     pongs: Vec<[u8; 4]>,
     status: Status,
@@ -140,13 +150,13 @@ impl Hub {
         let mut st = self.lock();
         let pressed = std::mem::take(&mut st.pressed);
         let tap = st.tap.take();
-        Pad { mask: st.mask | pressed, pressed, touch: st.touch.or(tap), commands: std::mem::take(&mut st.commands) }
+        Pad { mask: st.mask | pressed, pressed, touch: st.touch.or(tap), sticks: st.sticks, text: std::mem::take(&mut st.text), commands: std::mem::take(&mut st.commands) }
     }
 
     pub fn set_status(&self, status: Status) {
         let mut st = self.lock();
         if st.status != status {
-            if status.platform != Some(Platform::Nds) || status.menu != st.status.menu {
+            if !status.platform.is_some_and(Platform::dual_screen) || status.menu != st.status.menu {
                 st.shot = None;
             }
             st.status = status;
@@ -243,6 +253,14 @@ impl Hub {
                         st.tap = Some(pos);
                     }
                 }
+                [STICKS, a, b, c, d] => st.sticks = [a, b, c, d].map(|v| v as i8),
+                [TEXT, ref t @ ..] => {
+                    // Personne ne lit : on ne garde pas tout
+                    if st.text.len() < 4096 {
+                        let t = std::str::from_utf8(t).map_err(|_| io::ErrorKind::InvalidData)?;
+                        st.text += t;
+                    }
+                }
                 [ACK] => {
                     if let Some(t) = st.in_flight.pop_front() {
                         st.delay = st.delay * 0.9 + t.elapsed().as_secs_f32() * 0.1;
@@ -311,10 +329,10 @@ impl Hub {
                     Some(Platform::Gbc) => 2,
                     Some(Platform::Nds) => 3,
                     Some(Platform::Rpgm) => 4,
-                    // 5 : 3DS
+                    Some(Platform::N3ds) => 5,
                     Some(Platform::WiiU) => 6,
                 };
-                tx.send(&[&[STATUS, platform, s.menu as u8 | (s.turbo as u8) << 1 | CAN_PLAY_ON_PHONE][..], s.title.as_bytes()].concat())?;
+                tx.send(&[&[STATUS, platform, s.menu as u8 | (s.turbo as u8) << 1 | CAN_PLAY_ON_PHONE | STICKS_AND_TEXT][..], s.title.as_bytes()].concat())?;
             }
             if !sound.is_empty() {
                 tx.send(&std::iter::once(SOUND).chain(sound.iter().flat_map(|s| s.to_le_bytes())).collect::<Vec<u8>>())?;

@@ -1,6 +1,6 @@
 //! Clavier et manettes (Xbox, PlayStation, Switch… : tout ce que gilrs reconnaît).
 
-use crate::platform::Button;
+use crate::platform::{Button, Platform};
 use crate::settings::Controls;
 use eframe::egui::{self, Key};
 use gilrs::{Axis, Button as Pad, EventType, Gilrs};
@@ -11,8 +11,6 @@ pub struct Input {
     /// Boutons de manette appuyés depuis la dernière image, par nom.
     pub pressed: Vec<String>,
     stick: [bool; 4],
-    /// Sticks gauche et droit, de -1 à 1, vers la droite et vers le bas.
-    sticks: [(f32, f32); 2],
     /// Le téléphone en mode ReboyRemote : boutons enfoncés, et boutons appuyés à l'instant.
     phone: u32,
     phone_pressed: Vec<&'static str>,
@@ -33,7 +31,7 @@ impl Input {
                 None
             }
         };
-        Input { gilrs, pressed: vec![], stick: [false; 4], sticks: [(0.0, 0.0); 2], phone: 0, phone_pressed: vec![], phone_hold: None, stale: vec![], typing: false }
+        Input { gilrs, pressed: vec![], stick: [false; 4], phone: 0, phone_pressed: vec![], phone_hold: None, stale: vec![], typing: false }
     }
 
     pub fn poll(&mut self) {
@@ -48,11 +46,8 @@ impl Input {
         }
         // Le stick gauche sert aussi de croix, dans les jeux comme dans les menus
         let mut now = [false; 4];
-        self.sticks = [(0.0, 0.0); 2];
         for (_, p) in g.gamepads() {
             let (x, y) = (p.value(Axis::LeftStickX), p.value(Axis::LeftStickY));
-            self.sticks[0] = furthest(self.sticks[0], (x, -y));
-            self.sticks[1] = furthest(self.sticks[1], (p.value(Axis::RightStickX), -p.value(Axis::RightStickY)));
             now = [now[0] || y > STICK, now[1] || y < -STICK, now[2] || x < -STICK, now[3] || x > STICK];
         }
         for (i, name) in ["DPadUp", "DPadDown", "DPadLeft", "DPadRight"].into_iter().enumerate() {
@@ -100,15 +95,33 @@ impl Input {
     }
 
     /// Boutons de la console enfoncés, en bits libretro.
-    pub fn mask(&self, ctx: &egui::Context, controls: &Controls) -> u32 {
-        let keyboard = ctx.input(|i| {
-            controls.keys.iter().filter(|(_, keys)| keys.iter().any(|k| i.key_down(*k))).fold(0, |m, (b, _)| m | b.bit())
-        });
-        without_opposites(keyboard | self.pads(controls))
+    pub fn mask(&self, ctx: &egui::Context, controls: &Controls, platform: Option<Platform>) -> u32 {
+        let keep = if platform == Some(Platform::N3ds) { Button::N3DS } else { Button::COMMON };
+        without_opposites(keyboard(ctx, controls) | self.pads(controls, true)) & keep
+    }
+
+    /// 3DS : boutons, et sticks [gauche x, y, droit x, y] avec y vers le bas. Le stick gauche d'une manette est
+    /// le vrai stick de la console, le droit son stick C. Comme sur le téléphone, la croix (ou les
+    /// flèches) déplace aussi ce stick tant qu'il est au repos : beaucoup de jeux ne marchent qu'avec lui.
+    pub fn n3ds(&self, ctx: &egui::Context, controls: &Controls, phone: [i8; 4]) -> (u32, [i16; 4]) {
+        let mask = without_opposites(keyboard(ctx, controls) | self.pads(controls, false));
+        (mask & Button::N3DS, self.both_sticks(phone, mask, [Button::Left, Button::Right, Button::Up, Button::Down]))
+    }
+
+    /// Sticks gauche et droit : manettes, téléphone, et clavier (`left` : gauche, droite, haut, bas du stick gauche).
+    fn both_sticks(&self, phone: [i8; 4], mask: u32, left: [Button; 4]) -> [i16; 4] {
+        let stick = |x: Axis, y: Axis| {
+            let all = self.gilrs.iter().flat_map(|g| g.gamepads().map(|(_, p)| (p.value(x), -p.value(y))));
+            all.fold((0.0, 0.0), |a: (f32, f32), b| if b.0.hypot(b.1) > a.0.hypot(a.1) { b } else { a })
+        };
+        let [lx, ly, rx, ry] = phone.map(|v| v as f32 / 127.0);
+        let left = circle_pad(stick(Axis::LeftStickX, Axis::LeftStickY), (lx, ly), cross(mask, left));
+        let right = circle_pad(stick(Axis::RightStickX, Axis::RightStickY), (rx, ry), cross(mask, [Button::CLeft, Button::CRight, Button::CUp, Button::CDown]));
+        [left[0], left[1], right[0], right[1]]
     }
 
     /// Manettes et téléphone, sans le clavier.
-    fn pads(&self, controls: &Controls) -> u32 {
+    fn pads(&self, controls: &Controls, stick_is_cross: bool) -> u32 {
         let mut mask = 0;
         for (b, name) in &controls.pad {
             if self.is_down(name) {
@@ -116,12 +129,11 @@ impl Input {
             }
         }
         for (i, b) in [Button::Up, Button::Down, Button::Left, Button::Right].into_iter().enumerate() {
-            if self.stick[i] {
+            if stick_is_cross && self.stick[i] {
                 mask |= b.bit();
             }
         }
-        // Les autres boutons du téléphone n'existent que sur Wii U
-        mask | self.phone & 0xfff
+        mask | self.phone
     }
 
     /// Jeux RPG Maker, prévus pour le clavier : boutons enfoncés, et touches à donner telles quelles.
@@ -140,22 +152,21 @@ impl Input {
                 mask |= bit;
             }
         }
-        (without_opposites(mask | self.pads(controls)), codes)
+        (without_opposites(mask | self.pads(controls, true) & Button::COMMON), codes)
     }
 
     /// Wii U : boutons (numéros libretro) et sticks. Quand le jeu attend du texte (`typing`), le clavier
     /// n'est plus une manette.
-    pub fn wii_u(&mut self, ctx: &egui::Context, controls: &Controls, typing: bool) -> (u32, [(f32, f32); 2]) {
+    pub fn wii_u(&mut self, ctx: &egui::Context, controls: &Controls, phone: [i8; 4], typing: bool) -> (u32, [i16; 4]) {
         let down = ctx.input(|i| i.keys_down.iter().copied().collect::<Vec<Key>>());
         if typing != self.typing {
             self.typing = typing;
             self.stale = down.clone();
         }
         self.stale.retain(|k| down.contains(k));
-        let pad = controls.pad.iter().filter(|(_, name)| self.is_down(name)).fold(0, |m, (b, _)| m | b.bit());
         let keys = if typing { 0 } else { wii_u_keys(&down, &self.stale, controls) };
-        let mask = without_opposites((pad | keys | self.phone) & 0xffff);
-        (mask, [furthest(self.sticks[0], direction(keys >> Button::LeftUp as u32)), furthest(self.sticks[1], direction(keys >> Button::RightUp as u32))])
+        let mask = without_opposites(keys | self.pads(controls, false));
+        (mask & 0xffff, self.both_sticks(phone, mask, [Button::LeftLeft, Button::LeftRight, Button::LeftUp, Button::LeftDown]))
     }
 
     /// Ouvre le menu en jeu : bouton central, ou Select + Start.
@@ -184,19 +195,6 @@ impl Input {
         }
         out
     }
-}
-
-/// La position la plus éloignée du centre.
-fn furthest(a: (f32, f32), b: (f32, f32)) -> (f32, f32) {
-    if a.0.hypot(a.1) >= b.0.hypot(b.1) { a } else { b }
-}
-
-/// Stick poussé à fond : un bit par sens, dans l'ordre haut, bas, gauche, droite.
-fn direction(bits: u32) -> (f32, f32) {
-    let on = |i: u32| (bits >> i & 1) as f32;
-    let (x, y) = (on(3) - on(2), on(1) - on(0));
-    let k = x.hypot(y).max(1.0);
-    (x / k, y / k)
 }
 
 fn wii_u_keys(down: &[Key], stale: &[Key], controls: &Controls) -> u32 {
@@ -248,7 +246,7 @@ fn rpg_maker_keys(down: impl Iterator<Item = Key>, shift: bool, ctrl: bool, cont
                 mask |= original_key(k, controls).unwrap_or(0);
                 continue;
             }
-            _ => controls.keys.iter().find(|(_, keys)| keys.contains(&k)).map(|(b, _)| *b),
+            _ => controls.keys.iter().find(|(b, keys)| b.bit() <= Button::COMMON && keys.contains(&k)).map(|(b, _)| *b),
         };
         match button {
             Some(b) => mask |= b.bit(),
@@ -265,6 +263,46 @@ fn rpg_maker_keys(down: impl Iterator<Item = Key>, shift: bool, ctrl: bool, cont
         }
     }
     (mask, codes)
+}
+
+/// Texte venu du téléphone, pour les champs de ReBoy.
+pub fn typed_events(text: &str) -> Vec<egui::Event> {
+    let special = |c| Some(match c {
+        '\u{8}' => Key::Backspace,
+        '\n' => Key::Enter,
+        '\t' => Key::Tab,
+        '\u{1b}' => Key::Escape,
+        _ => return None,
+    });
+    let mut out = vec![];
+    for part in text.split_inclusive(|c| special(c).is_some()) {
+        let key = part.chars().last().and_then(special);
+        let words = if key.is_some() { &part[..part.len() - 1] } else { part };
+        if !words.is_empty() {
+            out.push(egui::Event::Text(words.into()));
+        }
+        if let Some(key) = key {
+            out.extend([true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() }));
+        }
+    }
+    out
+}
+
+/// Texte venu du téléphone, donné au jeu une lettre après l'autre : codes RETROK à tenir ensemble.
+pub fn typed_keys(c: char) -> Vec<u32> {
+    const SHIFT: u32 = 304;
+    // Les jeux RPG Maker lisent le clavier, pas des lettres : sans accent
+    let plain = match c {
+        'à' | 'â' | 'ä' => 'a', 'é' | 'è' | 'ê' | 'ë' => 'e', 'î' | 'ï' => 'i', 'ô' | 'ö' => 'o', 'ù' | 'û' | 'ü' => 'u', 'ç' => 'c',
+        'À' | 'Â' | 'Ä' => 'A', 'É' | 'È' | 'Ê' | 'Ë' => 'E', 'Î' | 'Ï' => 'I', 'Ô' | 'Ö' => 'O', 'Ù' | 'Û' | 'Ü' => 'U', 'Ç' => 'C',
+        c => c,
+    };
+    match plain {
+        '\n' => vec![13],
+        'A'..='Z' => vec![SHIFT, plain.to_ascii_lowercase() as u32],
+        '\u{8}' | '\t' | '\u{1b}' | ' '..='~' => vec![plain as u32],
+        _ => vec![],
+    }
 }
 
 /// Code RETROK d'une touche, sauf celles dont ReBoy se sert pendant le jeu.
@@ -334,6 +372,25 @@ const PADS: [Pad; 17] = [
     Pad::Select, Pad::Start, Pad::Mode, Pad::LeftThumb, Pad::RightThumb, Pad::DPadUp, Pad::DPadDown, Pad::DPadLeft, Pad::DPadRight,
 ];
 
+fn keyboard(ctx: &egui::Context, controls: &Controls) -> u32 {
+    ctx.input(|i| controls.keys.iter().filter(|(_, keys)| keys.iter().any(|k| i.key_down(*k))).fold(0, |m, (b, _)| m | b.bit()))
+}
+
+/// Stick poussé par des boutons : gauche, droite, haut, bas.
+fn cross(mask: u32, [left, right, up, down]: [Button; 4]) -> (f32, f32) {
+    let axis = |less: Button, more: Button| (mask & more.bit() != 0) as i32 as f32 - (mask & less.bit() != 0) as i32 as f32;
+    (axis(left, right), axis(up, down))
+}
+
+/// Stick de la 3DS : celui de la manette, sinon celui du téléphone, sinon les touches.
+fn circle_pad(pad: (f32, f32), phone: (f32, f32), cross: (f32, f32)) -> [i16; 2] {
+    const REST: f32 = 0.15;
+    let (x, y) = [pad, phone].into_iter().find(|s| s.0.hypot(s.1) > REST).unwrap_or(cross);
+    // Un appui en diagonale ne va pas plus loin que le bord du stick
+    let k = 32767.0 / x.hypot(y).max(1.0);
+    [(x * k) as i16, (y * k) as i16]
+}
+
 /// Une vraie croix ne peut pas donner gauche + droite : certains jeux se bloquent avec les deux.
 fn without_opposites(mut m: u32) -> u32 {
     for (a, b) in [(Button::Up, Button::Down), (Button::Left, Button::Right)] {
@@ -379,6 +436,17 @@ mod tests {
     }
 
     #[test]
+    fn circle_pad_follows_stick_then_cross() {
+        let right = (1.0, 0.0);
+        assert_eq!(circle_pad((0.0, -1.0), (0.0, 0.0), right), [0, -32767]);
+        assert_eq!(circle_pad((0.05, 0.05), (0.0, 1.0), right), [0, 32767]);
+        assert_eq!(circle_pad((0.05, 0.05), (0.0, 0.0), right), [32767, 0]);
+        let [x, y] = circle_pad((0.0, 0.0), (0.0, 0.0), cross(Button::Right.bit() | Button::Up.bit(), [Button::Left, Button::Right, Button::Up, Button::Down]));
+        assert!(x == -y && (23_000..23_300).contains(&x), "{x} {y}");
+        assert_eq!(circle_pad((0.0, 0.0), (0.0, 0.0), (0.0, 0.0)), [0, 0]);
+    }
+
+    #[test]
     fn rpg_maker_keyboard() {
         let c = Controls::default();
         let keys = |k: &[Key], shift, typing| rpg_maker_keys(k.iter().copied(), shift, false, &c, typing);
@@ -393,6 +461,7 @@ mod tests {
         own.keys.insert(Button::R, vec![Key::S]);
         assert_eq!(rpg_maker_keys([Key::S].into_iter(), false, false, &own, false), (Button::R.bit(), vec![]));
         assert_eq!(keys(&[Key::X], true, true), (0, vec![120, 304]));
+        assert_eq!(keys(&[Key::V, Key::J], false, false), (0, vec![118, 106]), "les touches de la 3DS restent des lettres");
         assert_eq!(keys(&[Key::Num1, Key::Enter], true, true), (Button::A.bit(), vec![49, 13]));
     }
 
@@ -404,19 +473,24 @@ mod tests {
         let all: Vec<Key> = c.keys.values().flatten().copied().collect();
         assert!(all.iter().all(|k| all.iter().filter(|x| *x == k).count() == 1));
         let m = wii_u_keys(&[Key::X, Key::ArrowUp, Key::E, Key::J], &[], &c);
-        assert_eq!(m, Button::A.bit() | Button::LeftUp.bit() | Button::ZL.bit() | Button::RightLeft.bit());
-        assert_eq!(direction(m >> Button::LeftUp as u32 & 15), (0.0, -1.0));
-        assert_eq!(direction(m >> Button::RightUp as u32), (-1.0, 0.0));
+        assert_eq!(m, Button::A.bit() | Button::LeftUp.bit() | Button::Zl.bit() | Button::CLeft.bit());
         assert_eq!(wii_u_keys(&[Key::Enter], &[Key::Enter], &c), 0, "la touche qui a validé le texte n'est pas un bouton");
-        assert_eq!(direction(0b1100), (0.0, 0.0));
-        let (x, y) = direction(0b1010);
-        assert!(x > 0.7 && y > 0.7 && x.hypot(y) < 1.001);
-        assert_eq!(furthest((0.1, 0.0), (0.0, -1.0)), (0.0, -1.0));
+    }
+
+    #[test]
+    fn phone_text() {
+        let short: Vec<String> = typed_events("Léa\u{8}\n").iter().map(|e| match e {
+            egui::Event::Text(t) => t.clone(),
+            egui::Event::Key { key, pressed, .. } => format!("{} {pressed}", key.name()),
+            _ => "?".into(),
+        }).collect();
+        assert_eq!(short, ["Léa", "Backspace true", "Backspace false", "Enter true", "Enter false"]);
+        assert_eq!(["L", "é", "1", "\n", "\u{8}", "→"].map(|t| typed_keys(t.chars().next().unwrap())), [vec![304, 108], vec![101], vec![49], vec![13], vec![8], vec![]]);
     }
 
     #[test]
     fn phone_moves_in_menus() {
-        let mut i = Input { gilrs: None, pressed: vec![], stick: [false; 4], sticks: [(0.0, 0.0); 2], phone: 0, phone_pressed: vec![], phone_hold: None, stale: vec![], typing: false };
+        let mut i = Input { gilrs: None, pressed: vec![], stick: [false; 4], phone: 0, phone_pressed: vec![], phone_hold: None, stale: vec![], typing: false };
         i.set_phone(Button::Down.bit(), Button::Down.bit());
         assert!(i.was_pressed("DPadDown"));
         i.set_phone(Button::Down.bit(), 0);

@@ -9,6 +9,8 @@ pub enum Platform {
     Gba,
     Gbc,
     Nds,
+    #[serde(rename = "3ds")]
+    N3ds,
     /// Fan games RPG Maker XP, VX et VX Ace. Un « jeu » est un dossier avec son `Game.ini`.
     Rpgm,
     /// Wii U : image disque, archive `.wua` ou dossier de jeu avec son `code/*.rpx`.
@@ -30,21 +32,22 @@ pub enum Button {
     X = 9,
     L = 10,
     R = 11,
-    // La suite n'existe que sur Wii U
-    ZL = 12,
-    ZR = 13,
-    /// Clics des sticks.
+    // Sur 3DS et Wii U
+    Zl = 12,
+    Zr = 13,
+    /// Clics des sticks, sur Wii U.
     L3 = 14,
     R3 = 15,
-    // Sens des sticks au clavier : des numéros à nous, que le moteur ne voit pas
-    LeftUp = 16,
-    LeftDown = 17,
-    LeftLeft = 18,
-    LeftRight = 19,
-    RightUp = 20,
-    RightDown = 21,
-    RightLeft = 22,
-    RightRight = 23,
+    // Sticks au clavier : pas des boutons pour le moteur, voir Input::n3ds et Input::wii_u.
+    // D'abord le droit (le stick C de la 3DS), puis le gauche
+    CUp = 16,
+    CDown = 17,
+    CLeft = 18,
+    CRight = 19,
+    LeftUp = 20,
+    LeftDown = 21,
+    LeftLeft = 22,
+    LeftRight = 23,
 }
 
 impl Button {
@@ -52,13 +55,18 @@ impl Button {
         Button::Up, Button::Down, Button::Left, Button::Right, Button::A, Button::B,
         Button::X, Button::Y, Button::L, Button::R, Button::Start, Button::Select,
     ];
+    pub const N3DS_ONLY: [Button; 6] = [Button::Zl, Button::Zr, Button::CUp, Button::CDown, Button::CLeft, Button::CRight];
+    /// Bits des boutons communs à toutes les consoles.
+    pub const COMMON: u32 = 0xfff;
+    /// Avec ZL et ZR.
+    pub const N3DS: u32 = 0x3fff;
 
     /// Tous ceux du GamePad de la Wii U.
     pub const WII_U: [Button; 24] = [
         Button::LeftUp, Button::LeftDown, Button::LeftLeft, Button::LeftRight, Button::L3,
-        Button::RightUp, Button::RightDown, Button::RightLeft, Button::RightRight, Button::R3,
+        Button::CUp, Button::CDown, Button::CLeft, Button::CRight, Button::R3,
         Button::Up, Button::Down, Button::Left, Button::Right, Button::A, Button::B, Button::X, Button::Y,
-        Button::L, Button::R, Button::ZL, Button::ZR, Button::Start, Button::Select,
+        Button::L, Button::R, Button::Zl, Button::Zr, Button::Start, Button::Select,
     ];
 
     pub fn bit(self) -> u32 {
@@ -74,6 +82,10 @@ impl Button {
             Button::Right => "Croix droite",
             Button::Start => "+ (Start)",
             Button::Select => "− (Select)",
+            Button::CUp => "Stick droit haut",
+            Button::CDown => "Stick droit bas",
+            Button::CLeft => "Stick droit gauche",
+            Button::CRight => "Stick droit droite",
             b => b.label(),
         }
     }
@@ -92,30 +104,31 @@ impl Button {
             Button::R => "R",
             Button::Start => "Start",
             Button::Select => "Select",
-            Button::ZL => "ZL",
-            Button::ZR => "ZR",
+            Button::Zl => "ZL",
+            Button::Zr => "ZR",
             Button::L3 => "Clic du stick gauche",
             Button::R3 => "Clic du stick droit",
-            Button::LeftUp => "Stick gauche, haut",
-            Button::LeftDown => "Stick gauche, bas",
-            Button::LeftLeft => "Stick gauche, gauche",
-            Button::LeftRight => "Stick gauche, droite",
-            Button::RightUp => "Stick droit, haut",
-            Button::RightDown => "Stick droit, bas",
-            Button::RightLeft => "Stick droit, gauche",
-            Button::RightRight => "Stick droit, droite",
+            Button::CUp => "Stick C haut",
+            Button::CDown => "Stick C bas",
+            Button::CLeft => "Stick C gauche",
+            Button::CRight => "Stick C droite",
+            Button::LeftUp => "Stick gauche haut",
+            Button::LeftDown => "Stick gauche bas",
+            Button::LeftLeft => "Stick gauche gauche",
+            Button::LeftRight => "Stick gauche droite",
         }
     }
 }
 
 impl Platform {
-    pub const ALL: [Platform; 5] = [Platform::Gba, Platform::Gbc, Platform::Nds, Platform::Rpgm, Platform::WiiU];
+    pub const ALL: [Platform; 6] = [Platform::Gba, Platform::Gbc, Platform::Nds, Platform::N3ds, Platform::Rpgm, Platform::WiiU];
 
     pub fn id(self) -> &'static str {
         match self {
             Platform::Gba => "gba",
             Platform::Gbc => "gbc",
             Platform::Nds => "nds",
+            Platform::N3ds => "3ds",
             Platform::Rpgm => "rpgm",
             Platform::WiiU => "wiiu",
         }
@@ -126,6 +139,7 @@ impl Platform {
             Platform::Gba => "GBA",
             Platform::Gbc => "GBC",
             Platform::Nds => "NDS",
+            Platform::N3ds => "3DS",
             Platform::Rpgm => "RPG Maker",
             Platform::WiiU => "Wii U",
         }
@@ -136,6 +150,8 @@ impl Platform {
             Platform::Gba => &["gba"],
             Platform::Gbc => &["gb", "gbc"],
             Platform::Nds => &["nds"],
+            // « app » (Android) n'y est pas : ce serait chaque élément d'un dossier « sdmc »
+            Platform::N3ds => &["3ds", "cci", "cxi", "3dsx", "z3ds", "z3dsx", "zcci", "zcxi"],
             Platform::Rpgm => &[], // reconnus par leur dossier, voir library.rs
             Platform::WiiU => &["wua", "wux", "wud", "rpx"],
         }
@@ -147,29 +163,37 @@ impl Platform {
             Platform::Gba => &["mgba"],
             Platform::Gbc => &["sameboy", "gambatte", "mgba"],
             Platform::Nds => &["melondsds", "melonds", "desmume"],
+            Platform::N3ds => &["azahar"],
             Platform::Rpgm => &["mkxp-z"],
             Platform::WiiU => &["cemu"],
         }
     }
 
-    /// Taille d'origine de l'image (NDS : les deux écrans l'un au-dessus de l'autre ; RPG Maker : celle de XP, chaque jeu peut la changer ; Wii U : la télé).
+    /// Taille d'origine de l'image (NDS et 3DS : les deux écrans l'un au-dessus de l'autre ; RPG Maker : celle de XP, chaque jeu peut la changer ; Wii U : la télé).
     pub fn frame_size(self) -> (u32, u32) {
         match self {
             Platform::Gba => (240, 160),
             Platform::Gbc => (160, 144),
             Platform::Nds => (256, 384),
+            Platform::N3ds => (400, 480),
             Platform::Rpgm => (640, 480),
             Platform::WiiU => (1280, 720),
         }
     }
 
     pub fn dual_screen(self) -> bool {
-        self == Platform::Nds
+        matches!(self, Platform::Nds | Platform::N3ds)
+    }
+
+    /// Zone de l'écran du bas dans l'image, de 0 à 1 : gauche, haut, largeur, hauteur.
+    /// Celui de la 3DS (320 × 240) est centré sous celui du haut (400 × 240).
+    pub fn bottom_screen(self) -> [f32; 4] {
+        if self == Platform::N3ds { [0.1, 0.5, 0.8, 0.5] } else { [0.0, 0.5, 1.0, 0.5] }
     }
 
     /// Le moteur ouvre le jeu là où il est (dossier, ou fichier de plusieurs Go), et ses messages sont montrés.
     pub fn in_place(self) -> bool {
-        matches!(self, Platform::Rpgm | Platform::WiiU)
+        matches!(self, Platform::N3ds | Platform::Rpgm | Platform::WiiU)
     }
 
     /// Le moteur choisit la taille de son image, qui peut changer en jouant.

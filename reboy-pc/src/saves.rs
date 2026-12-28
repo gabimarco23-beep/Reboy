@@ -2,6 +2,7 @@
 //!
 //! - saves/<console>/« Jeu - Profil.sav » : la sauvegarde de la cartouche
 //! - saves/rpgm/« Jeu - Profil »/ : les fichiers de sauvegarde d'un jeu RPG Maker
+//! - saves/3ds/Azahar/sdmc/ : la carte SD de la 3DS, voir n3ds.rs
 //! - saves/wiiu/« Profil »/ : la mémoire de la Wii U de ce profil, avec les sauvegardes de tous ses jeux
 //! - states/<console>/« Jeu - Profil.stateN » : les sauvegardes rapides et leur aperçu .png
 //! - screenshots/, covers/
@@ -51,6 +52,8 @@ pub struct SavePaths {
     pub state_dir: PathBuf,
     game_dir: PathBuf,
     platform: Platform,
+    /// 3DS : dossier de la sauvegarde, s'il est connu.
+    title_dir: Option<PathBuf>,
 }
 
 impl SavePaths {
@@ -63,7 +66,12 @@ impl SavePaths {
             base,
             save_dir,
             state_dir: root.join("states").join(game.platform.id()),
+            title_dir: if game.platform == Platform::N3ds { crate::n3ds::save_dir(root, &game.path) } else { None },
         }
+    }
+
+    pub fn title_dir(&self) -> Option<&Path> {
+        self.title_dir.as_deref()
     }
 
     pub fn sav(&self) -> PathBuf {
@@ -79,6 +87,9 @@ impl SavePaths {
     pub fn saved_at(&self) -> Option<SystemTime> {
         if self.platform == Platform::WiiU {
             return None;
+        }
+        if let Some(dir) = &self.title_dir {
+            return crate::n3ds::newest(dir);
         }
         std::fs::metadata(self.sav()).and_then(|m| m.modified()).ok().max(newest_save(&self.game_dir()))
     }

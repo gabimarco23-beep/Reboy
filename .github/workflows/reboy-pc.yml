@@ -132,7 +132,7 @@ jobs:
               assert (min(carre) > 220) == (n == 2), "la sauvegarde n'est pas relue"
           P
 
-  # Seule la branche main remplace l'installateur public ; les autres le laissent dans les fichiers du build.
+  # Seulement depuis main : pousser une branche de travail ne change pas ce que les joueurs téléchargent
   release:
     if: github.ref == 'refs/heads/main'
     needs: [linux, windows, windows-jeu]

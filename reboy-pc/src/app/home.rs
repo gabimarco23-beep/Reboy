@@ -373,7 +373,7 @@ impl App {
         let text = if self.scan.is_some() {
             "Recherche des jeux…"
         } else if self.settings.folders.is_empty() {
-            "Choisis le dossier où sont tes jeux. GBA, GBC, NDS, RPG Maker et Wii U peuvent être mélangés."
+            "Choisis le dossier où sont tes jeux. GBA, GBC, NDS, 3DS, RPG Maker et Wii U peuvent être mélangés."
         } else {
             "Aucun jeu trouvé dans les dossiers choisis. Ajoute un autre dossier."
         };
@@ -684,8 +684,9 @@ impl App {
         let paths = SavePaths::new(&self.root, g, &self.settings.profile);
         let meta = self.settings.games.get(&g.key()).copied().unwrap_or_default();
         let saved = paths.saved_at();
-        let (rpgm, wii_u) = (g.platform == Platform::Rpgm, g.platform == Platform::WiiU);
-        let cartridge = !rpgm && !wii_u;
+        let (rpgm, n3ds, wii_u) = (g.platform == Platform::Rpgm, g.platform == Platform::N3ds, g.platform == Platform::WiiU);
+        // Un seul fichier de sauvegarde, que ReBoy sait remplacer
+        let cartridge = !rpgm && !n3ds && !wii_u;
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(116.0, 116.0), Sense::hover());
             ui.painter().rect_filled(rect, 8.0, BLACK);
@@ -695,7 +696,7 @@ impl App {
                 ui.add(egui::Label::new(RichText::new(g.label()).size(21.0).color(WHITE)).wrap());
                 let save = saved.map_or("aucune sauvegarde".into(), |t| chrono::DateTime::<chrono::Local>::from(t).format("sauvegarde du %d/%m/%Y à %H:%M").to_string());
                 let save = if wii_u { "sauvegardes gardées dans sa propre Wii U".into() } else { save };
-                for t in [format!("{} · {}", g.platform.name(), play_time(meta.play_seconds)), format!("Profil {} : {save}", self.settings.profile)] {
+                for t in [format!("{} · {}", g.platform.name(), play_time(meta.play_seconds)), if n3ds { format!("Tous les profils : {save}") } else { format!("Profil {} : {save}", self.settings.profile) }] {
                     ui.label(RichText::new(t).small().color(MUTED));
                 }
                 ui.add(egui::Label::new(RichText::new(g.path.display().to_string()).small().color(MUTED)).truncate());
@@ -726,6 +727,9 @@ impl App {
         }
         // Sauvegarde laissée à côté du jeu par un autre émulateur
         let beside = g.path.with_extension("sav");
+        if n3ds {
+            self.n3ds_saves(ui, &paths);
+        }
         if cartridge && saved.is_none() && beside.is_file() && self.item(ui, "💾", "Reprendre la sauvegarde trouvée à côté du jeu", false) {
             self.import_save(&paths, &beside);
         }
@@ -776,6 +780,18 @@ impl App {
         }
         if paths.game_dir().is_dir() && self.item(ui, "📁", "Ouvrir le dossier des sauvegardes", false) {
             open_folder(&paths.game_dir());
+        }
+    }
+
+    /// Les jeux 3DS écrivent leurs sauvegardes dans une carte SD virtuelle, reprise en entier.
+    fn n3ds_saves(&mut self, ui: &mut Ui, paths: &SavePaths) {
+        if self.importing.is_none() && self.item(ui, "📥", "Importer les sauvegardes 3DS (dossier sdmc)…", false) {
+            self.import_sdmc();
+        }
+        if let Some(dir) = paths.title_dir().filter(|d| d.is_dir()) {
+            if self.item(ui, "📁", "Ouvrir le dossier de la sauvegarde", false) {
+                open_folder(dir);
+            }
         }
     }
 

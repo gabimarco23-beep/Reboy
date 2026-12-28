@@ -293,7 +293,7 @@ impl App {
                 self.typed.clear();
                 self.typed_at = None;
                 if game.platform == Platform::N3ds {
-                    self.toasts.push((self.n3ds_keys(), Instant::now()));
+                    self.toasts.push(("Pour voir les touches : Échap, puis Touches".into(), Instant::now()));
                 }
                 self.slot = 0;
                 self.started = Instant::now();
@@ -588,17 +588,6 @@ impl App {
             [(_, from), ..] => format!("{} sauvegardes reçues de {from}", received.len()),
         };
         self.toasts.push((text, Instant::now()));
-    }
-
-    /// Les touches de la 3DS en une ligne, au lancement d'un jeu.
-    fn n3ds_keys(&self) -> String {
-        let pad = !self.input.names().is_empty();
-        let name = |b: &Button| {
-            let c = &self.settings.controls;
-            if pad { c.pad.get(b).map(|n| input::pad_label(n).to_string()) } else { c.keys.get(b).and_then(|k| k.first()).map(|k| key_label(*k).to_string()) }.unwrap_or_else(|| "aucune".into())
-        };
-        let list: Vec<_> = [Button::A, Button::B, Button::X, Button::Y, Button::L, Button::R, Button::Zl, Button::Zr].iter().map(|b| format!("{} = {}", b.label(), name(b))).collect();
-        format!("{} · {} · toutes les touches : Échap, puis Touches", if pad { "Stick gauche = Circle Pad" } else { "Flèches = Circle Pad" }, list.join(" · "))
     }
 
     /// Toutes les touches, ou celles de la console du jeu en cours.

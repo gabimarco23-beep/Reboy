@@ -399,11 +399,6 @@ impl Session {
         }
         // Azahar dessine aussi pendant une sauvegarde rapide : il lui faut l'état OpenGL qu'il a laissé à l'image d'avant
         let steps = if n3ds && !self.commands.is_empty() { steps.max(1) } else { steps };
-        if steps > 0 {
-            // L'interface laisse sa découpe active : Cemu copierait son image à travers
-            use glow::HasContext;
-            unsafe { gl.disable(glow::SCISSOR_TEST) };
-        }
         for i in 0..steps {
             libretro::skip_video(i + 1 < steps);
             self.core.run();

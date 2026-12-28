@@ -33,6 +33,7 @@
     <string name="color_correction">Color correction</string>
     <string name="configure_console">Configure %1$s mode</string>
     <string name="console_hint">Controls, video, sound, BIOS</string>
+    <string name="wiiu_hint">On ReBoy PC: the phone becomes the GamePad</string>
     <string name="console_volume">Console volume</string>
     <string name="consoles">Consoles</string>
     <string name="custom_keys_for_game">Custom controls for this game</string>
@@ -458,6 +459,7 @@ The menu button at the top opens the game menu.</string>
     <string name="pad_options">Options</string>
     <string name="pad_customize">Customise the controller</string>
     <string name="pad_play_here">Play on the phone</string>
+    <string name="pad_switch_screen">Switch between TV and GamePad</string>
     <string name="pad_play_on_pc">Play on the PC screen</string>
     <string name="pad_quit">Leave ReboyRemote mode</string>
 </resources>

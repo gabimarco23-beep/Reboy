@@ -2,7 +2,9 @@ package com.reboy.ui.pad
 
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -98,11 +101,12 @@ import com.reboy.ui.game.virtualPadTopHeight
 import com.reboy.ui.navigation.rememberApp
 import com.reboy.ui.sync.PairDialog
 import com.reboy.ui.theme.ReBoyColors
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /**
- * Mode ReboyRemote : tout le jeu du PC, affiché comme un jeu du téléphone, ou manette avec l'écran tactile de la NDS ou de la 3DS.
+ * Mode ReboyRemote : tout le jeu du PC, affiché comme un jeu du téléphone, ou manette avec l'écran tactile de la NDS, de la 3DS ou du GamePad de la Wii U.
  * Dans les menus du PC : croix = se déplacer, A = valider, B = revenir.
  */
 @Composable
@@ -136,9 +140,12 @@ fun PadModeScreen() {
     val wide = full && !portrait
     // Pendant un jeu, la barre du PC est repliée : l'image garde toute sa place
     // Un PC pas à jour ne comprend pas le texte ; et une console sans clavier n'a rien à en faire pendant le jeu
-    val canType = connected && state.status.fullControls && (inGame == null || state.status.menuOpen || inGame == Platform.RPGM)
+    val canType = connected && state.status.fullControls && (inGame == null || state.status.menuOpen || inGame == Platform.RPGM || inGame == Platform.WIIU)
     var keyboardAsked by remember { mutableStateOf(false) }
     val typing = keyboardAsked && canType && draft == null
+    // Le jeu ouvre et referme le clavier lui-même
+    LaunchedEffect(state.status.wantsText) { keyboardAsked = state.status.wantsText }
+    val canSwitch = gameHere && inGame == Platform.WIIU && state.status.fullControls
     var barOpen by remember(gameHere) { mutableStateOf(!gameHere) }
     LaunchedEffect(loaded?.padPlayHere) { loaded?.let { mode.playHere(it.padPlayHere) } }
 
@@ -176,6 +183,34 @@ fun PadModeScreen() {
             }
         }
         onDispose { InputHub.interceptor = previous }
+    }
+    // Ses sticks aussi, sur les consoles qui en ont
+    val realSticks = connected && state.status.fullControls && (inGame == Platform.WIIU || inGame == Platform.N3DS) && !state.status.menuOpen
+    DisposableEffect(realSticks) {
+        val held = mutableSetOf<EmuButton>()
+        fun hold(b: EmuButton, on: Boolean) { if (if (on) held.add(b) else held.remove(b)) mode.button(b, on) }
+        if (realSticks) InputHub.motion = motion@{ e ->
+            if (!e.isFromSource(InputDevice.SOURCE_JOYSTICK) || e.action != MotionEvent.ACTION_MOVE) return@motion false
+            fun axis(id: Int) = e.getAxisValue(id).let { if (abs(it) < 0.12f) 0f else it }
+            // Android annonce le stick droit sur Z et RZ
+            mode.leftStick(axis(MotionEvent.AXIS_X), axis(MotionEvent.AXIS_Y))
+            mode.rightStick(axis(MotionEvent.AXIS_Z), axis(MotionEvent.AXIS_RZ))
+            hold(EmuButton.LEFT, e.getAxisValue(MotionEvent.AXIS_HAT_X) < -0.5f)
+            hold(EmuButton.RIGHT, e.getAxisValue(MotionEvent.AXIS_HAT_X) > 0.5f)
+            hold(EmuButton.UP, e.getAxisValue(MotionEvent.AXIS_HAT_Y) < -0.5f)
+            hold(EmuButton.DOWN, e.getAxisValue(MotionEvent.AXIS_HAT_Y) > 0.5f)
+            hold(EmuButton.ZL, maxOf(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)) > 0.4f)
+            hold(EmuButton.ZR, maxOf(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS)) > 0.4f)
+            true
+        }
+        onDispose {
+            InputHub.motion = null
+            if (realSticks) {
+                held.forEach { mode.button(it, false) }
+                mode.leftStick(0f, 0f)
+                mode.rightStick(0f, 0f)
+            }
+        }
     }
 
     // Un geste « retour » par erreur ne doit pas couper la partie : il faut le faire deux fois
@@ -216,9 +251,9 @@ fun PadModeScreen() {
                     PcGame(inGame, console, portrait, layout[key] ?: PadPlacement(), draft != null, mode::touch) { draft = layout + (key to it) }
                 }
                 full && window -> PcScreen(PadPlacement(), state.aspect, editing = false, mode::touch) {}
-                connected && !full && inGame?.isDualScreen == true -> {
+                connected && !full && (inGame?.isDualScreen == true || inGame == Platform.WIIU) -> {
                     val key = (if (portrait) "p:" else "l:") + "screen"
-                    PcScreen(layout[key] ?: PadPlacement(), 4f / 3f, editing = draft != null, mode::touch) { draft = layout + (key to it) }
+                    PcScreen(layout[key] ?: PadPlacement(), if (inGame == Platform.WIIU) 854f / 480f else 4f / 3f, editing = draft != null, mode::touch) { draft = layout + (key to it) }
                 }
                 draft != null -> Unit
                 else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -265,12 +300,15 @@ fun PadModeScreen() {
                 val back = Modifier.size(44.dp).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(50))
                 IconButton(onClick = mode::openMenu, modifier = back) { Icon(Icons.Filled.Menu, stringResource(R.string.ingame_menu), tint = Color.White) }
                 if (canType) IconButton(onClick = { keyboardAsked = !keyboardAsked }, modifier = back) { Icon(Icons.Filled.Keyboard, stringResource(R.string.rpgm_keyboard), tint = Color.White) }
+                if (canSwitch) IconButton(onClick = mode::switchScreen, modifier = back) { Icon(Icons.Filled.SwapHoriz, stringResource(R.string.pad_switch_screen), tint = Color.White) }
                 IconButton(onClick = { barOpen = !barOpen }, modifier = back) { Icon(Icons.Filled.MoreHoriz, stringResource(R.string.pad_options), tint = Color.White) }
             }
         }
+        // Couché, L et ZL (R et ZR) sont côte à côte : la barre tient entre les deux
+        val barWidth = if (!portrait && inGame == Platform.WIIU) (LocalConfiguration.current.screenWidthDp - 400).coerceIn(240, 380).dp else 380.dp
         if (draft == null && barOpen) {
             Row(
-                Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = if (gameHere) maxOf(padTop, 48.dp) else 4.dp + padTop).widthIn(max = 380.dp).fillMaxWidth()
+                Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = if (gameHere) maxOf(padTop, 48.dp) else 4.dp + padTop).widthIn(max = barWidth).fillMaxWidth()
                     .padding(horizontal = 12.dp).alpha(if (wide && !gameHere) 0.55f else 1f).background(ReBoyColors.SurfaceHigh, RoundedCornerShape(50)).padding(start = 18.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -351,6 +389,8 @@ private fun PcGame(platform: Platform, console: ConsoleSettings, portrait: Boole
     val touch by rememberUpdatedState(send)
     val image = pcImage() ?: return
     var area by remember { mutableStateOf(IntSize.Zero) }
+    // Toute l'image réagit au doigt ; pour la Wii U, le PC sait où y est l'écran du GamePad
+    val wholeTouch = platform == Platform.RPGM || platform == Platform.WIIU
     val nds = if (portrait) console.ndsLayout else console.ndsLayoutLandscape
     val (width, height) = image.width to image.height
     val parts = remember(area, platform, console.scale, nds, console.ndsSwapScreens, width, height) {
@@ -369,7 +409,7 @@ private fun PcGame(platform: Platform, console: ConsoleSettings, portrait: Boole
                         val (dx, dy) = with(density) { pan.x.toDp().value to pan.y.toDp().value }
                         change(p.copy(dx = p.dx + dx, dy = p.dy + dy, scale = (p.scale * zoom).coerceIn(0.4f, 2.5f)))
                     }
-                } else if (platform.isDualScreen || platform == Platform.RPGM) {
+                } else if (platform.isDualScreen || wholeTouch) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         // Du doigt à l'image, avant déplacement et agrandissement
@@ -380,7 +420,7 @@ private fun PcGame(platform: Platform, console: ConsoleSettings, portrait: Boole
                         }
                         // L'écran incrusté passe devant : on cherche en partant du dernier dessiné
                         val part = shown.lastOrNull { it.dst.contains(source(down.position)) }
-                            ?.takeIf { it.isTouchScreen || platform == Platform.RPGM } ?: return@awaitEachGesture
+                            ?.takeIf { it.isTouchScreen || wholeTouch } ?: return@awaitEachGesture
                         fun move(at: Offset) {
                             val q = source(at)
                             touch(((q.x - part.dst.left) / part.dst.width).coerceIn(0f, 0.9999f), ((q.y - part.dst.top) / part.dst.height).coerceIn(0f, 0.9999f), true)

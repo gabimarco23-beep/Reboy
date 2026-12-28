@@ -434,4 +434,6 @@ private val EmuButton.retroId: Int
         EmuButton.R -> 11
         EmuButton.ZL -> 12
         EmuButton.ZR -> 13
+        EmuButton.L3 -> 14
+        EmuButton.R3 -> 15
     }

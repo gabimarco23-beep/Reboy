@@ -1476,7 +1476,7 @@ impl eframe::App for App {
         self.overlays(&ctx);
         self.serve_phone(&ctx);
         self.sync.pad().set_status(match &lock(&self.stage).session {
-            Some(s) if self.view == View::Game => pad::Status { platform: Some(s.game.platform), menu: self.menu.is_some(), turbo: self.turbo, title: s.game.title.clone() },
+            Some(s) if self.view == View::Game => pad::Status { platform: Some(s.game.platform), menu: self.menu.is_some(), turbo: self.turbo, typing: libretro::text_mode(), title: s.game.title.clone() },
             _ => Default::default(),
         });
         // La partie n'est vraiment finie qu'une fois sa dernière sauvegarde écrite

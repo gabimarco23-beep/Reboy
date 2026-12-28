@@ -38,7 +38,7 @@ data class PadState(
 
 /**
  * Mode ReboyRemote : ReBoy PC fait tourner les jeux, le téléphone est la manette avec, au choix, tout l'écran
- * du jeu et le son (comme la manette de la Wii U), ou seulement l'écran tactile du bas (NDS, 3DS). Utilise le PC associé dans Paramètres > Sauvegardes (voir [SyncManager]).
+ * du jeu et le son (comme la manette de la Wii U), ou seulement l'écran tactile du bas (NDS, 3DS) ou du GamePad (Wii U). Utilise le PC associé dans Paramètres > Sauvegardes (voir [SyncManager]).
  */
 class PadMode(private val app: Application, private val sync: SyncManager) {
     private val _active = MutableStateFlow(false)
@@ -178,6 +178,9 @@ class PadMode(private val app: Application, private val sync: SyncManager) {
 
     fun toggleFastForward() { link?.toggleFastForward() }
 
+    /** Wii U : passe de la télé au GamePad, ou l'inverse. */
+    fun switchScreen() { link?.switchScreen() }
+
     private val EmuButton.libretroId: Int
         get() = when (this) {
             EmuButton.B -> 0
@@ -194,6 +197,8 @@ class PadMode(private val app: Application, private val sync: SyncManager) {
             EmuButton.R -> 11
             EmuButton.ZL -> 12
             EmuButton.ZR -> 13
+            EmuButton.L3 -> 14
+            EmuButton.R3 -> 15
         }
 
     private companion object {

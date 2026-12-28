@@ -6,7 +6,9 @@ import android.view.KeyEvent
 enum class EmuButton {
     UP, DOWN, LEFT, RIGHT, A, B, X, Y, L, R, START, SELECT,
     // Toujours à la fin : la place d'un bouton est son numéro dans ReBoy Remote
-    ZL, ZR;
+    ZL, ZR,
+    // Clic des sticks (Wii U)
+    L3, R3;
 
     val defaultKeyCode: Int
         get() = when (this) {
@@ -26,6 +28,8 @@ enum class EmuButton {
             SELECT -> KeyEvent.KEYCODE_BUTTON_SELECT
             ZL -> KeyEvent.KEYCODE_BUTTON_L2
             ZR -> KeyEvent.KEYCODE_BUTTON_R2
+            L3 -> KeyEvent.KEYCODE_BUTTON_THUMBL
+            R3 -> KeyEvent.KEYCODE_BUTTON_THUMBR
         }
 }
 

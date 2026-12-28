@@ -34,6 +34,8 @@ const SOUND: u8 = 4;
 const CAN_PLAY_ON_PHONE: u8 = 4;
 /// Ce PC comprend STICKS et TEXT ; un plus ancien coupe la liaison en les recevant.
 const STICKS_AND_TEXT: u8 = 8;
+/// Le jeu attend un texte : le téléphone montre son clavier.
+const WANTS_TEXT: u8 = 16;
 // Drapeaux de SCREEN ; sans GAME ni WINDOW, c'est l'écran du bas
 const DELTA: u8 = 1;
 const GAME: u8 = 2;
@@ -67,6 +69,8 @@ pub struct Status {
     pub platform: Option<Platform>,
     pub menu: bool,
     pub turbo: bool,
+    /// Le jeu attend un texte.
+    pub typing: bool,
     pub title: String,
 }
 
@@ -332,7 +336,7 @@ impl Hub {
                     Some(Platform::N3ds) => 5,
                     Some(Platform::WiiU) => 6,
                 };
-                tx.send(&[&[STATUS, platform, s.menu as u8 | (s.turbo as u8) << 1 | CAN_PLAY_ON_PHONE | STICKS_AND_TEXT][..], s.title.as_bytes()].concat())?;
+                tx.send(&[&[STATUS, platform, s.menu as u8 | (s.turbo as u8) << 1 | CAN_PLAY_ON_PHONE | STICKS_AND_TEXT | s.typing as u8 * WANTS_TEXT][..], s.title.as_bytes()].concat())?;
             }
             if !sound.is_empty() {
                 tx.send(&std::iter::once(SOUND).chain(sound.iter().flat_map(|s| s.to_le_bytes())).collect::<Vec<u8>>())?;

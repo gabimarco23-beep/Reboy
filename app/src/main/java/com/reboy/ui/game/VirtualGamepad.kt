@@ -77,6 +77,8 @@ fun VirtualGamepad(
     modifier: Modifier = Modifier,
     skin: PadSkin = PadSkin.AZAHAR,
     onAnalog: (Float, Float) -> Unit = { _, _ -> },
+    /** Stick C de la 3DS ; null = pas de stick droit. */
+    onRightStick: ((Float, Float) -> Unit)? = null,
     onKey: (Int, Boolean) -> Unit = { _, _ -> },
     layout: Map<String, PadPlacement> = emptyMap(),
     portrait: Boolean = true,
@@ -133,6 +135,13 @@ fun VirtualGamepad(
         if (has(EmuButton.R)) group("R", Modifier.align(Alignment.TopEnd)) {
             PadButton("R", EmuButton.R, unit * 1.65f, unit * 0.78f, RoundedCornerShape(topStart = 10.dp, topEnd = 20.dp, bottomStart = 16.dp, bottomEnd = 10.dp), skin, vibration, onButton)
         }
+        // ZL / ZR, sous L et R
+        if (has(EmuButton.ZL)) group("ZL", Modifier.align(Alignment.TopStart).padding(top = unit * 0.9f)) {
+            PadButton("ZL", EmuButton.ZL, unit * 1.3f, unit * 0.62f, RoundedCornerShape(12.dp), skin, vibration, onButton)
+        }
+        if (has(EmuButton.ZR)) group("ZR", Modifier.align(Alignment.TopEnd).padding(top = unit * 0.9f)) {
+            PadButton("ZR", EmuButton.ZR, unit * 1.3f, unit * 0.62f, RoundedCornerShape(12.dp), skin, vibration, onButton)
+        }
         // RPG Maker : touches ESC, DEL (effacer) et ENTER dédiées (façon JoiPlay)
         if (platform == Platform.RPGM) {
             group("esc", Modifier.align(Alignment.TopStart).padding(top = unit * 0.9f)) {
@@ -180,6 +189,13 @@ fun VirtualGamepad(
                     Spacer(Modifier.width(action * 0.3f))
                     PadButton("A", EmuButton.A, action, action, CircleShape, skin, vibration, onButton, Modifier.padding(bottom = action * 0.55f))
                 }
+            }
+        }
+
+        // Stick C, au-dessus de X comme sur la console
+        if (onRightStick != null && platform == Platform.N3DS) {
+            group("cstick", Modifier.align(Alignment.BottomEnd).padding(bottom = clusterLift + action * 3f + 6.dp)) {
+                CirclePad(unit * 1.15f, skin, vibration, onRightStick)
             }
         }
 
@@ -426,7 +442,7 @@ fun virtualPadBottomHeight(platform: Platform, sizePercent: Int): Dp {
 fun virtualPadTopHeight(platform: Platform, sizePercent: Int): Dp {
     val unit = 56.dp * (sizePercent / 100f)
     return when {
-        platform == Platform.RPGM -> unit * (0.9f + 0.62f) + 16.dp * 2
+        platform == Platform.RPGM || EmuButton.ZL in platform.buttons -> unit * (0.9f + 0.62f) + 16.dp * 2
         EmuButton.L in platform.buttons -> unit * 0.78f + 16.dp * 2
         else -> 0.dp
     }

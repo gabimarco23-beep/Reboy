@@ -14,18 +14,21 @@ json="${ORG_JSON_JAR:-$tmp/json.jar}"
 kotlinc -nowarn -cp "$json" -include-runtime -d "$tmp/test.jar" "$app/sync/SyncProtocol.kt" "$app/pad/PadLink.kt" "$app/pad/SoundBuffer.kt" "$here/test-sync/PadTest.kt"
 "$here/test-roms/build.sh" "$tmp/roms" >/dev/null
 
-for n in 1 4; do
-  echo "== NDS en ${n}x"
-  mkdir -p "$tmp/pc$n"
-  echo "{\"consoles\":{\"nds\":{\"resolution\":$n}}}" >"$tmp/pc$n/settings.json"
-  export REBOY_HOME="$tmp/pc$n" REBOY_TEST_CODE=246810 LIBGL_ALWAYS_SOFTWARE=1 reboy tmp out json n
+for game in ${GAMES:-nds:1 nds:4 3ds:1 3ds:2 rpgm:1}; do
+  console="${game%:*}" n="${game#*:}"
+  title="Test ${console^^}"
+  case "$console" in nds) file="$title.nds" ;; 3ds) file="$title.3dsx" ;; rpgm) file="Test RPG/Game.ini" ;; esac
+  echo "== $title en ${n}x"
+  mkdir -p "$tmp/pc-$console-$n"
+  echo "{\"consoles\":{\"$console\":{\"resolution\":$n}}}" >"$tmp/pc-$console-$n/settings.json"
+  export REBOY_HOME="$tmp/pc-$console-$n" REBOY_TEST_CODE=246810 LIBGL_ALWAYS_SOFTWARE=1 reboy tmp out json n console file
   xvfb-run -a -s "-screen 0 1280x800x24" bash -euo pipefail -c '
-    "$reboy" "$tmp/roms/Test NDS.nds" >"$tmp/log" 2>&1 & pc=$!
+    "$reboy" "$tmp/roms/$file" >"$tmp/log" 2>&1 & pc=$!
     trap "kill $pc 2>/dev/null || true" EXIT
     for i in $(seq 100); do (exec 3<>/dev/tcp/127.0.0.1/47702) 2>/dev/null && break; sleep 0.1; done
-    java -Djava.awt.headless=true -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -cp "$tmp/test.jar:$json" PadTestKt 246810 "$out/telephone-${n}x.png" "$((n > 1 ? 2 : 1))" 0.19,0.307 || { tail -20 "$tmp/log"; exit 1; }
+    java -Djava.awt.headless=true -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -cp "$tmp/test.jar:$json" PadTestKt 246810 "$out/telephone-$console-${n}x.png" "$((n > 1 ? 2 : 1))" 0.19,0.307 "$console" || { tail -20 "$tmp/log"; exit 1; }
     sleep 1
     kill -0 $pc
-    import -window root "$out/pc-${n}x.png"
+    import -window root "$out/pc-$console-${n}x.png"
   '
 done

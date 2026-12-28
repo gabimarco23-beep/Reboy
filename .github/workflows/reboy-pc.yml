@@ -132,7 +132,9 @@ jobs:
               assert (min(carre) > 220) == (n == 2), "la sauvegarde n'est pas relue"
           P
 
+  # Seulement depuis main : pousser une branche de travail ne change pas ce que les joueurs téléchargent
   release:
+    if: github.ref == 'refs/heads/main'
     needs: [linux, windows, windows-jeu]
     runs-on: ubuntu-latest
     permissions:

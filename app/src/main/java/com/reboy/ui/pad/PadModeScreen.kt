@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PhoneAndroid
@@ -89,6 +90,7 @@ import com.reboy.input.InputHub
 import com.reboy.pad.PadScreen
 import com.reboy.pad.PadState
 import com.reboy.ui.components.findActivity
+import com.reboy.ui.game.TypingOverlay
 import com.reboy.ui.game.VirtualGamepad
 import com.reboy.ui.game.computeLayout
 import com.reboy.ui.game.virtualPadBottomHeight
@@ -100,7 +102,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /**
- * Mode ReboyRemote : tout le jeu du PC, affiché comme un jeu du téléphone, ou manette avec l'écran tactile de la NDS.
+ * Mode ReboyRemote : tout le jeu du PC, affiché comme un jeu du téléphone, ou manette avec l'écran tactile de la NDS ou de la 3DS.
  * Dans les menus du PC : croix = se déplacer, A = valider, B = revenir.
  */
 @Composable
@@ -133,6 +135,10 @@ fun PadModeScreen() {
     // Couché, l'image prend toute la hauteur et les boutons se posent dessus, comme pour un jeu du téléphone
     val wide = full && !portrait
     // Pendant un jeu, la barre du PC est repliée : l'image garde toute sa place
+    // Un PC pas à jour ne comprend pas le texte ; et une console sans clavier n'a rien à en faire pendant le jeu
+    val canType = connected && state.status.fullControls && (inGame == null || state.status.menuOpen || inGame == Platform.RPGM)
+    var keyboardAsked by remember { mutableStateOf(false) }
+    val typing = keyboardAsked && canType && draft == null
     var barOpen by remember(gameHere) { mutableStateOf(!gameHere) }
     LaunchedEffect(loaded?.padPlayHere) { loaded?.let { mode.playHere(it.padPlayHere) } }
 
@@ -210,7 +216,7 @@ fun PadModeScreen() {
                     PcGame(inGame, console, portrait, layout[key] ?: PadPlacement(), draft != null, mode::touch) { draft = layout + (key to it) }
                 }
                 full && window -> PcScreen(PadPlacement(), state.aspect, editing = false, mode::touch) {}
-                connected && !full && inGame == Platform.NDS -> {
+                connected && !full && inGame?.isDualScreen == true -> {
                     val key = (if (portrait) "p:" else "l:") + "screen"
                     PcScreen(layout[key] ?: PadPlacement(), 4f / 3f, editing = draft != null, mode::touch) { draft = layout + (key to it) }
                 }
@@ -232,7 +238,7 @@ fun PadModeScreen() {
             }
         }
 
-        VirtualGamepad(
+        if (!typing) VirtualGamepad(
             platform = platform,
             opacity = if (wide || gameHere) console.padOpacity / 100f else 1f,
             sizePercent = console.padSize,
@@ -240,6 +246,8 @@ fun PadModeScreen() {
             fastForward = state.status.fastForward,
             skin = console.padSkin,
             onButton = mode::button,
+            onAnalog = mode::leftStick,
+            onRightStick = mode::rightStick.takeIf { state.status.fullControls },
             onFastForward = mode::toggleFastForward,
             layout = layout,
             portrait = portrait,
@@ -256,6 +264,7 @@ fun PadModeScreen() {
             Row(Modifier.align(Alignment.TopCenter).safeDrawingPadding(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val back = Modifier.size(44.dp).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(50))
                 IconButton(onClick = mode::openMenu, modifier = back) { Icon(Icons.Filled.Menu, stringResource(R.string.ingame_menu), tint = Color.White) }
+                if (canType) IconButton(onClick = { keyboardAsked = !keyboardAsked }, modifier = back) { Icon(Icons.Filled.Keyboard, stringResource(R.string.rpgm_keyboard), tint = Color.White) }
                 IconButton(onClick = { barOpen = !barOpen }, modifier = back) { Icon(Icons.Filled.MoreHoriz, stringResource(R.string.pad_options), tint = Color.White) }
             }
         }
@@ -275,6 +284,9 @@ fun PadModeScreen() {
                 if (connected && inGame != null && !gameHere) {
                     IconButton(onClick = mode::openMenu) { Icon(Icons.Filled.Menu, stringResource(R.string.ingame_menu), tint = Color.White) }
                 }
+                if (canType && !gameHere) {
+                    IconButton(onClick = { keyboardAsked = !keyboardAsked }) { Icon(Icons.Filled.Keyboard, stringResource(R.string.rpgm_keyboard), tint = Color.White) }
+                }
                 if (connected && state.status.canPlayHere) {
                     IconButton(onClick = { scope.launch { app.settings.updateGeneral { it.copy(padPlayHere = !it.padPlayHere) } } }) {
                         if (full) Icon(Icons.Filled.Tv, stringResource(R.string.pad_play_on_pc), tint = Color.White)
@@ -284,6 +296,15 @@ fun PadModeScreen() {
                 IconButton(onClick = { draft = console.remotePadLayout }) { Icon(Icons.Filled.Edit, stringResource(R.string.pad_customize), tint = Color.White) }
                 IconButton(onClick = mode::stop) { Icon(Icons.Filled.Close, stringResource(R.string.pad_quit), tint = Color.White) }
             }
+        }
+
+        if (typing) {
+            TypingOverlay(
+                onSendText = { text, enter -> mode.type(if (enter) text + "\n" else text) },
+                // Effacer, espace, Entrée, Échap et tabulation ont le même numéro que leur caractère
+                onSpecialKey = { code, _ -> mode.type((if (code == 13) '\n' else code.toChar()).toString()) },
+                onClose = { keyboardAsked = false },
+            )
         }
     }
 }
@@ -348,7 +369,7 @@ private fun PcGame(platform: Platform, console: ConsoleSettings, portrait: Boole
                         val (dx, dy) = with(density) { pan.x.toDp().value to pan.y.toDp().value }
                         change(p.copy(dx = p.dx + dx, dy = p.dy + dy, scale = (p.scale * zoom).coerceIn(0.4f, 2.5f)))
                     }
-                } else if (platform == Platform.NDS || platform == Platform.RPGM) {
+                } else if (platform.isDualScreen || platform == Platform.RPGM) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         // Du doigt à l'image, avant déplacement et agrandissement

@@ -540,7 +540,7 @@ private fun GameSession(
         }
 
         if (keyboardOpen && platform == com.reboy.core.Platform.RPGM && !menuOpen) {
-            RpgMakerKeyboardOverlay(
+            TypingOverlay(
                 onSendText = { text, pressEnter ->
                     scope.launch(Dispatchers.IO) {
                         core.typeText(text)
@@ -626,9 +626,9 @@ private fun GameSession(
     }
 }
 
-/** Clavier virtuel pour les jeux RPG Maker (saisie de nom de personnage, codes, texte…). */
+/** Clavier pour écrire dans un jeu RPG Maker, ou sur ReBoy PC en mode ReboyRemote. */
 @Composable
-private fun RpgMakerKeyboardOverlay(
+internal fun TypingOverlay(
     onSendText: (String, Boolean) -> Unit,
     onSpecialKey: (Int, Int) -> Unit,
     onClose: () -> Unit,

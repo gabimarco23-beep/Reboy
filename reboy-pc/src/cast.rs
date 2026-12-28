@@ -41,8 +41,9 @@ const MAX_MESSAGE: usize = 8 << 20;
 const MAX_SOUND: usize = 48_000 * 2 * 3 / 10;
 
 /// Touches dans l'ordre d'EmuButton (appli Android).
-const ORDER: [Button; 12] = [
+const ORDER: [Button; 14] = [
     Button::Up, Button::Down, Button::Left, Button::Right, Button::A, Button::B, Button::X, Button::Y, Button::L, Button::R, Button::Start, Button::Select,
+    Button::Zl, Button::Zr,
 ];
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -64,6 +65,7 @@ impl Info {
                 0 => Some(Platform::Gba),
                 1 => Some(Platform::Gbc),
                 2 => Some(Platform::Nds),
+                3 => Some(Platform::N3ds),
                 4 => Some(Platform::Rpgm),
                 _ => None,
             },

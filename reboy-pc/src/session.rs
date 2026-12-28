@@ -4,6 +4,7 @@
 use crate::audio::Audio;
 use crate::libretro::{self, rule, Core, LoadRequest, Rule};
 use crate::library::Game;
+use crate::n3ds;
 use crate::pad::{Hub, Shot, View};
 use crate::platform::Platform;
 use crate::rpgm;
@@ -39,6 +40,8 @@ pub struct Session {
     /// Le moteur ne peut pas continuer : la partie doit être fermée.
     pub fatal: bool,
     pub frames: u64,
+    /// 3DS : nom du joueur pas encore écrit dans les réglages de la console.
+    name_later: Option<(PathBuf, String)>,
     core: Core,
     audio: Audio,
     /// Contenu de la cartouche tel qu'il est sur le disque.
@@ -106,8 +109,14 @@ pub fn find_core(p: Platform) -> Option<PathBuf> {
     })
 }
 
+/// Azahar demande OpenGL 4.3 ; sans lui, tout est calculé par le processeur.
+fn n3ds_on_gpu() -> bool {
+    libretro::has_gl((4, 3))
+}
+
 /// Réglages de ReBoy traduits en options des moteurs.
-fn core_options(p: Platform, s: &ConsoleSettings) -> Vec<Rule> {
+fn core_options(p: Platform, settings: &Settings) -> Vec<Rule> {
+    let s = settings.console(p);
     match p {
         Platform::Gba | Platform::Gbc => {
             let color: &[&str] = if s.color_correction { &["auto", "emulate hardware", "accurate", "gbc only", "enabled", "on"] } else { &["off", "disabled"] };
@@ -146,6 +155,40 @@ fn core_options(p: Platform, s: &ConsoleSettings) -> Vec<Rule> {
                 rule("jit_enable", &["enabled"]),
             ]
         }
+        Platform::N3ds => {
+            let o = &settings.n3ds;
+            let flag = |on: bool| [if on { "enabled" } else { "disabled" }];
+            let gl = n3ds_on_gpu();
+            let near = |n: u32, step: u32| (n / step * step).to_string();
+            vec![
+                rule("graphics_api", &[if gl { "OpenGL" } else { "Software" }]),
+                rule("resolution_factor", &[&if gl { s.resolution.clamp(1, 8) } else { 1 }.to_string()]),
+                // L'image a toujours les deux écrans l'un au-dessus de l'autre : ReBoy les place lui-même
+                rule("frontend_layout", &["off"]),
+                rule("layout_option", &["default"]),
+                rule("citra_swap_screen", &["Top"]),
+                rule("use_libretro_save_path", &["LibRetro Default"]),
+                rule("use_virtual_sd", &["enabled"]),
+                rule("use_cpu_jit", &["enabled"]),
+                rule("use_hw_shader", &["enabled"]),
+                rule("use_shader_jit", &["enabled"]),
+                rule("use_disk_shader_cache", &["enabled"]),
+                rule("audio_emulation", &["hle"]),
+                // Le stylet est à la souris : le stick droit ne le déplace pas
+                rule("analog_function", &["c_stick"]),
+                rule("enable_mouse_touchscreen", &["enabled"]),
+                rule("enable_touch_touchscreen", &["enabled"]),
+                rule("shaders_accurate_mul", &flag(o.accurate_mul)),
+                rule("texture_filter", &[o.texture_filter.core_value()]),
+                rule("custom_textures", &flag(o.custom_textures)),
+                rule("render_3d", &[if o.anaglyph { "anaglyph" } else { "off" }]),
+                rule("factor_3d", &[&near(o.depth.min(100), 10)]),
+                rule("language_value", &[&o.language]),
+                rule("region_value", &[&o.region]),
+                rule("is_new_3ds", &[if o.new_3ds { "New 3DS" } else { "Old 3DS" }]),
+                rule("cpu_clock_percentage", &[&near(o.cpu_clock.clamp(25, 400), 25)]),
+            ]
+        }
         Platform::Rpgm => {
             let scripts = rpgm::script_options().map(|key| Rule { key: key.into(), values: vec!["enabled".into()] });
             scripts.chain([rule("mkxp-z_threadedAudio", &["disabled"]), rule("mkxp-z_saveStateSize", &[&STATE_MIB.to_string()])]).collect()
@@ -181,13 +224,20 @@ impl Session {
         // DeSmuME (secours sous Linux) range ses propres fichiers et plante en voulant importer notre .sav
         let desmume = core_path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("desmume"));
         let folder = game.platform == Platform::Rpgm;
+        let n3ds = game.platform == Platform::N3ds;
         let core_saves = match () {
             _ if desmume => paths.save_dir.join("desmume"),
             _ if folder => paths.game_dir(),
             _ => paths.save_dir.clone(),
         };
         let system_dir = root.join("system").join(game.platform.id());
-        let notices = if folder { rpgm::prepare(&system_dir, &game.path) } else { vec![] };
+        let notices = match game.platform {
+            Platform::Rpgm => rpgm::prepare(&system_dir, &game.path),
+            Platform::N3ds if !n3ds_on_gpu() => vec!["Cette carte graphique n'a pas OpenGL 4.3 : le jeu 3DS sera très lent. Mets son pilote à jour.".into()],
+            _ => vec![],
+        };
+        let name = settings.n3ds_name();
+        let name_later = (n3ds && !n3ds::set_username(root, &name)).then(|| (root.to_path_buf(), name));
         let mut core = Core::load(&LoadRequest {
             core: &core_path,
             rom: &game.path,
@@ -195,9 +245,10 @@ impl Session {
             system_dir: &system_dir,
             save_dir: &core_saves,
             cache_dir: &root.join("cache"),
-            options: &core_options(game.platform, settings.console(game.platform)),
-            folder,
-        })?;
+            options: &core_options(game.platform, settings),
+            in_place: folder || n3ds,
+        })
+        .map_err(|e| if n3ds { n3ds::explain(e) } else { e })?;
         let mut saved_ram = Vec::new();
         if let Some(ram) = core.save_ram() {
             if let Some(d) = disk {
@@ -218,6 +269,7 @@ impl Session {
             notices,
             fatal: false,
             frames: 0,
+            name_later,
             core,
             audio,
             saved_ram,
@@ -228,7 +280,7 @@ impl Session {
 
     pub fn apply(&mut self, settings: &Settings) {
         self.audio.volume = settings.gain();
-        libretro::apply_options(&core_options(self.game.platform, settings.console(self.game.platform)));
+        libretro::apply_options(&core_options(self.game.platform, settings));
     }
 
     /// Avance le jeu et dessine. Le contexte OpenGL de la fenêtre doit être actif.
@@ -236,30 +288,38 @@ impl Session {
         use glow::HasContext;
         let window = unsafe { gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING) };
         let on_phone = phone.filter(|h| h.full());
-        self.advance(gl, r, on_phone);
+        self.advance(gl, r, on_phone, console.resolution);
         unsafe { gl.bind_framebuffer(glow::FRAMEBUFFER, window) };
         let mut f = libretro::frame();
         r.upload(gl, &mut f);
         if let Some((hub, scale)) = phone.and_then(|h| Some((h, h.screen_scale()?))) {
-            let nds = self.game.platform == Platform::Nds;
+            let p = self.game.platform;
             // Menu ouvert : c'est la fenêtre entière qui part (voir App::show_window)
             let view = match on_phone {
                 Some(_) if self.paused => None,
                 Some(_) => Some(View::Game),
-                None => nds.then_some(View::Bottom),
+                None => p.dual_screen().then_some(View::Bottom),
             };
-            if let Some((view, (width, height, pixels))) = view.and_then(|v| Some((v, r.read_for_phone(gl, &f, nds, v == View::Game, scale)?))) {
+            if let Some((view, (width, height, pixels))) = view.and_then(|v| Some((v, r.read_for_phone(gl, &f, p, v == View::Game, scale)?))) {
                 hub.show(Shot { view, width, height, pixels });
             }
         }
         r.draw(gl, &f, parts, console.filter, screen);
     }
 
-    fn advance(&mut self, gl: &glow::Context, r: &mut Renderer, phone: Option<&Hub>) {
+    fn advance(&mut self, gl: &glow::Context, r: &mut Renderer, phone: Option<&Hub>, resolution: u32) {
+        let n3ds = self.game.platform == Platform::N3ds;
         if let Some(hw) = self.core.hw() {
             // Avant chaque image : le moteur peut avoir demandé une image plus grande.
             let g = self.core.av().geometry;
-            match r.prepare_target(gl, &hw, (g.max_width.max(g.base_width), g.max_height.max(g.base_height))) {
+            let size = if n3ds {
+                // Azahar annonce au plus 8000 × 4800, soit 150 Mo : la définition choisie suffit
+                let (n, (w, h)) = (resolution.clamp(1, 8), Platform::N3ds.frame_size());
+                (g.base_width.max(w * n), g.base_height.max(h * n))
+            } else {
+                (g.max_width.max(g.base_width), g.max_height.max(g.base_height))
+            };
+            match r.prepare_target(gl, &hw, size) {
                 Ok(fbo) => libretro::set_framebuffer(fbo),
                 Err(e) => {
                     self.notices.push(format!("La carte graphique refuse ce réglage : {e}. Mets la définition 3D sur 1×."));
@@ -270,7 +330,15 @@ impl Session {
             if !self.core.ready() {
                 self.core.context_reset();
                 video::restore_gl(gl);
+                // Azahar n'ouvre le jeu qu'ici : un message veut dire qu'il n'a pas pu
+                let why = if n3ds { libretro::take_messages() } else { vec![] };
+                if !why.is_empty() {
+                    self.notices.extend(why.into_iter().map(n3ds::explain));
+                    self.fatal = true;
+                    return;
+                }
             }
+            video::before_core(gl);
         }
         let steps = if self.paused {
             self.clock.last = None;
@@ -278,6 +346,14 @@ impl Session {
         } else {
             self.clock.steps(Instant::now(), self.core.av().timing.fps) * self.fast_forward.max(1)
         };
+        // Tout premier jeu 3DS : la console vient de créer ses réglages. On y met le nom, et le jeu recommence
+        if let Some((root, name)) = self.name_later.take_if(|_| self.frames > 0) {
+            if n3ds::set_username(&root, &name) {
+                self.core.reset();
+            }
+        }
+        // Azahar dessine aussi pendant une sauvegarde rapide : il lui faut l'état OpenGL qu'il a laissé à l'image d'avant
+        let steps = if n3ds && !self.commands.is_empty() { steps.max(1) } else { steps };
         for i in 0..steps {
             libretro::skip_video(i + 1 < steps);
             self.core.run();
@@ -292,7 +368,8 @@ impl Session {
             }
         }
         libretro::skip_video(false);
-        self.notices.extend(libretro::take_messages());
+        let messages = libretro::take_messages();
+        self.notices.extend(messages.into_iter().map(|m| if n3ds { n3ds::explain(m) } else { m }));
         for c in std::mem::take(&mut self.commands) {
             self.execute(c, gl, r);
         }

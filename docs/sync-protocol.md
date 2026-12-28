@@ -7,7 +7,9 @@ Test des deux côtés ensemble : `reboy-pc/scripts/sync-test.sh`.
 
 - Sont partagées les sauvegardes de cartouche GBA, GBC et NDS, `saves/<gba|gbc|nds>/« Jeu - Profil.sav »`, et
   celles des jeux RPG Maker (voir plus bas).
-  Les sauvegardes rapides ne le sont pas : elles dépendent de la version exacte du moteur.
+  Celles des jeux 3DS ne le sont pas : elles tiennent dans la carte SD virtuelle d'Azahar, qui se copie en entier
+  (fiche d'un jeu 3DS sur le PC).
+  Les sauvegardes rapides non plus : elles dépendent de la version exacte du moteur.
 - Le téléphone retient, pour chaque sauvegarde, l'empreinte de la dernière version commune :
   - un seul côté a changé : sa version est copiée sur l'autre, l'ancienne devient `.sav.bak` ;
   - les deux ont changé : le joueur choisit, l'autre version part dans `conflits/<console>/` de l'appareil où elle était.
@@ -74,20 +76,22 @@ attendre de réponse. Code : `pad/PadLink.kt` et `reboy-pc/src/pad.rs`. Test : `
 
 | Téléphone vers PC | Contenu |
 | --- | --- |
-| `1` touches | u16 : tous les boutons enfoncés, un bit par numéro libretro |
+| `1` touches | u16 : tous les boutons enfoncés, un bit par numéro libretro (ZL et ZR : 12 et 13) |
 | `2` écran tactile | appuyé (u8), x et y (u16, de 0 à 65535 sur l'écran du bas) |
 | `3` image reçue | |
 | `4` commande | `1` menu, `2` avance rapide |
 | `5` signe de vie | u32 renvoyé tel quel, chaque seconde |
 | `6` mode | `1` tout le jeu sur le téléphone, `0` seulement l'écran du bas ; seulement si le PC l'annonce |
+| `7` sticks | gauche x, y, droit x, y (i8, de -127 à 127, y vers le bas) ; seulement si le PC l'annonce |
+| `8` texte | tapé sur le téléphone, en UTF-8 ; U+0008 efface, U+000A valide ; seulement si le PC l'annonce |
 
 | PC vers téléphone | Contenu |
 | --- | --- |
-| `1` état | console (0 aucune, 1 GBA, 2 GBC, 3 NDS, 4 RPG Maker), bits : menu ouvert, avance rapide, « je sais envoyer tout le jeu », puis nom du jeu |
+| `1` état | console (0 aucune, 1 GBA, 2 GBC, 3 NDS, 4 RPG Maker, 5 3DS), bits : 1 menu ouvert, 2 avance rapide, 4 « je sais envoyer tout le jeu », 8 « je comprends les messages 7 et 8 », puis nom du jeu |
 | `2` image | drapeaux (u8 : 1 différence, 2 jeu entier, 4 fenêtre de ReBoy, 8 JPEG ; ni 2 ni 4 = écran du bas), largeur et hauteur (u16), RVB compressé par zlib, en XOR avec l'image d'avant si différence |
 | `3` signe de vie | le u32 reçu |
 | `4` son | stéréo 16 bits, 48 kHz, en mode « tout le jeu » |
 
-L'écran est envoyé sans perte, en 512 × 384 si la 3D est calculée en 2× ou plus, sinon en 256 × 192. Deux images
+L'écran est envoyé sans perte, en 512 × 384 si la 3D est calculée en 2× ou plus, sinon en 256 × 192 (3DS : 640 × 480 ou 320 × 240). Deux images
 au plus sont en route. Si les accusés tardent (45 ms), le PC repasse en 256 × 192 pendant 15 secondes. Sans nouvelles
 pendant 4 secondes, le PC relâche toutes les touches et réaffiche les deux écrans.

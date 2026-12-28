@@ -6,6 +6,7 @@ Moteurs livrés dans le dossier « cores » (compilés par le projet libretro, s
 mGBA      GBA (et GBC en secours)   MPL-2.0   https://github.com/libretro/mgba
 SameBoy   GBC                       MIT       https://github.com/libretro/SameBoy
 melonDS DS  NDS                     GPL-3.0   https://github.com/JesseTG/melonds-ds
+Azahar    3DS                       GPL-2.0   https://github.com/azahar-emu/azahar
 mkxp-z    RPG Maker XP, VX, Ace     GPL-2.0   https://github.com/white-axe/mkxp-z
           (compilé avec un correctif pour Windows : .github/workflows/mkxp-z-pc.yml du dépôt de ReBoy)
 

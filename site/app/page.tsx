@@ -41,7 +41,7 @@ export default async function Home() {
         <section className="wrap hero">
           <CubeWord />
           <div className="intro">
-            <h1>Tes jeux Game Boy Color, Game Boy Advance et DS, sur ton téléphone et ton PC. La 3DS, sur ton téléphone.</h1>
+            <h1>Tes jeux Game Boy Color, Game Boy Advance, DS et 3DS, sur ton téléphone et ton PC.</h1>
             <div className="downloads" id="telecharger">
               <DownloadButton
                 label="Télécharger pour Android"
@@ -51,8 +51,8 @@ export default async function Home() {
               />
               <DownloadButton
                 label="Télécharger pour Windows"
-                consoles="GBC, GBA, DS et RPG Maker"
-                needs="Windows 64 bits"
+                consoles="GBC, GBA, DS, 3DS et RPG Maker"
+                needs="Windows 64 bits, OpenGL 4.3 pour la 3DS"
                 download={windows}
               />
             </div>
@@ -78,7 +78,7 @@ export default async function Home() {
             </p>
             <p>
               Tes sauvegardes GBC, GBA, DS et RPG Maker passent du téléphone au PC sur le même Wi-Fi, et le téléphone
-              peut servir de manette. Les jeux 3DS marchent uniquement sur téléphone.
+              peut servir de manette. Les jeux 3DS doivent être déchiffrés.
             </p>
           </div>
         </section>

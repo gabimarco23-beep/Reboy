@@ -88,7 +88,7 @@ attendre de réponse. Code : `pad/PadLink.kt` et `reboy-pc/src/pad.rs`. Test : `
 | PC vers téléphone | Contenu |
 | --- | --- |
 | `1` état | console (0 aucune, 1 GBA, 2 GBC, 3 NDS, 4 RPG Maker, 5 3DS, 6 Wii U), bits : 1 menu ouvert, 2 avance rapide, 4 « je sais envoyer tout le jeu », 8 « je comprends les messages 7 et 8 », 16 « le jeu attend un texte », puis nom du jeu |
-| `2` image | drapeaux (u8 : 1 différence, 2 jeu entier, 4 fenêtre de ReBoy, 8 JPEG ; ni 2 ni 4 = écran du bas), largeur et hauteur (u16), RVB compressé par zlib, en XOR avec l'image d'avant si différence |
+| `2` image | drapeaux (u8 : 1 différence, 2 jeu entier, 4 fenêtre de ReBoy, 8 JPEG ; ni 2 ni 4 = écran du bas, ou celui du GamePad de la Wii U), largeur et hauteur (u16), RVB compressé par zlib, en XOR avec l'image d'avant si différence |
 | `3` signe de vie | le u32 reçu |
 | `4` son | stéréo 16 bits, 48 kHz, en mode « tout le jeu » |
 

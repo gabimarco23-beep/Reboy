@@ -96,6 +96,7 @@ import com.reboy.ui.components.findActivity
 import com.reboy.ui.game.TypingOverlay
 import com.reboy.ui.game.VirtualGamepad
 import com.reboy.ui.game.computeLayout
+import com.reboy.ui.game.fittingPadSize
 import com.reboy.ui.game.virtualPadBottomHeight
 import com.reboy.ui.game.virtualPadTopHeight
 import com.reboy.ui.navigation.rememberApp
@@ -229,8 +230,10 @@ fun PadModeScreen() {
 
     // Le fond reçoit les touchers : rien ne passe à l'écran caché derrière
     Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) { awaitEachGesture { awaitFirstDown() } }) {
-        val padTop = if (portrait) virtualPadTopHeight(platform, console.padSize) else 0.dp
-        val padBottom = if (portrait) virtualPadBottomHeight(platform, console.padSize) else 56.dp
+        val screen = LocalConfiguration.current
+        val padSize = fittingPadSize(platform, console.padSize, screen.screenWidthDp, screen.screenHeightDp, portrait)
+        val padTop = if (portrait) virtualPadTopHeight(platform, padSize) else 0.dp
+        val padBottom = if (portrait) virtualPadBottomHeight(platform, padSize) else 56.dp
         Box(
             when {
                 wide || gameHere && console.padOverlay -> Modifier.fillMaxSize()
@@ -239,8 +242,8 @@ fun PadModeScreen() {
                 else -> Modifier.fillMaxSize().safeDrawingPadding().padding(
                     top = 58.dp + padTop,
                     bottom = padBottom,
-                    start = if (portrait) 8.dp else 190.dp * (console.padSize / 100f),
-                    end = if (portrait) 8.dp else 190.dp * (console.padSize / 100f),
+                    start = if (portrait) 8.dp else 190.dp * (padSize / 100f),
+                    end = if (portrait) 8.dp else 190.dp * (padSize / 100f),
                 )
             },
             contentAlignment = Alignment.Center,
@@ -305,7 +308,7 @@ fun PadModeScreen() {
             }
         }
         // Couché, L et ZL (R et ZR) sont côte à côte : la barre tient entre les deux
-        val barWidth = if (!portrait && inGame == Platform.WIIU) (LocalConfiguration.current.screenWidthDp - 400).coerceIn(240, 380).dp else 380.dp
+        val barWidth = if (!portrait && inGame == Platform.WIIU) (screen.screenWidthDp - 400).coerceIn(240, 380).dp else 380.dp
         if (draft == null && barOpen) {
             Row(
                 Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = if (gameHere) maxOf(padTop, 48.dp) else 4.dp + padTop).widthIn(max = barWidth).fillMaxWidth()

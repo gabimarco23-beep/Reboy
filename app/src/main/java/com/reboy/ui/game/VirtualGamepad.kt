@@ -89,10 +89,7 @@ fun VirtualGamepad(
 ) {
     val wiiU = platform == Platform.WIIU
     val screen = LocalConfiguration.current
-    val unit = (56.dp * (sizePercent / 100f)).let {
-        // Deux sticks, la croix et quatre boutons : plus grands, ils se toucheraient sur un petit téléphone
-        if (wiiU) minOf(it, if (portrait) (screen.screenWidthDp.dp - 60.dp) / 4.9f else (screen.screenHeightDp.dp - 58.dp) / 5.5f) else it
-    }
+    val unit = 56.dp * (fittingPadSize(platform, sizePercent, screen.screenWidthDp, screen.screenHeightDp, portrait) / 100f)
     val style = padStyle(platform)
     val dpad = unit * style.dpadScale
     val action = unit * style.actionScale
@@ -463,6 +460,13 @@ private fun padStyle(platform: Platform) = when (platform) {
     Platform.WIIU -> PadStyle(dpadScale = 0.76f, actionScale = WII_U_CLUSTER / 3f)
 }
 
+/** Taille de la manette, réduite si besoin : avec deux sticks, la croix et quatre boutons, elle se toucherait sur un petit téléphone. */
+fun fittingPadSize(platform: Platform, sizePercent: Int, widthDp: Int, heightDp: Int, portrait: Boolean): Int {
+    if (platform != Platform.WIIU) return sizePercent
+    val unit = if (portrait) (widthDp - 60) / 4.9f else (heightDp - 58) / 5.5f
+    return minOf(sizePercent, (unit / 56f * 100).toInt())
+}
+
 fun virtualPadBottomHeight(platform: Platform, sizePercent: Int): Dp {
     val unit = 56.dp * (sizePercent / 100f)
     val style = padStyle(platform)
@@ -689,6 +693,7 @@ private fun CirclePad(
                 .border(1.5.dp, if (active) palette.borderPressed else palette.border, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
+            if (label != null) Text(label, color = palette.glyph.copy(alpha = 0.8f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
             if (skin != PadSkin.MINIMAL) {
                 Canvas(Modifier.fillMaxSize()) {
                     val r = this.size.minDimension / 2f

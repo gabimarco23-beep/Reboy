@@ -87,6 +87,7 @@ import com.reboy.emulator.EmulationLoop
 import com.reboy.emulator.RpgMakerFiles
 import com.reboy.emulator.FrameBuffer
 import com.reboy.emulator.LaunchRequest
+import com.reboy.emulator.MotionSensors
 import com.reboy.input.InputHub
 import com.reboy.remote.CastGame
 import com.reboy.remote.LocalCastScreen
@@ -280,6 +281,7 @@ private fun GameSession(
         withContext(Dispatchers.IO) { remote.connect(context, target) }
     }
     LaunchedEffect(paused) { loop.paused = paused }
+    LaunchedEffect(core, paused) { if (!paused) MotionSensors(context, core).run() }
     LaunchedEffect(fastForward) { loop.fastForward = fastForward }
     LaunchedEffect(general.showFps) {
         while (general.showFps) { fps = loop.fps; delay(500) }

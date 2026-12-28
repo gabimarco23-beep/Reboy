@@ -396,6 +396,7 @@ The menu button at the top opens the game menu.</string>
     <string name="n3ds_analog_touch">Touch pointer</string>
     <string name="n3ds_analog_deadzone">Analog deadzone</string>
     <string name="n3ds_motion">Gyroscope / accelerometer</string>
+    <string name="n3ds_motion_no_gyro">This phone has no gyroscope: only tilt is sent to the game</string>
     <string name="n3ds_motion_sensitivity">Motion sensitivity</string>
     <string name="filter_anime4k">Anime4K</string>
     <string name="pad_skin">Button skin</string>

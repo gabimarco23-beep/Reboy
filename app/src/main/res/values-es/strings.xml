@@ -396,6 +396,7 @@ El botón de menú de arriba abre el menú del juego.</string>
     <string name="n3ds_analog_touch">Puntero táctil</string>
     <string name="n3ds_analog_deadzone">Zona muerta analógica</string>
     <string name="n3ds_motion">Giroscopio / acelerómetro</string>
+    <string name="n3ds_motion_no_gyro">Este teléfono no tiene giroscopio: solo se envía la inclinación al juego</string>
     <string name="n3ds_motion_sensitivity">Sensibilidad de movimiento</string>
     <string name="filter_anime4k">Anime4K</string>
     <string name="pad_skin">Estilo de botones</string>

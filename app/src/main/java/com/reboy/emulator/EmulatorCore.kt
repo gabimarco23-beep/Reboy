@@ -78,6 +78,15 @@ interface EmulatorCore {
     /** Stick analogique / Circle Pad 3DS : composantes normalisées entre -1 et 1. */
     fun setAnalog(x: Float, y: Float) {}
 
+    /** Vrai si le jeu a lu un capteur de mouvement depuis le dernier appel. */
+    fun takeMotionUse(): Boolean = false
+
+    /** Accélération en g, repère du joueur face à l'écran (x+ droite, y+ haut, z+ vers lui). */
+    fun setAccelerometer(x: Float, y: Float, z: Float) {}
+
+    /** Vitesse de rotation en radians par seconde, dans le même repère. */
+    fun setGyroscope(x: Float, y: Float, z: Float) {}
+
     /** Écran tactile de la NDS, en pixels de l'écran du bas (256 × 192). */
     fun touch(x: Int, y: Int, pressed: Boolean) {}
 

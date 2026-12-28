@@ -482,6 +482,16 @@ static volatile uint32_t buttons = 0; /* bits RETRO_DEVICE_ID_JOYPAD_* */
 static volatile int16_t analog_lx = 0, analog_ly = 0; /* stick analogique gauche (Circle Pad 3DS) */
 static volatile int touch_x = 0, touch_y = 0, touch_down = 0;
 
+/*
+ * Capteurs de mouvement du téléphone, dans le repère du joueur qui regarde l'écran
+ * (x+ vers la droite, y+ vers le haut, z+ vers le joueur), écrits par Kotlin (MotionSensors).
+ * Accéléromètre en g (posé à plat : 0, 0, 1), gyroscope en radians par seconde.
+ */
+static volatile float accel[3] = {0, 0, 1}, gyro[3] = {0, 0, 0};
+static volatile bool has_accel = false, has_gyro = false;
+static volatile bool motion_read = false; /* le jeu a lu un capteur depuis nativeTakeMotionUse */
+static bool motion_3ds = false;           /* Azahar : repère de la 3DS, voir get_sensor_input */
+
 /* Clavier (utilisé par mkxp-z / RPG Maker pour les champs de saisie de nom/texte). */
 #define KB_QUEUE_CAP 64
 typedef struct {
@@ -540,6 +550,39 @@ static void kb_clear(void) {
     memset(key_pending_up, 0, sizeof(key_pending_up));
     kb_cb = NULL;
     pthread_mutex_unlock(&kb_mutex);
+}
+
+static bool set_sensor_state(unsigned port, enum retro_sensor_action action, unsigned rate) {
+    (void)rate;
+    if (port != 0) return false;
+    switch (action) {
+    case RETRO_SENSOR_ACCELEROMETER_ENABLE: return has_accel;
+    case RETRO_SENSOR_GYROSCOPE_ENABLE: return has_gyro;
+    case RETRO_SENSOR_ACCELEROMETER_DISABLE:
+    case RETRO_SENSOR_GYROSCOPE_DISABLE: return true;
+    default: return false;
+    }
+}
+
+static float get_sensor_input(unsigned port, unsigned id) {
+    if (port != 0 || id > RETRO_SENSOR_GYROSCOPE_Z) return 0;
+    motion_read = true;
+    if (motion_3ds) {
+        /*
+         * Azahar recopie les valeurs telles quelles dans le repère de la 3DS au lieu de convertir
+         * celui de libretro : x+ vers la gauche, y+ sort de l'écran, z+ vers le haut, et son
+         * accéléromètre donne la direction de la gravité (posée à plat : 0, -1, 0).
+         */
+        switch (id) {
+        case RETRO_SENSOR_ACCELEROMETER_X: return accel[0];
+        case RETRO_SENSOR_ACCELEROMETER_Y: return -accel[2];
+        case RETRO_SENSOR_ACCELEROMETER_Z: return -accel[1];
+        case RETRO_SENSOR_GYROSCOPE_X: return -gyro[0];
+        case RETRO_SENSOR_GYROSCOPE_Y: return gyro[2];
+        default: return gyro[1];
+        }
+    }
+    return id <= RETRO_SENSOR_ACCELEROMETER_Z ? accel[id] : gyro[id - RETRO_SENSOR_GYROSCOPE_X];
 }
 
 static void input_poll(void) {}
@@ -689,6 +732,12 @@ static bool environment(unsigned cmd, void *data) {
     case RETRO_ENVIRONMENT_GET_LANGUAGE:
         *(unsigned *)data = RETRO_LANGUAGE_ENGLISH;
         return true;
+    case RETRO_ENVIRONMENT_GET_SENSOR_INTERFACE: {
+        struct retro_sensor_interface *sensors = data;
+        sensors->set_sensor_state = set_sensor_state;
+        sensors->get_sensor_input = get_sensor_input;
+        return true;
+    }
     case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK: {
         const struct retro_keyboard_callback *k = data;
         pthread_mutex_lock(&kb_mutex);
@@ -784,6 +833,10 @@ static void shutdown_core(void) {
     buttons = 0;
     analog_lx = analog_ly = 0;
     touch_down = 0;
+    accel[0] = accel[1] = 0;
+    accel[2] = 1;
+    gyro[0] = gyro[1] = gyro[2] = 0;
+    motion_read = false;
     kb_clear();
     frame_w = frame_h = 0;
 }
@@ -827,6 +880,7 @@ JNIEXPORT jboolean JNICALL JNI(nativeInit)(JNIEnv *env, jclass cls, jstring jpat
     shutdown_core();
     hw_allowed = strstr(path, "mkxp") != NULL || strstr(path, "azahar") != NULL || strstr(path, "citra") != NULL;
     analog_dpad = strstr(path, "azahar") != NULL || strstr(path, "citra") != NULL;
+    motion_3ds = analog_dpad;
     if (!open_core(path)) return JNI_FALSE;
     if (core.api_version() != RETRO_API_VERSION) { LOGE("Version d'API libretro inattendue"); return JNI_FALSE; }
     pixel_format = RETRO_PIXEL_FORMAT_0RGB1555;
@@ -1020,6 +1074,33 @@ JNIEXPORT void JNICALL JNI(nativeSetAnalog)(JNIEnv *env, jclass cls, jint x, jin
     if (y < -32767) y = -32767; else if (y > 32767) y = 32767;
     analog_lx = (int16_t)x;
     analog_ly = (int16_t)y;
+}
+
+/** Capteurs présents dans le téléphone. À donner avant nativeInit : les cœurs le demandent une seule fois. */
+JNIEXPORT void JNICALL JNI(nativeSetMotionAvailable)(JNIEnv *env, jclass cls, jboolean jaccel, jboolean jgyro) {
+    (void)env; (void)cls;
+    has_accel = jaccel == JNI_TRUE;
+    has_gyro = jgyro == JNI_TRUE;
+}
+
+/** Accélération en g, dans le repère du joueur qui regarde l'écran. */
+JNIEXPORT void JNICALL JNI(nativeSetAccelerometer)(JNIEnv *env, jclass cls, jfloat x, jfloat y, jfloat z) {
+    (void)env; (void)cls;
+    accel[0] = x; accel[1] = y; accel[2] = z;
+}
+
+/** Vitesse de rotation en radians par seconde, dans le même repère. */
+JNIEXPORT void JNICALL JNI(nativeSetGyroscope)(JNIEnv *env, jclass cls, jfloat x, jfloat y, jfloat z) {
+    (void)env; (void)cls;
+    gyro[0] = x; gyro[1] = y; gyro[2] = z;
+}
+
+/** Vrai si le jeu a lu un capteur depuis le dernier appel. */
+JNIEXPORT jboolean JNICALL JNI(nativeTakeMotionUse)(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    bool used = motion_read;
+    motion_read = false;
+    return used ? JNI_TRUE : JNI_FALSE;
 }
 
 /** Position du stylet, en pixels de l'image complète du cœur (NDS : 256 × 384, écran du bas en dessous). */

@@ -5,9 +5,9 @@ import "./globals.css";
 const font = Familjen_Grotesk({ subsets: ["latin"], display: "swap" });
 
 export const metadata: Metadata = {
-  title: "ReBoy, émulateur GBC, GBA et DS pour Android et Windows",
+  title: "ReBoy, émulateur pour Android et Windows",
   description:
-    "Télécharge ReBoy gratuitement et joue à tes jeux Game Boy Color, Game Boy Advance, Nintendo DS et RPG Maker sur ton téléphone et ton PC.",
+    "Télécharge ReBoy gratuitement et joue à tes jeux Game Boy Color, Game Boy Advance, Nintendo DS et RPG Maker sur ton téléphone et ton PC, et à tes jeux 3DS sur ton téléphone.",
 };
 
 export const viewport: Viewport = { themeColor: "#ffffff" };

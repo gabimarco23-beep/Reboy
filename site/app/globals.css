@@ -140,8 +140,12 @@ h2 {
   outline-offset: -7px;
 }
 
-.details {
+.consoles {
   margin-top: 0.625rem;
+}
+
+.details {
+  margin-top: 0.125rem;
   color: var(--muted);
   font-size: 1rem;
 }

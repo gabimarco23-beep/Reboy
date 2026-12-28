@@ -4,12 +4,13 @@ import { Logo } from "@/components/Logo";
 import { getAndroid, getWindows, REPO_URL, type Download } from "@/lib/releases";
 import capture from "@/public/reboy-pc.png";
 
-function DownloadButton({ label, needs, download }: { label: string; needs: string; download: Download }) {
+function DownloadButton({ label, consoles, needs, download }: { label: string; consoles: string; needs: string; download: Download }) {
   return (
     <div>
       <a className="button" href={download.url}>
         {label}
       </a>
+      <p className="consoles">{consoles}</p>
       <p className="details">
         {needs}
         {download.details && (
@@ -40,10 +41,20 @@ export default async function Home() {
         <section className="wrap hero">
           <CubeWord />
           <div className="intro">
-            <h1>Tes jeux Game Boy Color, Game Boy Advance et DS, sur ton téléphone et ton PC.</h1>
+            <h1>Tes jeux Game Boy Color, Game Boy Advance et DS, sur ton téléphone et ton PC. La 3DS, sur ton téléphone.</h1>
             <div className="downloads" id="telecharger">
-              <DownloadButton label="Télécharger pour Android" needs="Android 10 ou plus récent" download={android} />
-              <DownloadButton label="Télécharger pour Windows" needs="Windows 64 bits" download={windows} />
+              <DownloadButton
+                label="Télécharger pour Android"
+                consoles="GBC, GBA, DS, 3DS et RPG Maker"
+                needs="Android 10 ou plus récent"
+                download={android}
+              />
+              <DownloadButton
+                label="Télécharger pour Windows"
+                consoles="GBC, GBA, DS et RPG Maker"
+                needs="Windows 64 bits"
+                download={windows}
+              />
             </div>
           </div>
         </section>
@@ -66,7 +77,8 @@ export default async function Home() {
               et VX Ace.
             </p>
             <p>
-              Tes sauvegardes passent du téléphone au PC sur le même Wi-Fi, et le téléphone peut servir de manette.
+              Tes sauvegardes GBC, GBA, DS et RPG Maker passent du téléphone au PC sur le même Wi-Fi, et le téléphone
+              peut servir de manette. Les jeux 3DS marchent uniquement sur téléphone.
             </p>
           </div>
         </section>

@@ -42,3 +42,9 @@ winresource = "0.1"
 opt-level = 3
 lto = "thin"
 strip = true
+
+# eframe demande OpenGL 3.3, et le pilote Intel de Windows ne donne alors rien de plus : la 3DS (4.3) était
+# calculée par le processeur et la Wii U (4.5) refusée. Copie d'eframe 0.38.1, avec un seul changement dans
+# src/native/glow_integration.rs (context_attributes_to_try) : demander d'abord les versions récentes.
+[patch.crates-io]
+eframe = { path = "vendor/eframe" }

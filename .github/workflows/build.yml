@@ -1,8 +1,11 @@
 name: Construire l'APK
 
 on:
+  # Un changement du site seul ne doit pas publier une nouvelle version de l'appli.
   push:
+    paths-ignore: ["site/**"]
   pull_request:
+    paths-ignore: ["site/**"]
   workflow_dispatch:
 
 permissions:

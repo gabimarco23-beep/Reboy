@@ -54,6 +54,13 @@ for n in 1 2; do
   test "$(identify -format '%wx%h' "$out/3ds-${n}x.png")" = "$((400 * n))x$((480 * n))"
   convert "$out/3ds-${n}x.png" -format '%[fx:min(min(p{w*0.03,h*0.03},p{w*0.13,h*0.53}),p{w*0.87,h*0.97})>0.9&&p{w*0.05,h*0.75}<0.1]' info: | grep -qx 1
 done
+# Le jeu de test écrit son image avec le processeur de la 3DS. Celui-ci (Checkpoint, libre) la dessine avec la puce
+# graphique, comme les vrais jeux : sans ses dessins, il ne reste qu'un fond uni
+curl -fsSL --retry 3 -o "$tmp/roms/Checkpoint.3dsx" https://github.com/BernardoGiordano/Checkpoint/releases/download/v5.3.0/Checkpoint.3dsx
+echo "952545dd76646049db653d951948f98a1d94cdd1a58ca732a31f0fa4db37509e  $tmp/roms/Checkpoint.3dsx" | sha256sum -c --quiet
+settings 1
+shot 3ds-puce "Checkpoint.3dsx" 400
+test "$(convert "$out/3ds-puce.png" -crop 400x30+0+0 +repage -format '%k' info:)" -gt 50
 # Sans OpenGL 4.3 : image calculée par le processeur
 MESA_GL_VERSION_OVERRIDE=4.1 shot 3ds-processeur "Test 3DS.3dsx"
 expect 3ds-processeur 50 25 r

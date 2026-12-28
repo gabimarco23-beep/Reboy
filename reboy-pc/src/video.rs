@@ -405,10 +405,13 @@ impl Renderer {
 }
 
 /// L'interface dessine dans une zone limitée ; un moteur s'attend à pouvoir dessiner partout.
+/// Elle laisse aussi son programme actif, et OpenGL ignore alors les « pipelines » dont Azahar se sert :
+/// rien de ce que dessine la puce de la 3DS n'apparaîtrait.
 pub fn before_core(gl: &glow::Context) {
     unsafe {
         gl.disable(glow::SCISSOR_TEST);
         gl.disable(glow::FRAMEBUFFER_SRGB);
+        gl.use_program(None);
     }
 }
 

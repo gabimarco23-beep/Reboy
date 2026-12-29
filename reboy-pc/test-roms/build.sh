@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compile les jeux de test (libres, écrits pour ReBoy) dans le dossier donné. Demande gcc-arm-none-eabi et gcc-mips-linux-gnu.
+# Compile les jeux de test (libres, écrits pour ReBoy) dans le dossier donné. Demande gcc-arm-none-eabi, clang, lld et llvm.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 out="${1:?dossier de sortie}"
@@ -17,11 +17,12 @@ $CC -mcpu=arm946e-s $FLAGS -T "$tmp/nds9.ld" "$here/nds9.c" -lgcc -o "$tmp/nds9.
 $CC -mcpu=arm7tdmi $FLAGS -T "$tmp/nds7.ld" "$here/nds7.c" -lgcc -o "$tmp/nds7.elf"
 $CC -mcpu=mpcore $FLAGS -T "$tmp/n3ds.ld" "$here/n3ds.c" -lgcc -o "$tmp/n3ds.elf"
 for f in gba nds9 nds7 n3ds; do arm-none-eabi-objcopy -O binary "$tmp/$f.elf" "$tmp/$f.bin"; done
-MIPS="mips-linux-gnu-gcc -O2 -EB -march=vr4300 -mabi=32 -mfp32 -msoft-float -mno-abicalls -fno-pic -G0 -ffreestanding -fno-builtin -nostdlib -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments"
+# Ubuntu 26.04 n'a plus de gcc pour MIPS : clang sait le faire
+MIPS="clang --target=mips-linux-gnu -O2 -march=mips3 -mabi=32 -mfp32 -msoft-float -mno-abicalls -fno-pic -G0 -ffreestanding -fno-builtin -nostdlib -static -fuse-ld=lld -Wl,--entry=0 -Wl,--build-id=none"
 n64() { # fichier, source, adresse
   printf 'SECTIONS { . = %s; .all : { *(.start) *(.text*) *(.rodata*) *(.data*) bss_start = .; *(.bss* COMMON) . = ALIGN(4); bss_end = .; } /DISCARD/ : { *(.MIPS.*) *(.reginfo) *(.comment) *(.pdr) *(.gnu.attributes) } }\n' "$3" >"$tmp/$1.ld"
   $MIPS -T "$tmp/$1.ld" "$here/$2" -o "$tmp/$1.elf"
-  mips-linux-gnu-objcopy -O binary "$tmp/$1.elf" "$tmp/$1.bin"
+  llvm-objcopy -O binary "$tmp/$1.elf" "$tmp/$1.bin"
 }
 n64 n64boot n64.S 0xA4000040
 n64 n64 n64.c 0x80000400

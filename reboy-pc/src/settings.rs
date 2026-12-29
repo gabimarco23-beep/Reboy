@@ -246,6 +246,8 @@ pub struct N3dsSettings {
     pub texture_filter: TextureFilter,
     pub custom_textures: bool,
     pub accurate_mul: bool,
+    /// Voir shaders.rs.
+    pub background_shaders: bool,
     /// Relief en rouge et cyan, pour les lunettes en carton.
     pub anaglyph: bool,
     pub depth: u32,
@@ -264,6 +266,7 @@ impl Default for N3dsSettings {
             texture_filter: TextureFilter::None,
             custom_textures: false,
             accurate_mul: false,
+            background_shaders: true,
             anaglyph: false,
             depth: 50,
             language: "French".into(),

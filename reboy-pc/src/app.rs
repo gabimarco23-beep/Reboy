@@ -825,6 +825,7 @@ impl App {
             changed |= w::slider(ui, "Profondeur du relief", &mut s.depth, 0..=100, " %");
         }
         changed |= w::toggle(ui, "Calcul précis des ombres et couleurs (plus lent)", &mut s.accurate_mul);
+        changed |= w::toggle(ui, "Préparer les effets en arrière-plan (moins de saccades)", &mut s.background_shaders);
         changed |= w::toggle(ui, "Textures personnalisées", &mut s.custom_textures);
         ui.add_space(8.0);
         for (label, value, list) in [("Langue de la console", &mut s.language, &N3DS_LANGUAGES), ("Région", &mut s.region, &N3DS_REGIONS)] {
@@ -991,8 +992,8 @@ impl App {
             _ => (self.input.mask(ctx, &self.settings.controls, Some(platform)), vec![]),
         };
         libretro::set_sticks(sticks);
-        let pressed = bench::on() && lock(&self.stage).session.as_ref().is_some_and(|s| bench::press(s.frames));
-        libretro::set_buttons(if pressed { buttons | Button::A.bit() } else { buttons });
+        let played = if bench::on() { lock(&self.stage).session.as_ref().map_or(0, |s| bench::buttons(s.frames)) } else { 0 };
+        libretro::set_buttons(buttons | played);
         libretro::set_keys(keys);
         let touch = ctx.input(|i| i.pointer.primary_down().then(|| i.pointer.interact_pos()).flatten()).filter(|_| playing);
         // Écran du bas touché sur le téléphone, sinon à la souris
@@ -1025,6 +1026,7 @@ impl App {
                 self.error = Some(std::mem::take(&mut s.notices).join(" "));
             }
             if let Some(shot) = &mut self.shot {
+                s.commands.extend(bench::command(s.frames));
                 if bench::on() && s.frames / bench::PART > shot.part {
                     shot.part = s.frames / bench::PART;
                     s.commands.push(Command::Screenshot(shot.out.with_extension(format!("{}.png", shot.part))));

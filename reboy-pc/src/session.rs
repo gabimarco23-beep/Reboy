@@ -8,13 +8,16 @@ use crate::library::Game;
 use crate::n3ds;
 use crate::pad::{Hub, Shot, View};
 use crate::platform::Platform;
+use crate::readahead::ReadAhead;
 use crate::rpgm;
 use crate::saves::{self, SavePaths};
 use crate::settings::{ConsoleSettings, Settings, WiiUScreen};
+use crate::shaders;
 use crate::stretch::Stretch;
 use crate::video::{self, Part, Renderer};
 use eframe::glow;
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -55,40 +58,63 @@ pub struct Session {
     clock: Clock,
     /// Voir show_screen.
     screen: Option<WiiUScreen>,
+    /// Les jeux 3DS lisent leur fichier pendant la partie ; les autres sont chargés en entier au début.
+    _ahead: Option<ReadAhead>,
+    background_shaders: bool,
+    shader_cache: PathBuf,
 }
 
 /// Combien d'images calculer à chaque rafraîchissement de l'écran.
 struct Clock {
     last: Option<Instant>,
-    /// Durée moyenne entre deux rafraîchissements.
-    period: f64,
+    /// Durées des derniers rafraîchissements, en secondes.
+    recent: VecDeque<f64>,
     owed: f64,
 }
 
 impl Clock {
     fn new() -> Clock {
-        Clock { last: None, period: 0.0, owed: 0.0 }
+        Clock { last: None, recent: VecDeque::new(), owed: 0.0 }
+    }
+
+    /// Durée d'un rafraîchissement de l'écran. Une saccade n'y compte pas : le rythme ne s'en trouve pas changé ensuite.
+    fn period(&self) -> f64 {
+        let mut t: Vec<f64> = self.recent.iter().copied().collect();
+        t.sort_by(f64::total_cmp);
+        let middle = t[t.len() / 2];
+        let usual = t.iter().filter(|d| (*d / middle - 1.0).abs() < 0.4);
+        usual.clone().sum::<f64>() / usual.count() as f64
     }
 
     fn steps(&mut self, now: Instant, fps: f64) -> u32 {
         let Some(last) = self.last.replace(now) else { return 1 };
         let dt = now.duration_since(last).as_secs_f64();
-        if dt > 0.25 {
+        if dt > 0.25 || dt <= 0.0 {
             // Fenêtre déplacée, ordinateur occupé… : on repart sans rattraper le retard
             self.owed = 0.0;
             return 1;
         }
-        self.period = if self.period == 0.0 { dt } else { self.period * 0.95 + dt * 0.05 };
-        let ratio = self.period * fps;
+        self.recent.push_back(dt);
+        if self.recent.len() > 90 {
+            self.recent.pop_front();
+        }
+        let period = self.period();
+        let ratio = period * fps;
         // Écran à la même cadence que la console (60 Hz pour 59,7) : une image chacun, sans saccade.
         // Le son absorbe la petite différence.
-        if (ratio - 1.0).abs() < 0.008 {
+        if (ratio - 1.0).abs() < 0.01 {
             self.owed = 0.0;
             return 1;
         }
-        self.owed += dt * fps;
-        let n = self.owed.floor();
-        self.owed -= n;
+        // Écran à 120, 180 ou 240 Hz : une image tous les 2, 3 ou 4 rafraîchissements, toujours au même rang
+        let every = (1.0 / ratio).round();
+        let ratio = if every > 1.0 && (ratio * every - 1.0).abs() < 0.01 { 1.0 / every } else { ratio };
+        // En rafraîchissements entiers : la fenêtre se réveille un peu tôt ou un peu tard, pas l'écran
+        let turns = dt / period;
+        let whole = turns.round();
+        self.owed += if whole >= 1.0 && (turns - whole).abs() < 0.3 { whole } else { turns } * ratio;
+        let n = (self.owed + 1e-6).floor();
+        self.owed = (self.owed - n).max(0.0);
         (n as u32).min(4)
     }
 }
@@ -317,6 +343,9 @@ impl Session {
             saved_ram,
             ram_checked: Instant::now(),
             clock: Clock::new(),
+            background_shaders: settings.n3ds.background_shaders,
+            shader_cache: root.join("cache").join("shaders-3ds"),
+            _ahead: n3ds.then(|| ReadAhead::start(&game.path)),
             screen: None,
         })
     }
@@ -391,6 +420,10 @@ impl Session {
                 }
             }
             if !self.core.ready() {
+                if let Some(loader) = libretro::gl_loader() {
+                    let wanted = n3ds && n3ds_on_gpu() && self.background_shaders;
+                    shaders::begin(gl, &loader, &self.shader_cache, wanted);
+                }
                 self.core.context_reset();
                 video::restore_gl(gl);
                 // Azahar n'ouvre le jeu qu'ici : un message veut dire qu'il n'a pas pu
@@ -422,6 +455,7 @@ impl Session {
         // Azahar dessine aussi pendant une sauvegarde rapide : il lui faut l'état OpenGL qu'il a laissé à l'image d'avant
         let steps = if n3ds && !self.commands.is_empty() { steps.max(1) } else { steps };
         let started = Instant::now();
+        shaders::frame();
         for i in 0..steps {
             libretro::skip_video(i + 1 < steps);
             self.core.run();
@@ -437,7 +471,7 @@ impl Session {
             }
         }
         libretro::skip_video(false);
-        bench::record(started.elapsed(), self.frames);
+        bench::record(started.elapsed(), self.frames, steps);
         let messages = libretro::take_messages();
         self.notices.extend(messages.into_iter().map(|m| if n3ds { n3ds::explain(m) } else { m }));
         for c in std::mem::take(&mut self.commands) {
@@ -510,6 +544,7 @@ impl Session {
         self.flush();
         let notices = std::mem::take(&mut self.notices);
         drop(self);
+        shaders::end();
         r.drop_target(gl);
         unsafe { gl.bind_framebuffer(glow::FRAMEBUFFER, window) };
         video::restore_gl(gl);
@@ -539,5 +574,22 @@ mod tests {
             let n = run(hz, 59.7275, 10.0);
             assert!((594..=601).contains(&n), "{hz} Hz : {n}");
         }
+    }
+
+    /// Images calculées à chaque rafraîchissement, avec une fenêtre qui se réveille à ± 3 ms et un arrêt de 180 ms.
+    fn after_a_hitch(hz: f64) -> Vec<u32> {
+        let (mut c, t0) = (Clock::new(), Instant::now());
+        let steps = |i: u32| {
+            let late = if i > 300 { 0.18 } else { 0.0 };
+            let wobble = [0.0, 0.003, 0.001, 0.0025, 0.0005][i as usize % 5] * 60.0 / hz;
+            c.steps(t0 + Duration::from_secs_f64(i as f64 / hz + late + wobble), 59.7275)
+        };
+        (0..600).map(steps).skip(302).collect()
+    }
+
+    #[test]
+    fn stays_even_after_a_hitch() {
+        assert!(after_a_hitch(60.0).iter().all(|n| *n == 1));
+        assert!(after_a_hitch(120.0).windows(2).skip(4).all(|w| w[0] + w[1] == 1));
     }
 }

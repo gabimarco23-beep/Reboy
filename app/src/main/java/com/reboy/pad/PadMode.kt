@@ -199,6 +199,11 @@ class PadMode(private val app: Application, private val sync: SyncManager) {
             EmuButton.ZR -> 13
             EmuButton.L3 -> 14
             EmuButton.R3 -> 15
+            // La N64 n'a pas les boutons X, Y, ZR ni R3 : le PC y lit les boutons C (N64_PHONE dans input.rs)
+            EmuButton.C_UP -> 9
+            EmuButton.C_LEFT -> 1
+            EmuButton.C_DOWN -> 13
+            EmuButton.C_RIGHT -> 15
         }
 
     private companion object {

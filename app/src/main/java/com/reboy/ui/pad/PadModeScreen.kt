@@ -2,9 +2,7 @@ package com.reboy.ui.pad
 
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.view.InputDevice
 import android.view.KeyEvent
-import android.view.MotionEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -94,6 +92,7 @@ import com.reboy.pad.PadScreen
 import com.reboy.pad.PadState
 import com.reboy.ui.components.findActivity
 import com.reboy.ui.game.TypingOverlay
+import com.reboy.ui.game.RealSticks
 import com.reboy.ui.game.VirtualGamepad
 import com.reboy.ui.game.computeLayout
 import com.reboy.ui.game.fittingPadSize
@@ -102,7 +101,6 @@ import com.reboy.ui.game.virtualPadTopHeight
 import com.reboy.ui.navigation.rememberApp
 import com.reboy.ui.sync.PairDialog
 import com.reboy.ui.theme.ReBoyColors
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -172,8 +170,9 @@ fun PadModeScreen() {
     }
 
     // Une manette branchée au téléphone joue aussi
-    DisposableEffect(Unit) {
-        val buttons = EmuButton.entries.associateBy { it.defaultKeyCode }
+    // Les boutons C de la N64 ont les touches de boutons qu'elle n'a pas : ceux de la console d'abord
+    val buttons = remember(platform) { (platform.buttons + EmuButton.entries).distinctBy { it.defaultKeyCode }.associateBy { it.defaultKeyCode } }
+    DisposableEffect(buttons) {
         val previous = InputHub.interceptor
         InputHub.interceptor = { event ->
             val b = buttons[event.keyCode]
@@ -186,33 +185,8 @@ fun PadModeScreen() {
         onDispose { InputHub.interceptor = previous }
     }
     // Ses sticks aussi, sur les consoles qui en ont
-    val realSticks = connected && state.status.fullControls && (inGame == Platform.WIIU || inGame == Platform.N3DS) && !state.status.menuOpen
-    DisposableEffect(realSticks) {
-        val held = mutableSetOf<EmuButton>()
-        fun hold(b: EmuButton, on: Boolean) { if (if (on) held.add(b) else held.remove(b)) mode.button(b, on) }
-        if (realSticks) InputHub.motion = motion@{ e ->
-            if (!e.isFromSource(InputDevice.SOURCE_JOYSTICK) || e.action != MotionEvent.ACTION_MOVE) return@motion false
-            fun axis(id: Int) = e.getAxisValue(id).let { if (abs(it) < 0.12f) 0f else it }
-            // Android annonce le stick droit sur Z et RZ
-            mode.leftStick(axis(MotionEvent.AXIS_X), axis(MotionEvent.AXIS_Y))
-            mode.rightStick(axis(MotionEvent.AXIS_Z), axis(MotionEvent.AXIS_RZ))
-            hold(EmuButton.LEFT, e.getAxisValue(MotionEvent.AXIS_HAT_X) < -0.5f)
-            hold(EmuButton.RIGHT, e.getAxisValue(MotionEvent.AXIS_HAT_X) > 0.5f)
-            hold(EmuButton.UP, e.getAxisValue(MotionEvent.AXIS_HAT_Y) < -0.5f)
-            hold(EmuButton.DOWN, e.getAxisValue(MotionEvent.AXIS_HAT_Y) > 0.5f)
-            hold(EmuButton.ZL, maxOf(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)) > 0.4f)
-            hold(EmuButton.ZR, maxOf(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS)) > 0.4f)
-            true
-        }
-        onDispose {
-            InputHub.motion = null
-            if (realSticks) {
-                held.forEach { mode.button(it, false) }
-                mode.leftStick(0f, 0f)
-                mode.rightStick(0f, 0f)
-            }
-        }
-    }
+    val realSticks = connected && state.status.fullControls && (inGame == Platform.WIIU || inGame == Platform.N3DS || inGame == Platform.N64) && !state.status.menuOpen
+    RealSticks(realSticks, mode::leftStick, mode::rightStick) { code, down -> buttons[code]?.let { mode.button(it, down) } }
 
     // Un geste « retour » par erreur ne doit pas couper la partie : il faut le faire deux fois
     var lastBack by remember { mutableLongStateOf(0L) }
@@ -308,7 +282,7 @@ fun PadModeScreen() {
             }
         }
         // Couché, L et ZL (R et ZR) sont côte à côte : la barre tient entre les deux
-        val barWidth = if (!portrait && inGame == Platform.WIIU) (screen.screenWidthDp - 400).coerceIn(240, 380).dp else 380.dp
+        val barWidth = if (!portrait && (inGame == Platform.WIIU || inGame == Platform.N64)) (screen.screenWidthDp - 400).coerceIn(240, 380).dp else 380.dp
         if (draft == null && barOpen) {
             Row(
                 Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = if (gameHere) maxOf(padTop, 48.dp) else 4.dp + padTop).widthIn(max = barWidth).fillMaxWidth()

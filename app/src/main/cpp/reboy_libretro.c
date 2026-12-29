@@ -166,8 +166,9 @@ static void declare_v2(const struct retro_core_options_v2 *opts) {
 /* ------------------------------------------------------------------ */
 
 static struct retro_hw_render_callback hw;
-static bool hw_allowed = false; /* pour mkxp-z, Azahar et Citra : les autres consoles restent logicielles */
+static bool hw_allowed = false; /* pour mkxp-z, Azahar, Citra et Mupen64Plus : les autres consoles restent logicielles */
 static bool analog_dpad = false; /* 3DS : duplique la croix sur le Circle Pad (stick analogique gauche) */
+static bool async_read = false; /* 3DS et N64 : l'image est relue sans attendre la carte graphique */
 static bool vk_preferred = false; /* 3DS avec API = Vulkan */
 static bool vk_requested = false; /* le cœur a demandé RETRO_HW_CONTEXT_VULKAN */
 static bool hw_enabled = false;
@@ -179,7 +180,7 @@ static unsigned hw_w = 0, hw_h = 0;
 static uint8_t *hw_pixels = NULL;
 static size_t hw_pixels_cap = 0;
 
-/* Relecture sans attente (3DS) : voir reboy_ring.h. Les autres moteurs OpenGL relisent l'image directement. */
+/* Relecture sans attente (3DS, N64) : voir reboy_ring.h. Les autres moteurs OpenGL relisent l'image directement. */
 typedef struct {
     GLuint pbo;
     GLsync done;
@@ -304,7 +305,7 @@ static void hw_setup_framebuffer(unsigned w, unsigned h) {
     GLint major = 0; /* reste à 0 en OpenGL ES 2, qui ne connaît pas cette question */
     glGetIntegerv(GL_MAJOR_VERSION, &major);
     while (glGetError() != GL_NO_ERROR) {}
-    pack_on = analog_dpad && major >= 3;
+    pack_on = async_read && major >= 3;
     if (pack_on) for (int i = 0; i < READ_SLOTS; i++) glGenBuffers(1, &pack_slots[i].pbo);
     glGenTextures(1, &hw_tex);
     glBindTexture(GL_TEXTURE_2D, hw_tex);
@@ -987,8 +988,12 @@ JNIEXPORT jboolean JNICALL JNI(nativeInit)(JNIEnv *env, jclass cls, jstring jpat
     copy_jstring(env, jsystem, system_dir, sizeof(system_dir));
     copy_jstring(env, jsave, save_dir, sizeof(save_dir));
     shutdown_core();
-    hw_allowed = strstr(path, "mkxp") != NULL || strstr(path, "azahar") != NULL || strstr(path, "citra") != NULL;
-    analog_dpad = strstr(path, "azahar") != NULL || strstr(path, "citra") != NULL;
+    /* Seulement le nom du fichier : le dossier de l'appli ne compte pas */
+    const char *name = strrchr(path, '/');
+    name = name ? name + 1 : path;
+    analog_dpad = strstr(name, "azahar") != NULL || strstr(name, "citra") != NULL;
+    async_read = analog_dpad || strstr(name, "mupen64plus") != NULL;
+    hw_allowed = async_read || strstr(name, "mkxp") != NULL;
     motion_3ds = analog_dpad;
     if (!open_core(path)) return JNI_FALSE;
     if (core.api_version() != RETRO_API_VERSION) { LOGE("Version d'API libretro inattendue"); return JNI_FALSE; }

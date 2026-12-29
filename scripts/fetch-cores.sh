@@ -9,6 +9,7 @@
 #                                     https://github.com/libretro/melonDS
 #   3DS : Azahar (GPL-2.0, arm64-v8a uniquement)
 #                                     https://github.com/azahar-emu/azahar
+#   N64 : Mupen64Plus-Next (GPL-2.0)  https://github.com/libretro/mupen64plus-libretro-nx
 #   RPG Maker XP/VX/VX Ace : mkxp-z (GPL-2.0)   https://github.com/mkxp-z/mkxp-z
 #
 # Usage : scripts/fetch-cores.sh [abi…]   (par défaut : arm64-v8a armeabi-v7a)
@@ -89,5 +90,6 @@ for abi in "${ABIS[@]}"; do
   fetch "$abi" sameboy || true
   fetch "$abi" melondsds || fetch "$abi" melonds || true
   fetch_azahar "$abi" || true
+  fetch "$abi" mupen64plus_next_gles3 || true
   fetch "$abi" mkxp-z 2>/dev/null || fetch_mkxpz_release "$abi" || true
 done

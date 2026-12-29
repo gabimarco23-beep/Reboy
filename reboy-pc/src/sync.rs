@@ -23,7 +23,7 @@ pub const PORT: u16 = 47702;
 const MAGIC: &[u8; 4] = b"RBS1";
 const ASK: &[u8] = b"RBSY?";
 const ANSWER: &[u8] = b"RBSY!";
-const CONSOLES: [&str; 3] = ["gba", "gbc", "nds"];
+const CONSOLES: [&str; 4] = ["gba", "gbc", "nds", "n64"];
 /// Un jeu RPG Maker est un dossier, partagé comme un seul fichier « rpgm/Jeu - Profil.sav ». Voir [`rpgsave`].
 const RPGM: &str = "rpgm";
 /// Même limite que l'appli Android : au-delà, ce n'est pas une sauvegarde.
@@ -380,7 +380,7 @@ impl Inner {
     fn handle(&self, ask: &Value, body: &[u8], from: &str) -> Result<(Value, Vec<u8>), String> {
         let text = |k: &str| ask[k].as_str().unwrap_or_default();
         match text("op") {
-            "list" => Ok((json!({ "files": self.list(), "rpgm": true, "running": lock(&self.running).clone() }), vec![])),
+            "list" => Ok((json!({ "files": self.list(), "rpgm": true, "n64": true, "running": lock(&self.running).clone() }), vec![])),
             "get" => {
                 let path = self.save_path(text("path"))?;
                 if let Some(dir) = game_dir(&path) {

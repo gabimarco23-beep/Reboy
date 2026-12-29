@@ -3,7 +3,7 @@ name = "reboy-pc"
 version = "0.5.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "ReBoy pour PC : émulateur GBA, GBC, NDS, 3DS, RPG Maker et Wii U"
+description = "ReBoy pour PC : émulateur GBA, GBC, NDS, 3DS, N64, RPG Maker et Wii U"
 
 [[bin]]
 name = "reboy"

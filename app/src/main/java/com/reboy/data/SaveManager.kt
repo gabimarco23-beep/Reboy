@@ -245,7 +245,7 @@ class SaveManager(context: Context) {
     }
 
     /** Résultat d'un import, pour afficher le bon message au joueur. */
-    enum class ImportResult { OK, CONVERTED, EMPTY, TOO_BIG, NOT_A_SAVE, FAILED }
+    enum class ImportResult { OK, CONVERTED, EMPTY, TOO_BIG, NOT_A_SAVE, NOT_N64, FAILED }
 
     /**
      * Remplace la sauvegarde du jeu pour ce profil par un fichier choisi par le joueur
@@ -275,6 +275,9 @@ class SaveManager(context: Context) {
             }
         }.getOrNull() ?: return@withContext ImportResult.FAILED
         if (bytes.isEmpty()) return@withContext ImportResult.EMPTY
+
+        // Les autres fichiers (.sra, .fla, .mpk) ne sont qu'un morceau de la sauvegarde, qui irait au mauvais endroit
+        if (game.platform == Platform.N64 && bytes.size != N64_SAVE_SIZE && bytes.size > N64_EEPROM_SIZE) return@withContext ImportResult.NOT_N64
 
         val (data, converted) = SaveFormats.toRaw(bytes)
         val target = saveFile(game, profile)
@@ -353,6 +356,10 @@ class SaveManager(context: Context) {
 
         /** Une sauvegarde de cartouche DS fait au plus 8 Mo ; au-delà, ce n'est pas une sauvegarde. */
         const val MAX_SAVE_SIZE = 16L * 1024 * 1024
+
+        /** N64 : le moteur range tout dans un fichier, la puce EEPROM d'abord (celle d'un fichier .eep). */
+        private const val N64_SAVE_SIZE = 296_960
+        private const val N64_EEPROM_SIZE = 2048
 
         val SAVE_EXTENSIONS = setOf("sav", "srm", "dsv", "sa1", "sav1", "bin", "eep", "fla", "sra", "dss", "dat")
 

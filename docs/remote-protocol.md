@@ -34,12 +34,12 @@ Ensuite, des messages : type (u8), longueur (u32), contenu.
 
 | Type | Sens | Contenu |
 |---|---|---|
-| `0x01` SESSION | tél → PC | console (u8 : 0 GBA, 1 GBC, 2 NDS, 3 interface de ReBoy, 4 RPG Maker), largeur (u16), hauteur (u16), fréquence du son (u32), canaux (u8), longueur du titre (u16), titre |
+| `0x01` SESSION | tél → PC | console (u8 : 0 GBA, 1 GBC, 2 NDS, 3 interface de ReBoy, 4 RPG Maker, 7 N64), largeur (u16), hauteur (u16), fréquence du son (u32), canaux (u8), longueur du titre (u16), titre |
 | `0x02` VIDEO | tél → PC | drapeaux (u8, bit 0 = image complète, bit 1 = RVB 24 bits), numéro (u32), données zlib |
 | `0x03` AUDIO | tél → PC | échantillons i16 entrelacés |
 | `0x04` PING | tél → PC | horloge du téléphone (u64, ns), dernier aller-retour mesuré (u32, µs) |
 | `0x05` END | tél → PC | fin de partie ou arrêt du mode Remote |
-| `0x81` BUTTONS | PC → tél | touches du clavier du PC (u16, bits dans l'ordre : haut, bas, gauche, droite, A, B, X, Y, L, R, Start, Select) |
+| `0x81` BUTTONS | PC → tél | touches du clavier du PC (u16, bits dans l'ordre : haut, bas, gauche, droite, A, B, X, Y, L, R, Start, Select, ZL, ZR). N64 : u32, avec en plus à partir du bit 16 : C haut, bas, gauche, droite, puis stick haut, bas, gauche, droite |
 | `0x82` KEYFRAME | PC → tél | demande une image complète (image perdue ou abîmée) |
 | `0x84` PONG | PC → tél | les 8 premiers octets du PING |
 | `0x85` FULL_COLOR | PC → tél | envoyé par ReBoy PC à la connexion : il accepte le RVB 24 bits, et pendant la diffusion de toute l'interface l'image du jeu seule, à sa définition d'origine (un nouveau SESSION l'annonce) |

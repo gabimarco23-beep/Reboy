@@ -158,7 +158,7 @@ class PadLink(
         when (m.firstOrNull()) {
             STATUS -> {
                 val s = PadStatus(
-                    platform = listOf(null, "gba", "gbc", "nds", "rpgm", "3ds", "wiiu").getOrNull(m[1].toInt()),
+                    platform = listOf(null, "gba", "gbc", "nds", "rpgm", "3ds", "wiiu", "n64").getOrNull(m[1].toInt()),
                     menuOpen = m[2].toInt() and 1 != 0,
                     fastForward = m[2].toInt() and 2 != 0,
                     title = String(m, 3, m.size - 3, Charsets.UTF_8),

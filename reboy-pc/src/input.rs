@@ -122,6 +122,10 @@ impl Input {
 
     /// Manettes et téléphone, sans le clavier.
     fn pads(&self, controls: &Controls, stick_is_cross: bool) -> u32 {
+        self.gamepads(controls, stick_is_cross) | self.phone
+    }
+
+    fn gamepads(&self, controls: &Controls, stick_is_cross: bool) -> u32 {
         let mut mask = 0;
         for (b, name) in &controls.pad {
             if self.is_down(name) {
@@ -133,7 +137,7 @@ impl Input {
                 mask |= b.bit();
             }
         }
-        mask | self.phone
+        mask
     }
 
     /// Jeux RPG Maker, prévus pour le clavier : boutons enfoncés, et touches à donner telles quelles.
@@ -169,6 +173,26 @@ impl Input {
         (mask & 0xffff, self.both_sticks(phone, mask, [Button::LeftLeft, Button::LeftRight, Button::LeftUp, Button::LeftDown]))
     }
 
+    /// N64 diffusée par le téléphone : tout en boutons, sticks compris.
+    pub fn n64_cast(&self, ctx: &egui::Context, controls: &Controls) -> u32 {
+        let mask = without_opposites(keyboard(ctx, controls) | self.gamepads(controls, false));
+        let [x, y, cx, cy] = self.both_sticks([0; 4], mask, [Button::LeftLeft, Button::LeftRight, Button::LeftUp, Button::LeftDown]);
+        let pushed = [(x, Button::LeftLeft, Button::LeftRight), (y, Button::LeftUp, Button::LeftDown), (cx, Button::CLeft, Button::CRight), (cy, Button::CUp, Button::CDown)];
+        pushed.iter().fold(mask, |m, (v, less, more)| match v {
+            ..-0x4000 => m | less.bit(),
+            0x4001.. => m | more.bit(),
+            _ => m,
+        })
+    }
+
+    /// N64 : boutons, déjà dans l'ordre de son moteur, et sticks. Le stick de la console est le gauche ;
+    /// le stick droit d'une manette fait aussi les boutons C, comme le veut l'habitude.
+    pub fn n64(&self, ctx: &egui::Context, controls: &Controls, phone: [i8; 4]) -> (u32, [i16; 4]) {
+        let mask = without_opposites(keyboard(ctx, controls) | self.gamepads(controls, false) | n64_phone(self.phone));
+        let c = Button::CUp.bit() | Button::CDown.bit() | Button::CLeft.bit() | Button::CRight.bit();
+        (n64_core(mask), self.both_sticks(phone, mask & !c, [Button::LeftLeft, Button::LeftRight, Button::LeftUp, Button::LeftDown]))
+    }
+
     /// Ouvre le menu en jeu : bouton central, ou Select + Start.
     pub fn menu_pressed(&self) -> bool {
         self.was_pressed("Mode")
@@ -200,6 +224,28 @@ impl Input {
 fn wii_u_keys(down: &[Key], stale: &[Key], controls: &Controls) -> u32 {
     let held = |k: &Key| down.contains(k) && !stale.contains(k);
     controls.keys.iter().filter(|(_, keys)| keys.iter().any(held)).fold(0, |m, (b, _)| m | b.bit())
+}
+
+/// Boutons C venus du téléphone : la liaison n'a que 16 boutons, et la N64 n'a ni X, ni Y, ni ZR, ni clics de stick.
+/// Voir `libretroId` dans PadMode.kt.
+const N64_PHONE: [(Button, Button); 4] = [(Button::X, Button::CUp), (Button::Zr, Button::CDown), (Button::Y, Button::CLeft), (Button::R3, Button::CRight)];
+
+fn n64_phone(mask: u32) -> u32 {
+    let all = N64_PHONE.iter().fold(0, |m, (sent, _)| m | sent.bit());
+    N64_PHONE.iter().filter(|(sent, _)| mask & sent.bit() != 0).fold(mask & !all, |m, (_, b)| m | b.bit())
+}
+
+/// Où Mupen64Plus-Next lit chaque bouton quand les boutons C sont indépendants (option « alt-map »).
+/// Mêmes numéros que `n64Id` dans LibretroCore.kt.
+const N64_CORE: [(Button, Button); 14] = [
+    (Button::A, Button::B), (Button::B, Button::Y), (Button::Zl, Button::Zl), (Button::Start, Button::Start),
+    (Button::L, Button::Select), (Button::R, Button::Zr),
+    (Button::CUp, Button::X), (Button::CDown, Button::A), (Button::CLeft, Button::L), (Button::CRight, Button::R),
+    (Button::Up, Button::Up), (Button::Down, Button::Down), (Button::Left, Button::Left), (Button::Right, Button::Right),
+];
+
+fn n64_core(mask: u32) -> u32 {
+    N64_CORE.iter().filter(|(b, _)| mask & b.bit() != 0).fold(0, |m, (_, read)| m | read.bit())
 }
 
 /// Boutons Y et Z de RPG Maker, que les consoles n'ont pas : clics des deux sticks pour le moteur.
@@ -478,6 +524,21 @@ mod tests {
     }
 
     #[test]
+    fn n64_keyboard_and_phone() {
+        let c = Controls::n64();
+        assert_eq!(c.keys.len(), Button::N64.len());
+        assert!(Button::N64.iter().all(|b| c.keys.get(b).is_some_and(|k| !k.is_empty())));
+        let all: Vec<Key> = c.keys.values().flatten().copied().collect();
+        assert!(all.iter().all(|k| all.iter().filter(|x| *x == k).count() == 1));
+        // Chaque bouton a son propre numéro pour le moteur ; les quatre directions du stick n'en ont pas
+        let read: Vec<u32> = Button::N64[4..].iter().map(|b| n64_core(b.bit())).collect();
+        assert!(read.iter().all(|r| r.count_ones() == 1 && read.iter().filter(|x| *x == r).count() == 1));
+        assert_eq!(n64_core(Button::LeftUp.bit()), 0);
+        assert_eq!(n64_phone(Button::X.bit() | Button::A.bit()), Button::CUp.bit() | Button::A.bit());
+        assert_eq!(n64_phone(Button::R3.bit() | Button::Y.bit() | Button::Zr.bit()), Button::CRight.bit() | Button::CLeft.bit() | Button::CDown.bit());
+    }
+
+    #[test]
     fn phone_text() {
         let short: Vec<String> = typed_events("Léa\u{8}\n").iter().map(|e| match e {
             egui::Event::Text(t) => t.clone(),
@@ -505,7 +566,7 @@ mod tests {
     #[test]
     fn default_pad_names_exist() {
         let names: Vec<String> = PADS.iter().map(|b| format!("{b:?}")).collect();
-        for n in Controls::default().pad.values().chain(Controls::wii_u().pad.values()) {
+        for n in Controls::default().pad.values().chain(Controls::wii_u().pad.values()).chain(Controls::n64().pad.values()) {
             assert!(names.contains(n), "{n}");
         }
     }

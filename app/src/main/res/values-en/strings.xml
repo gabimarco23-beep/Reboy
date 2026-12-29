@@ -254,6 +254,7 @@
     <string name="save_import_empty">This file is empty</string>
     <string name="save_import_too_big">This file is too big to be a save</string>
     <string name="save_import_state">This is a save state from another emulator: it can\'t be loaded. Pick the .sav, .srm or .dsv file.</string>
+    <string name="save_import_n64">For N64, pick the .srm file from RetroArch, the .sav file from ReBoy or an .eep file.</string>
     <string name="share_save">Share the save</string>
     <string name="share_save_hint">Google Drive, email, Bluetooth…</string>
     <string name="share_with">Send the save</string>
@@ -428,7 +429,7 @@ The menu button at the top opens the game menu.</string>
     <!-- Sauvegardes partagées avec ReBoy PC -->
     <string name="sync_title">Sync with the PC</string>
     <string name="sync_pair">Pair a PC</string>
-    <string name="sync_pair_hint">Your GBA, GBC, NDS and RPG Maker saves go from the phone to the PC, and from the PC to the phone</string>
+    <string name="sync_pair_hint">Your GBA, GBC, NDS, N64 and RPG Maker saves go from the phone to the PC, and from the PC to the phone</string>
     <string name="sync_pair_again">Pair again</string>
     <string name="sync_pair_confirm">Pair</string>
     <string name="sync_continue">Continue</string>

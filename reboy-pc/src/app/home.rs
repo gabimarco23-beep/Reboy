@@ -373,7 +373,7 @@ impl App {
         let text = if self.scan.is_some() {
             "Recherche des jeux…"
         } else if self.settings.folders.is_empty() {
-            "Choisis le dossier où sont tes jeux. GBA, GBC, NDS, 3DS, RPG Maker et Wii U peuvent être mélangés."
+            "Choisis le dossier où sont tes jeux. GBA, GBC, NDS, 3DS, N64, RPG Maker et Wii U peuvent être mélangés."
         } else {
             "Aucun jeu trouvé dans les dossiers choisis. Ajoute un autre dossier."
         };
@@ -735,7 +735,7 @@ impl App {
         }
         let text = if saved.is_some() { "Remplacer la sauvegarde par un fichier…" } else { "Importer une sauvegarde…" };
         if cartridge && self.item(ui, "📥", text, false) {
-            if let Some(f) = rfd::FileDialog::new().set_title("Sauvegarde à importer").add_filter("Sauvegardes", &["sav", "dsv", "srm"]).pick_file() {
+            if let Some(f) = rfd::FileDialog::new().set_title("Sauvegarde à importer").add_filter("Sauvegardes", &["sav", "dsv", "srm", "eep"]).pick_file() {
                 self.import_save(&paths, &f);
             }
         }

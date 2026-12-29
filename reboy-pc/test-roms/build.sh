@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compile les jeux de test (libres, écrits pour ReBoy) dans le dossier donné. Demande gcc-arm-none-eabi.
+# Compile les jeux de test (libres, écrits pour ReBoy) dans le dossier donné. Demande gcc-arm-none-eabi et gcc-mips-linux-gnu.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 out="${1:?dossier de sortie}"
@@ -17,6 +17,14 @@ $CC -mcpu=arm946e-s $FLAGS -T "$tmp/nds9.ld" "$here/nds9.c" -lgcc -o "$tmp/nds9.
 $CC -mcpu=arm7tdmi $FLAGS -T "$tmp/nds7.ld" "$here/nds7.c" -lgcc -o "$tmp/nds7.elf"
 $CC -mcpu=mpcore $FLAGS -T "$tmp/n3ds.ld" "$here/n3ds.c" -lgcc -o "$tmp/n3ds.elf"
 for f in gba nds9 nds7 n3ds; do arm-none-eabi-objcopy -O binary "$tmp/$f.elf" "$tmp/$f.bin"; done
+MIPS="mips-linux-gnu-gcc -O2 -EB -march=vr4300 -mabi=32 -mfp32 -msoft-float -mno-abicalls -fno-pic -G0 -ffreestanding -fno-builtin -nostdlib -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments"
+n64() { # fichier, source, adresse
+  printf 'SECTIONS { . = %s; .all : { *(.start) *(.text*) *(.rodata*) *(.data*) bss_start = .; *(.bss* COMMON) . = ALIGN(4); bss_end = .; } /DISCARD/ : { *(.MIPS.*) *(.reginfo) *(.comment) *(.pdr) *(.gnu.attributes) } }\n' "$3" >"$tmp/$1.ld"
+  $MIPS -T "$tmp/$1.ld" "$here/$2" -o "$tmp/$1.elf"
+  mips-linux-gnu-objcopy -O binary "$tmp/$1.elf" "$tmp/$1.bin"
+}
+n64 n64boot n64.S 0xA4000040
+n64 n64 n64.c 0x80000400
 python3 -I - "$tmp" "$out" <<'P'
 import struct, sys
 tmp, out = sys.argv[1:3]
@@ -55,6 +63,17 @@ open(f"{out}/Test NDS.nds", "wb").write(rom.ljust(0x20000, b"\0"))
 code = rd("n3ds")
 code = code.ljust((len(code) + 0xFFF) & ~0xFFF, b"\0")
 open(f"{out}/Test 3DS.3dsx", "wb").write(b"3DSX" + struct.pack("<HHIIIIII", 32, 8, 0, 0, len(code), 0, 0, 0) + bytes(24) + code)
+
+# N64 : en-tête, amorce, puis le jeu, que l'amorce copie d'un bloc (64 Ko)
+n64 = bytearray(0x101000)
+struct.pack_into(">IIII", n64, 0, 0x80371240, 0x0000000F, 0x80000400, 0x00001444)
+n64[0x20:0x34] = b"REBOY TEST".ljust(20)
+n64[0x3B:0x3F] = b"NRBE"
+boot, game = rd("n64boot"), rd("n64")
+assert len(boot) <= 0xFC0 and len(game) <= 0x10000
+n64[0x40:0x40 + len(boot)] = boot
+n64[0x1000:0x1000 + len(game)] = game
+open(f"{out}/Test N64.z64", "wb").write(n64)
 
 # GBC : palette 0 rouge, puis boucle. Assez pour vérifier l'image et les couleurs.
 gb = bytearray(0x8000)

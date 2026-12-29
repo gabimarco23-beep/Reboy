@@ -15,6 +15,7 @@ pub enum Platform {
     Rpgm,
     /// Wii U : image disque, archive `.wua` ou dossier de jeu avec son `code/*.rpx`.
     WiiU,
+    N64,
 }
 
 /// Boutons, avec les numéros de libretro (RETRO_DEVICE_ID_JOYPAD_*).
@@ -39,7 +40,7 @@ pub enum Button {
     L3 = 14,
     R3 = 15,
     // Sticks au clavier : pas des boutons pour le moteur, voir Input::n3ds et Input::wii_u.
-    // D'abord le droit (le stick C de la 3DS), puis le gauche
+    // D'abord le droit (le stick C de la 3DS, les boutons C de la N64), puis le gauche
     CUp = 16,
     CDown = 17,
     CLeft = 18,
@@ -69,8 +70,33 @@ impl Button {
         Button::L, Button::R, Button::Zl, Button::Zr, Button::Start, Button::Select,
     ];
 
+    /// Tous ceux de la manette de la N64. Sa gâchette Z est ZL.
+    pub const N64: [Button; 18] = [
+        Button::LeftUp, Button::LeftDown, Button::LeftLeft, Button::LeftRight,
+        Button::A, Button::B, Button::Zl, Button::L, Button::R,
+        Button::CUp, Button::CDown, Button::CLeft, Button::CRight,
+        Button::Up, Button::Down, Button::Left, Button::Right, Button::Start,
+    ];
+
     pub fn bit(self) -> u32 {
         1 << self as u32
+    }
+
+    /// Nom sur la manette de la N64.
+    pub fn n64_label(self) -> &'static str {
+        match self {
+            Button::LeftUp => "Stick haut",
+            Button::LeftDown => "Stick bas",
+            Button::LeftLeft => "Stick gauche",
+            Button::LeftRight => "Stick droite",
+            Button::Zl => "Z",
+            Button::CUp => "C haut",
+            Button::CDown => "C bas",
+            Button::CLeft => "C gauche",
+            Button::CRight => "C droite",
+            Button::Start => "Start",
+            b => b.wii_u_label(),
+        }
     }
 
     /// Nom sur le GamePad de la Wii U.
@@ -121,7 +147,7 @@ impl Button {
 }
 
 impl Platform {
-    pub const ALL: [Platform; 6] = [Platform::Gba, Platform::Gbc, Platform::Nds, Platform::N3ds, Platform::Rpgm, Platform::WiiU];
+    pub const ALL: [Platform; 7] = [Platform::Gba, Platform::Gbc, Platform::Nds, Platform::N3ds, Platform::N64, Platform::Rpgm, Platform::WiiU];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -131,6 +157,7 @@ impl Platform {
             Platform::N3ds => "3ds",
             Platform::Rpgm => "rpgm",
             Platform::WiiU => "wiiu",
+            Platform::N64 => "n64",
         }
     }
 
@@ -142,6 +169,7 @@ impl Platform {
             Platform::N3ds => "3DS",
             Platform::Rpgm => "RPG Maker",
             Platform::WiiU => "Wii U",
+            Platform::N64 => "N64",
         }
     }
 
@@ -154,6 +182,7 @@ impl Platform {
             Platform::N3ds => &["3ds", "cci", "cxi", "3dsx", "z3ds", "z3dsx", "zcci", "zcxi"],
             Platform::Rpgm => &[], // reconnus par leur dossier, voir library.rs
             Platform::WiiU => &["wua", "wux", "wud", "rpx"],
+            Platform::N64 => &["z64", "n64", "v64"],
         }
     }
 
@@ -166,6 +195,7 @@ impl Platform {
             Platform::N3ds => &["azahar"],
             Platform::Rpgm => &["mkxp-z"],
             Platform::WiiU => &["cemu"],
+            Platform::N64 => &["mupen64plus_next"],
         }
     }
 
@@ -178,6 +208,7 @@ impl Platform {
             Platform::N3ds => (400, 480),
             Platform::Rpgm => (640, 480),
             Platform::WiiU => (1280, 720),
+            Platform::N64 => (320, 240),
         }
     }
 

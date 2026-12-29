@@ -75,10 +75,10 @@ interface EmulatorCore {
 
     fun setButton(button: EmuButton, pressed: Boolean)
 
-    /** Stick analogique / Circle Pad 3DS : composantes normalisées entre -1 et 1. */
+    /** Stick de la N64 / Circle Pad 3DS : composantes normalisées entre -1 et 1. */
     fun setAnalog(x: Float, y: Float) {}
 
-    /** Stick C de la New 3DS, mêmes valeurs. */
+    /** Stick C de la New 3DS, boutons C de la N64 ; mêmes valeurs. */
     fun setRightStick(x: Float, y: Float) {}
 
     /** Vrai si le jeu a lu un capteur de mouvement depuis le dernier appel. */

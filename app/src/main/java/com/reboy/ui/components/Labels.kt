@@ -9,7 +9,6 @@ import com.reboy.core.EmuButton
 import com.reboy.core.Platform
 import com.reboy.data.BackgroundStyle
 import com.reboy.data.BiosMode
-import com.reboy.data.Fluidity
 import com.reboy.data.N3dsAudioEmulation
 import com.reboy.data.N3dsGraphicsApi
 import com.reboy.data.N3dsRegion
@@ -23,14 +22,6 @@ import com.reboy.data.PadSkin
 import com.reboy.data.ScaleMode
 import com.reboy.data.StartInterface
 import com.reboy.data.VideoFilter
-
-@StringRes fun Fluidity.label() = when (this) {
-    Fluidity.OFF -> R.string.fluidity_off
-    Fluidity.FPS_30 -> R.string.fluidity_30
-    Fluidity.FPS_60 -> R.string.fluidity_60
-    Fluidity.FPS_90 -> R.string.fluidity_90
-    Fluidity.FPS_120 -> R.string.fluidity_120
-}
 
 @StringRes fun ScaleMode.label() = when (this) {
     ScaleMode.FIT -> R.string.scale_fit

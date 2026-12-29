@@ -14,8 +14,8 @@ class EmulationLoop(
     private val audio: AudioOutput?,
     /** Consoles lourdes (3DS) : demande à Android un processeur assez rapide pour tenir la cadence. */
     private val cpuHint: CpuHint? = null,
-    /** Appelé à chaque nouvelle image (sur le fil d'émulation), avec la cadence du jeu, vitesse comprise. */
-    private val onFrame: (IntArray, Int, Int, Double) -> Unit,
+    /** Appelé à chaque nouvelle image (sur le fil d'émulation). */
+    private val onFrame: (IntArray, Int, Int) -> Unit,
 ) {
     @Volatile var paused = true
     @Volatile var fastForward = false
@@ -94,7 +94,7 @@ class EmulationLoop(
                     frame.resize(dw, dh)
                 }
                 core.runFrame(frame)
-                onFrame(frame.pixels, frame.width, frame.height, gameFps)
+                onFrame(frame.pixels, frame.width, frame.height)
             }
             cpuHint?.report(System.nanoTime() - started, (1_000_000_000.0 / gameFps).toLong())
             val pace = speed

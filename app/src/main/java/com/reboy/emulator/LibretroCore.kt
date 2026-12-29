@@ -11,6 +11,7 @@ import com.reboy.data.EffectiveSettings
 import com.reboy.data.GpuDriverManager
 import com.reboy.data.N3dsGraphicsApi
 import java.io.File
+import java.io.RandomAccessFile
 
 /**
  * Description d'un moteur libretro embarqué dans l'APK (fichier lib<nom>_libretro.so).
@@ -53,9 +54,6 @@ class LibretroCore(
 
     override fun load(context: Context, request: LaunchRequest): Result<Unit> = runCatching {
         check(LibretroBridge.available) { "frontal natif absent" }
-        val corePath = File(context.applicationInfo.nativeLibraryDir, "lib${spec.libName}_libretro.so")
-        check(corePath.exists()) { "moteur ${spec.displayName} absent de l'APK" }
-
         val systemDir = prepareSystemDir(context, request.bios)
         val rom: File
         val saveDir: File
@@ -72,7 +70,16 @@ class LibretroCore(
             rom = copyRom(context, request.rom, request.saveFile)
         }
 
+        var spec = spec
+        if (platform == Platform.GBC && hasTiltCartridge(rom)) {
+            // SameBoy ne lit pas l'accéléromètre du téléphone, mGBA oui
+            CoreRegistry.tiltEngine.takeIf { coreFile(context, it).exists() }?.let { spec = it }
+        }
+        val corePath = coreFile(context, spec)
+        check(corePath.exists()) { "moteur ${spec.displayName} absent de l'APK" }
+
         synchronized(LibretroBridge.lock) {
+            LibretroBridge.nativeSetMotionAvailable(MotionSensors.hasAccelerometer(context), MotionSensors.hasGyroscope(context))
             val wantVulkan = platform == Platform.N3DS && request.settings?.n3dsGraphicsApi == N3dsGraphicsApi.VULKAN
             val driver = if (wantVulkan) GpuDriverManager.find(context, request.settings?.console?.n3dsCustomDriverId) else null
             LibretroBridge.nativeSetGpuDriver(
@@ -83,7 +90,7 @@ class LibretroCore(
             )
             check(LibretroBridge.nativeInit(corePath.path, systemDir.path, saveDir.path)) { "impossible d'ouvrir ${spec.displayName}" }
             val sys = LibretroBridge.nativeSystemInfo()
-            info = info.copy(name = sys[0].ifBlank { spec.displayName }, version = sys[1])
+            info = info.copy(license = spec.license, name = sys[0].ifBlank { spec.displayName }, version = sys[1])
             declared = LibretroBridge.nativeOptions().mapNotNull { line ->
                 val parts = line.split('\t')
                 if (parts.size < 3) null else DeclaredOption(parts[0], parts[1], parts[2].split('|').filter { it.isNotEmpty() })
@@ -266,6 +273,12 @@ class LibretroCore(
         LibretroBridge.nativeSetAnalog(ix, iy)
     }
 
+    override fun takeMotionUse(): Boolean = loaded && LibretroBridge.nativeTakeMotionUse()
+
+    override fun setAccelerometer(x: Float, y: Float, z: Float) = LibretroBridge.nativeSetAccelerometer(x, y, z)
+
+    override fun setGyroscope(x: Float, y: Float, z: Float) = LibretroBridge.nativeSetGyroscope(x, y, z)
+
     /** (x, y) en pixels dans l'image complète produite par le cœur (NDS : 256 × 384, 3DS : 400 × 480). */
     override fun touch(x: Int, y: Int, pressed: Boolean) {
         if (!platform.isDualScreen) return
@@ -354,6 +367,14 @@ class LibretroCore(
     }
 
     // ---- Fichiers ----
+
+    private fun coreFile(context: Context, spec: LibretroCoreSpec) =
+        File(context.applicationInfo.nativeLibraryDir, "lib${spec.libName}_libretro.so")
+
+    /** Cartouche GBC à détecteur d'inclinaison (puce MBC7 : Kirby Tilt 'n' Tumble). */
+    private fun hasTiltCartridge(rom: File): Boolean = runCatching {
+        RandomAccessFile(rom, "r").use { it.seek(0x147); it.read() == 0x22 }
+    }.getOrDefault(false)
 
     /** Dossier « système » du cœur : vide avec le BIOS intégré, sinon le BIOS du joueur sous le nom attendu. */
     private fun prepareSystemDir(context: Context, bios: BiosChoice): File {

@@ -584,6 +584,7 @@ static size_t audio_sample_batch(const int16_t *data, size_t frames) {
 
 static volatile uint32_t buttons = 0; /* bits RETRO_DEVICE_ID_JOYPAD_* */
 static volatile int16_t analog_lx = 0, analog_ly = 0; /* stick analogique gauche (Circle Pad 3DS) */
+static volatile int16_t analog_rx = 0, analog_ry = 0; /* stick analogique droit (stick C de la New 3DS) */
 static volatile int touch_x = 0, touch_y = 0, touch_down = 0;
 
 /*
@@ -716,6 +717,9 @@ static int16_t input_state(unsigned port, unsigned device, unsigned index, unsig
                     return (int16_t)((down - up) * 0x7FFF);
                 }
             }
+        } else if (index == RETRO_DEVICE_INDEX_ANALOG_RIGHT) {
+            if (id == RETRO_DEVICE_ID_ANALOG_X) return analog_rx;
+            if (id == RETRO_DEVICE_ID_ANALOG_Y) return analog_ry;
         }
         return 0;
     case RETRO_DEVICE_POINTER:
@@ -1182,6 +1186,14 @@ JNIEXPORT void JNICALL JNI(nativeSetAnalog)(JNIEnv *env, jclass cls, jint x, jin
     if (y < -32767) y = -32767; else if (y > 32767) y = 32767;
     analog_lx = (int16_t)x;
     analog_ly = (int16_t)y;
+}
+
+JNIEXPORT void JNICALL JNI(nativeSetRightAnalog)(JNIEnv *env, jclass cls, jint x, jint y) {
+    (void)env; (void)cls;
+    if (x < -32767) x = -32767; else if (x > 32767) x = 32767;
+    if (y < -32767) y = -32767; else if (y > 32767) y = 32767;
+    analog_rx = (int16_t)x;
+    analog_ry = (int16_t)y;
 }
 
 /** Capteurs présents dans le téléphone. À donner avant nativeInit : les cœurs le demandent une seule fois. */

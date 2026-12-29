@@ -273,6 +273,11 @@ class LibretroCore(
         LibretroBridge.nativeSetAnalog(ix, iy)
     }
 
+    override fun setRightStick(x: Float, y: Float) {
+        if (platform != Platform.N3DS) return
+        LibretroBridge.nativeSetRightAnalog((x.coerceIn(-1f, 1f) * 32767f).toInt(), (y.coerceIn(-1f, 1f) * 32767f).toInt())
+    }
+
     override fun takeMotionUse(): Boolean = loaded && LibretroBridge.nativeTakeMotionUse()
 
     override fun setAccelerometer(x: Float, y: Float, z: Float) = LibretroBridge.nativeSetAccelerometer(x, y, z)

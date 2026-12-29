@@ -154,15 +154,6 @@
     <string name="settings_language">Language</string>
     <string name="settings_start_interface">Startup interface</string>
     <string name="show_fps">Show FPS</string>
-    <string name="fluidity">Smoothness</string>
-    <string name="fluidity_hint">Adds frames between the game\'s own for smoother motion, without speeding it up. Uses more battery.</string>
-    <string name="fluidity_off">Normal</string>
-    <string name="fluidity_30">30 FPS</string>
-    <string name="fluidity_60">60 FPS</string>
-    <string name="fluidity_90">90 FPS</string>
-    <string name="fluidity_120">120 FPS</string>
-    <string name="fluidity_screen_max">Your screen tops out at %1$d Hz.</string>
-    <string name="fluidity_counter">%1$d FPS (game: %2$d)</string>
     <string name="slot_empty">Empty</string>
     <string name="slot_n">Slot %1$d</string>
     <string name="sort">Sort</string>

@@ -99,7 +99,6 @@ import com.reboy.ui.components.findActivity
 import com.reboy.ui.components.label
 import com.reboy.ui.components.rememberActiveProfile
 import com.reboy.ui.components.reboyFocus
-import com.reboy.ui.game.FluidityRow
 import com.reboy.ui.navigation.rememberApp
 import com.reboy.ui.settings.SettingsScreen
 import com.reboy.ui.theme.PixelTitle
@@ -479,7 +478,6 @@ fun QuickMenu(general: GeneralSettings, onDismiss: () -> Unit, extra: @Composabl
                 brightness = v
                 activity?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = v / 100f } }
             }
-            FluidityRow(general.fluidity) { f -> scope.launch { app.settings.updateGeneral { it.copy(fluidity = f) } } }
             ToggleRow(stringResource(R.string.show_fps), general.showFps) { s -> scope.launch { app.settings.updateGeneral { it.copy(showFps = s) } } }
             ChoiceRow(
                 title = stringResource(R.string.background),

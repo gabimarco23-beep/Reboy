@@ -3,7 +3,6 @@ package com.reboy.ui.game
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.util.Log
-import com.reboy.core.Platform
 import com.reboy.data.VideoFilter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -22,182 +21,94 @@ import javax.microedition.khronos.opengles.GL10
  * - Télé CRT : lignes de balayage et masque de phosphores
  *
  * L'image arrive du fil d'émulation via [submit] ; le dessin se fait sur le fil OpenGL.
- *
- * Mode fluidité ([fluidTarget]) : l'écran est redessiné à son propre rythme (voir [FramePacer]) et des images
- * sont intercalées entre celles du jeu ([FrameTimeline] pour le temps, [MotionInterpolator] pour l'image).
  */
-class GameRenderer(private val platform: Platform) : GLSurfaceView.Renderer {
+class GameRenderer(initialWidth: Int, initialHeight: Int) : GLSurfaceView.Renderer {
 
     @Volatile var parts: List<ScreenPart> = emptyList()
     @Volatile var filter: VideoFilter = VideoFilter.SHARP
     var view: GLSurfaceView? = null
 
-    /** Version d'OpenGL ES de l'affichage ; le mode fluidité demande la 3. */
-    var glVersion = 2
-
-    /** Images par seconde voulues à l'écran ; 0 = chaque image du jeu telle quelle, dès qu'elle arrive. */
-    @Volatile var fluidTarget = 0
-        set(value) {
-            field = value
-            if (value == 0) synchronized(lock) { reference = IntArray(0) }
-        }
-
-    /** Images réellement dessinées pendant la dernière seconde. */
-    @Volatile var drawnFps = 0
-        private set
-
-    private class Shot(val width: Int, val height: Int) {
-        val pixels: IntBuffer = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder()).asIntBuffer()
-    }
-
-    // ---- Partagé entre le fil d'émulation et le fil OpenGL, sous [lock] ----
     private val lock = Any()
-    private val timeline = FrameTimeline<Shot>()
-    private val spare = ArrayDeque<Shot>()
-    /** Dernière image reçue, pour reconnaître celles que le jeu répète. */
-    private var reference = IntArray(0)
-
-    @Volatile private var vsync = 0L
-
-    // ---- Fil OpenGL ----
-    private class Picture(val texture: Int) { var width = 0; var height = 0 }
-
-    private var previous = Picture(0)
-    private var current = Picture(0)
-    /** L'image de [current], gardée pour la redessiner si Android recrée l'affichage. */
-    private var shown: Shot? = null
-    private var motion: MotionInterpolator? = null
-    private var motionFound = false
+    @Volatile private var texWidth = initialWidth
+    @Volatile private var texHeight = initialHeight
+    private var pixels: IntBuffer = ByteBuffer.allocateDirect(initialWidth * initialHeight * 4).order(ByteOrder.nativeOrder()).asIntBuffer()
+    private var dirty = false
+    private var resizeNeeded = false
     private val quadArray = FloatArray(16)
+
+    private var texture = 0
     private var viewW = 1
     private var viewH = 1
-    private var secondStart = 0L
-    private var drawn = 0
-    private val programs = mutableMapOf<Pair<VideoFilter, Boolean>, Program>()
+    private val programs = mutableMapOf<VideoFilter, Program>()
     private val quad: FloatBuffer = ByteBuffer.allocateDirect(4 * 4 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
 
-    /** Nouvelle image (ARGB, width × height) d'un moteur à [fps] images par seconde, appelé par le fil d'émulation. */
-    fun submit(argb: IntArray, width: Int, height: Int, fps: Double) {
+    /** Nouvelle image (ARGB, width × height), appelé par le fil d'émulation. */
+    fun submit(argb: IntArray, width: Int = texWidth, height: Int = texHeight) {
         val count = width * height
         if (count <= 0 || count > argb.size) return
-        val fluid = fluidTarget > 0
-        val now = System.nanoTime()
-        val shot = synchronized(lock) {
-            if (fluid) {
-                if (reference.size == count && same(argb, reference, count)) {
-                    timeline.push(null, false, now, 1e9 / fps)
-                    return
-                }
-                if (reference.size != count) reference = IntArray(count)
-                System.arraycopy(argb, 0, reference, 0, count)
-            }
-            spare.removeAll { it.width != width || it.height != height }
-            spare.removeLastOrNull()
-        } ?: Shot(width, height)
-        shot.pixels.position(0)
-        shot.pixels.put(argb, 0, count)
-        shot.pixels.position(0)
         synchronized(lock) {
-            if (!fluid) spare.addAll(timeline.drain())
-            timeline.push(shot, true, now, 1e9 / fps)?.let { spare.add(it) }
+            if (width != texWidth || height != texHeight) {
+                texWidth = width
+                texHeight = height
+                pixels = ByteBuffer.allocateDirect(count * 4).order(ByteOrder.nativeOrder()).asIntBuffer()
+                resizeNeeded = true
+            }
+            pixels.position(0)
+            pixels.put(argb, 0, count)
+            pixels.position(0)
+            dirty = true
         }
-        if (!fluid) view?.requestRender()
-    }
-
-    private fun same(a: IntArray, b: IntArray, count: Int): Boolean {
-        for (i in 0 until count) if (a[i] != b[i]) return false
-        return true
-    }
-
-    /** L'écran va se rafraîchir à l'instant [time] (mode fluidité). */
-    fun onVsync(time: Long) {
-        vsync = time
         view?.requestRender()
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         programs.clear() // contexte neuf : les anciens programmes n'existent plus
+        val ids = IntArray(1)
+        GLES20.glGenTextures(1, ids, 0)
+        texture = ids[0]
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4)
-        previous = Picture(newTexture(GLES20.GL_LINEAR))
-        current = Picture(newTexture(GLES20.GL_LINEAR))
-        motion = null
-        motionFound = false
-        shown?.let { upload(it) }
+        synchronized(lock) {
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, texWidth, texHeight, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
+        }
         GLES20.glClearColor(0f, 0f, 0f, 1f)
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         viewW = width.coerceAtLeast(1)
         viewH = height.coerceAtLeast(1)
+        GLES20.glViewport(0, 0, viewW, viewH)
     }
-
-    /** L'image [shot] devient [current], et l'ancienne [previous]. */
-    private fun upload(shot: Shot) {
-        current = previous.also { previous = current }
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, current.texture)
-        if (current.width != shot.width || current.height != shot.height) {
-            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, shot.width, shot.height, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, shot.pixels)
-            current.width = shot.width
-            current.height = shot.height
-        } else {
-            GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, shot.width, shot.height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, shot.pixels)
-        }
-        val old = shown
-        shown = shot
-        if (old != null && old !== shot) synchronized(lock) { if (spare.size < 8) spare.add(old) }
-    }
-
-    /** Met à jour les textures ; renvoie la position entre [previous] (0) et [current] (1). */
-    private fun nextPosition(): Float {
-        val target = fluidTarget
-        // Créé au premier besoin : le mode normal ne compile ni ne réserve rien de plus.
-        val engine = if (target > 0 && glVersion >= 3) motion ?: MotionInterpolator(platform).also { motion = it } else null
-        if (engine == null || !engine.ready) {
-            synchronized(lock) { timeline.drain() }.forEach { upload(it) }
-            return 1f
-        }
-        val arrived = mutableListOf<Pair<Shot, Boolean>>()
-        val position = synchronized(lock) { timeline.advance(vsync, target) { shot, between -> arrived += shot to between } }
-        for ((shot, between) in arrived) {
-            upload(shot)
-            motionFound = between && previous.width == current.width && previous.height == current.height
-            if (motionFound) engine.findMotion(previous.texture, current.texture, factor())
-        }
-        return if (motionFound) position else 1f
-    }
-
-    /** Résolution interne de la 3DS (1× à 4×) ; 1 pour les autres consoles. */
-    private fun factor() = (current.width / platform.frameWidth).coerceAtLeast(1)
-
-    /** Un filtre qui ne compile pas sur ce téléphone retombe sur le rendu lissé simple. */
-    private fun program(between: Boolean): Program? =
-        programs.getOrPut(filter to between) { Program(fragmentShader(filter, between)) }.takeIf { it.id != 0 }
-            ?: programs.getOrPut(VideoFilter.SMOOTH to between) { Program(fragmentShader(VideoFilter.SMOOTH, between)) }.takeIf { it.id != 0 }
 
     override fun onDrawFrame(gl: GL10?) {
-        countFrame()
-        val position = nextPosition()
-        val engine = motion
-        val between = engine != null && position > 0.01f && position < 0.99f && program(true) != null
-        if (between) engine!!.prepare(previous.texture, current.texture, factor(), position)
-
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-        GLES20.glViewport(0, 0, viewW, viewH)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        val picture = if (position <= 0.01f) previous else current
-        val tw = picture.width
-        val th = picture.height
-        if (tw == 0 || th == 0) return // rien reçu du jeu pour l'instant
-        val program = program(between) ?: return
-        GLES20.glUseProgram(program.id)
-        if (between) {
-            bind(1, previous.texture, program.uPrev)
-            bind(2, engine!!.motionTexture, program.uMotion)
-            GLES20.glUniform1f(program.uTime, position)
-            GLES20.glUniform1f(program.uFactor, factor().toFloat())
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        val tw: Int
+        val th: Int
+        synchronized(lock) {
+            tw = texWidth
+            th = texHeight
+            if (dirty) {
+                if (resizeNeeded) {
+                    GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, tw, th, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
+                    resizeNeeded = false
+                } else {
+                    GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, tw, th, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
+                }
+                dirty = false
+            }
         }
-        bind(0, picture.texture, program.uTex)
+        // Si un filtre ne compile pas sur ce téléphone, on retombe sur le rendu lissé simple.
+        val program = programs.getOrPut(filter) { Program(fragmentShader(filter)) }.takeIf { it.id != 0 }
+            ?: programs.getOrPut(VideoFilter.SMOOTH) { Program(fragmentShader(VideoFilter.SMOOTH)) }.takeIf { it.id != 0 }
+            ?: return
+        GLES20.glUseProgram(program.id)
+        GLES20.glUniform1i(program.uTex, 0)
         GLES20.glUniform2f(program.uTexSize, tw.toFloat(), th.toFloat())
 
         for (p in parts) {
@@ -228,22 +139,6 @@ class GameRenderer(private val platform: Platform) : GLSurfaceView.Renderer {
         }
     }
 
-    private fun bind(unit: Int, texture: Int, uniform: Int) {
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + unit)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
-        GLES20.glUniform1i(uniform, unit)
-    }
-
-    private fun countFrame() {
-        drawn++
-        val now = System.nanoTime()
-        if (now - secondStart >= 1_000_000_000L) {
-            drawnFps = if (now - secondStart < 1_500_000_000L) drawn else 0
-            drawn = 0
-            secondStart = now
-        }
-    }
-
     private class Program(fragment: String) {
         val id = link(VERTEX, fragment)
         val aPos = GLES20.glGetAttribLocation(id, "aPos")
@@ -252,11 +147,6 @@ class GameRenderer(private val platform: Platform) : GLSurfaceView.Renderer {
         val uTexSize = GLES20.glGetUniformLocation(id, "uTexSize")
         val uScale = GLES20.glGetUniformLocation(id, "uScale")
         val uBounds = GLES20.glGetUniformLocation(id, "uBounds")
-        // Mode fluidité seulement
-        val uPrev = GLES20.glGetUniformLocation(id, "uPrev")
-        val uMotion = GLES20.glGetUniformLocation(id, "uMotion")
-        val uTime = GLES20.glGetUniformLocation(id, "uTime")
-        val uFactor = GLES20.glGetUniformLocation(id, "uFactor")
     }
 
     companion object {
@@ -276,9 +166,6 @@ void main() {
          * Commun à tous les filtres. La texture contient des entiers ARGB envoyés tels quels :
          * en mémoire c'est B, G, R, A, d'où le « .bgr ».
          * [uBounds] = écran affiché (en pixels de la console) : on ne lit jamais l'autre écran de la NDS.
-         *
-         * Chaque filtre fournit deux fonctions, pour pouvoir dessiner entre deux images du jeu :
-         * shade(point) = couleur du jeu à cet endroit, finish(couleur, point) = effet fixe de l'écran (grille, balayage).
          */
         private const val HEADER = """
 #ifdef GL_FRAGMENT_PRECISION_HIGH
@@ -291,9 +178,6 @@ uniform vec2 uTexSize;
 uniform float uScale;
 uniform vec4 uBounds;
 varying vec2 vUv;
-"""
-
-        private const val DIRECT = """
 vec3 at(vec2 texel) {
     texel = clamp(texel, uBounds.xy + 0.5, uBounds.zw - 0.5);
     return texture2D(uTex, texel / uTexSize).bgr;
@@ -301,71 +185,28 @@ vec3 at(vec2 texel) {
 vec3 pixelAt(vec2 cell) { return at(cell + 0.5); }
 """
 
-        /** Mode fluidité : [at] lit l'image précédente (uPrev) ou la suivante (uTex) selon « later ». */
-        private const val BETWEEN = """
-uniform sampler2D uPrev;
-uniform sampler2D uMotion;
-uniform float uTime;
-uniform float uFactor;
-bool later;
-vec3 at(vec2 texel) {
-    texel = clamp(texel, uBounds.xy + 0.5, uBounds.zw - 0.5);
-    return later ? texture2D(uTex, texel / uTexSize).bgr : texture2D(uPrev, texel / uTexSize).bgr;
-}
-vec3 pixelAt(vec2 cell) { return at(cell + 0.5); }
-"""
-
-        private const val MAIN_DIRECT = """
-void main() {
-    vec2 texel = vUv * uTexSize;
-    gl_FragColor = vec4(finish(shade(texel), texel), 1.0);
-}
-"""
-
-        /** Dessine le jeu à l'instant uTime entre les deux images (0 = précédente, 1 = suivante). */
-        private const val MAIN_BETWEEN = """
-bool inScreen(vec2 p) { return p.x >= uBounds.x && p.y >= uBounds.y && p.x < uBounds.z && p.y < uBounds.w; }
-void main() {
-    vec2 texel = vUv * uTexSize;
-    vec4 m = texture2D(uMotion, vUv);
-    vec2 v = (floor(m.rg * 255.0 + 0.5) - 128.0) * uFactor;
-    float w = uTime;
-    /* Rien ne correspond (changement de scène, décor caché) : l'image la plus proche, sans fantôme. */
-    if (m.b > 0.22) { v = vec2(0.0); w = step(0.5, uTime); }
-    vec2 pa = texel - uTime * v;
-    vec2 pb = pa + v;
-    /* Un décor qui entre par le bord n'existe que dans une des deux images. */
-    if (!inScreen(pa)) w = 1.0;
-    else if (!inScreen(pb)) w = 0.0;
-    vec3 col = vec3(0.0);
-    if (w < 1.0) { later = false; col += shade(pa) * (1.0 - w); }
-    if (w > 0.0) { later = true; col += shade(pb) * w; }
-    gl_FragColor = vec4(finish(col, texel), 1.0);
-}
-"""
-
-        private const val NO_FINISH = """
-vec3 finish(vec3 col, vec2 texel) { return col; }
-"""
-
         private const val SHARP = """
-vec3 shade(vec2 texel) {
+void main() {
+    vec2 texel = vUv * uTexSize;
     vec2 base = floor(texel);
     vec2 dist = fract(texel) - 0.5;
     vec2 range = vec2(0.5 - 0.5 / uScale);
     vec2 f = (dist - clamp(dist, -range, range)) * uScale + 0.5;
-    return at(base + f);
+    gl_FragColor = vec4(at(base + f), 1.0);
 }
-""" + NO_FINISH
+"""
 
         private const val SMOOTH = """
-vec3 shade(vec2 texel) { return at(texel); }
-""" + NO_FINISH
+void main() {
+    gl_FragColor = vec4(at(vUv * uTexSize), 1.0);
+}
+"""
 
         /** Anime4K-Lite : affine les contours (Sobel + push de luminance adaptatif) tout en gardant 60 FPS. */
         private const val ANIME4K = """
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
-vec3 shade(vec2 t) {
+void main() {
+    vec2 t = vUv * uTexSize;
     vec3 c  = at(t);
     vec3 n  = at(t + vec2(0.0, -0.75));
     vec3 s  = at(t + vec2(0.0,  0.75));
@@ -392,14 +233,15 @@ vec3 shade(vec2 t) {
     float lMax = max(lc, max(max(ln, ls), max(le, lw)));
     float thin = clamp((lMax - lMin) * 0.55 * edge, 0.0, 0.22);
     vec3 col = mix(sharpened, sharpened * (1.0 - thin), step(lc, (lMin + lMax) * 0.5));
-    return clamp(col, 0.0, 1.0);
+    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
-""" + NO_FINISH
+"""
 
         /** Contours adoucis : chaque coin d'un pixel prend la couleur de ses voisins quand ils forment une diagonale. */
         private const val HQ = """
 bool same(vec3 a, vec3 b) { return dot(abs(a - b), vec3(1.0)) < 0.12; }
-vec3 shade(vec2 texel) {
+void main() {
+    vec2 texel = vUv * uTexSize;
     vec2 cell = floor(texel);
     vec2 f = fract(texel);
     vec3 P = pixelAt(cell);
@@ -413,39 +255,43 @@ vec3 shade(vec2 texel) {
     if (same(A, B) && !same(A, C) && !same(B, D)) col = mix(col, B, smoothstep(0.5 + aa, 0.5 - aa, (1.0 - f.x) + f.y));
     if (same(D, C) && !same(D, B) && !same(C, A)) col = mix(col, C, smoothstep(0.5 + aa, 0.5 - aa, f.x + (1.0 - f.y)));
     if (same(B, D) && !same(B, A) && !same(D, C)) col = mix(col, D, smoothstep(0.5 + aa, 0.5 - aa, (1.0 - f.x) + (1.0 - f.y)));
-    return col;
+    gl_FragColor = vec4(col, 1.0);
 }
-""" + NO_FINISH
+"""
 
         private const val LCD = """
-vec3 shade(vec2 texel) { return pixelAt(floor(texel)); }
-vec3 finish(vec3 col, vec2 texel) {
+void main() {
+    vec2 texel = vUv * uTexSize;
+    vec2 cell = floor(texel);
     vec2 f = fract(texel);
+    vec3 col = pixelAt(cell);
     float w = clamp(1.2 / uScale, 0.04, 0.5);
     vec2 g = smoothstep(0.0, w, f) * smoothstep(0.0, w, 1.0 - f);
-    return min(col * mix(0.55, 1.0, g.x * g.y) * 1.12, 1.0);
+    col *= mix(0.55, 1.0, g.x * g.y);
+    gl_FragColor = vec4(min(col * 1.12, 1.0), 1.0);
 }
 """
 
         private const val CRT = """
-vec3 shade(vec2 texel) {
+void main() {
+    vec2 texel = vUv * uTexSize;
     float baseX = floor(texel.x);
     float dx = fract(texel.x) - 0.5;
     float rx = 0.5 - 0.5 / uScale;
     float fx = (dx - clamp(dx, -rx, rx)) * uScale + 0.5;
-    return at(vec2(baseX + fx, floor(texel.y) + 0.5));
-}
-vec3 finish(vec3 col, vec2 texel) {
+    float row = floor(texel.y);
+    vec3 col = at(vec2(baseX + fx, row + 0.5));
     float dy = fract(texel.y) - 0.5;
     float scan = exp(-dy * dy * 10.0);
     col *= mix(1.0, scan, clamp((uScale - 1.5) / 2.0, 0.0, 0.85));
     float m = mod(floor(gl_FragCoord.x), 3.0);
     vec3 mask = m < 1.0 ? vec3(1.0, 0.75, 0.75) : (m < 2.0 ? vec3(0.75, 1.0, 0.75) : vec3(0.75, 0.75, 1.0));
-    return min(col * mask * 1.35, 1.0);
+    col *= mask * 1.35;
+    gl_FragColor = vec4(min(col, 1.0), 1.0);
 }
 """
 
-        private fun filterCode(filter: VideoFilter): String = when (filter) {
+        fun fragmentShader(filter: VideoFilter): String = HEADER + when (filter) {
             VideoFilter.SHARP -> SHARP
             VideoFilter.SMOOTH -> SMOOTH
             VideoFilter.ANIME4K -> ANIME4K
@@ -453,11 +299,6 @@ vec3 finish(vec3 col, vec2 texel) {
             VideoFilter.LCD -> LCD
             VideoFilter.CRT -> CRT
         }
-
-        /** [between] = dessine entre deux images du jeu (mode fluidité), sinon l'image telle quelle. */
-        fun fragmentShader(filter: VideoFilter, between: Boolean = false): String =
-            if (between) HEADER + BETWEEN + filterCode(filter) + MAIN_BETWEEN
-            else HEADER + DIRECT + filterCode(filter) + MAIN_DIRECT
 
         private fun compile(type: Int, source: String): Int {
             val shader = GLES20.glCreateShader(type)
@@ -473,7 +314,7 @@ vec3 finish(vec3 col, vec2 texel) {
             return shader
         }
 
-        internal fun link(vertex: String, fragment: String): Int {
+        private fun link(vertex: String, fragment: String): Int {
             val vs = compile(GLES20.GL_VERTEX_SHADER, vertex)
             val fs = compile(GLES20.GL_FRAGMENT_SHADER, fragment)
             if (vs == 0 || fs == 0) return 0

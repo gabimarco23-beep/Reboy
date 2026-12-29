@@ -64,6 +64,7 @@ import com.reboy.remote.RemoteSession
 import com.reboy.ui.components.findActivity
 import com.reboy.ui.game.RemotePanel
 import com.reboy.ui.game.VirtualGamepad
+import com.reboy.ui.game.rememberPadHaptics
 import com.reboy.ui.game.virtualPadBottomHeight
 import com.reboy.ui.game.virtualPadTopHeight
 import com.reboy.ui.navigation.rememberApp
@@ -193,7 +194,7 @@ fun CastControllerScreen() {
             platform = platform,
             opacity = 1f,
             sizePercent = 100,
-            vibration = general.vibration,
+            haptics = rememberPadHaptics(general.vibration, general.vibrationStrength),
             fastForward = false,
             onButton = ::onButton,
             onFastForward = { game?.toggleFastForward?.invoke() },

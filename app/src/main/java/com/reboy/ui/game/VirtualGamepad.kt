@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -42,11 +45,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -72,7 +74,7 @@ fun VirtualGamepad(
     platform: Platform,
     opacity: Float,
     sizePercent: Int,
-    vibration: Boolean,
+    haptics: PadHaptics,
     fastForward: Boolean,
     onButton: (EmuButton, Boolean) -> Unit,
     onFastForward: () -> Unit,
@@ -84,6 +86,8 @@ fun VirtualGamepad(
     onKey: (Int, Boolean) -> Unit = { _, _ -> },
     layout: Map<String, PadPlacement> = emptyMap(),
     portrait: Boolean = true,
+    /** 3DS debout : écrans collés en pleine largeur, manette posée dessous et sur l'écran du bas (voir [StackedPad]). */
+    stacked: Boolean = false,
     editing: Boolean = false,
     onLayoutChange: (Map<String, PadPlacement>) -> Unit = {},
     onEditDone: () -> Unit = {},
@@ -97,7 +101,8 @@ fun VirtualGamepad(
     val action = unit * style.actionScale
     val clusterLift = unit * 0.55f + 12.dp
     val has = { b: EmuButton -> b in platform.buttons }
-    val prefix = if (portrait) "p:" else "l:"
+    // « a: » : cette disposition a ses propres places, les anciens déplacements n'y ont pas de sens
+    val prefix = if (stacked) "a:" else if (portrait) "p:" else "l:"
     var selected by remember { mutableStateOf<String?>(null) }
     val currentLayout by rememberUpdatedState(layout)
 
@@ -132,32 +137,37 @@ fun VirtualGamepad(
         }
     }
 
-    Box(modifier.fillMaxSize().safeDrawingPadding().padding(16.dp).alpha(if (editing) 1f else opacity)) {
+    val azahar = skin == PadSkin.AZAHAR
+    val layer = if (editing) 1f else if (azahar) azaharLayerAlpha(opacity) else opacity
+    CompositionLocalProvider(LocalAzaharFace provides azaharFaceAlpha(opacity)) {
+    if (stacked) {
+        StackedPad(modifier.fillMaxSize().safeDrawingPadding().alpha(layer), sizePercent, fastForward, skin, haptics, onButton, onFastForward, onAnalog, onRightStick, group)
+    } else Box(modifier.fillMaxSize().safeDrawingPadding().padding(16.dp).alpha(layer)) {
         // Gâchettes L / R
         if (has(EmuButton.L)) group("L", Modifier.align(Alignment.TopStart)) {
-            PadButton("L", EmuButton.L, unit * 1.65f, unit * 0.78f, RoundedCornerShape(topStart = 20.dp, topEnd = 10.dp, bottomStart = 10.dp, bottomEnd = 16.dp), skin, vibration, onButton)
+            PadButton("L", EmuButton.L, unit * 1.65f, unit * 0.78f, if (skin == PadSkin.AZAHAR) azaharShoulder(true, unit * 0.78f) else RoundedCornerShape(topStart = 20.dp, topEnd = 10.dp, bottomStart = 10.dp, bottomEnd = 16.dp), skin, haptics, onButton)
         }
         if (has(EmuButton.R)) group("R", Modifier.align(Alignment.TopEnd)) {
-            PadButton("R", EmuButton.R, unit * 1.65f, unit * 0.78f, RoundedCornerShape(topStart = 10.dp, topEnd = 20.dp, bottomStart = 16.dp, bottomEnd = 10.dp), skin, vibration, onButton)
+            PadButton("R", EmuButton.R, unit * 1.65f, unit * 0.78f, if (skin == PadSkin.AZAHAR) azaharShoulder(false, unit * 0.78f) else RoundedCornerShape(topStart = 10.dp, topEnd = 20.dp, bottomStart = 16.dp, bottomEnd = 10.dp), skin, haptics, onButton)
         }
         // ZL / ZR, sous L et R ; à côté quand les sticks de la Wii U ou de la N64 prennent toute la hauteur
         val beside = (wiiU || n64) && !portrait
         if (has(EmuButton.ZL)) group("ZL", Modifier.align(Alignment.TopStart).then(if (beside) Modifier.padding(start = unit * 1.65f + 8.dp) else Modifier.padding(top = unit * 0.9f))) {
-            PadButton(if (n64) "Z" else "ZL", EmuButton.ZL, unit * 1.3f, unit * 0.62f, RoundedCornerShape(12.dp), skin, vibration, onButton)
+            PadButton(if (n64) "Z" else "ZL", EmuButton.ZL, unit * 1.3f, unit * 0.62f, RoundedCornerShape(12.dp), skin, haptics, onButton)
         }
         if (has(EmuButton.ZR)) group("ZR", Modifier.align(Alignment.TopEnd).then(if (beside) Modifier.padding(end = unit * 1.65f + 8.dp) else Modifier.padding(top = unit * 0.9f))) {
-            PadButton("ZR", EmuButton.ZR, unit * 1.3f, unit * 0.62f, RoundedCornerShape(12.dp), skin, vibration, onButton)
+            PadButton("ZR", EmuButton.ZR, unit * 1.3f, unit * 0.62f, RoundedCornerShape(12.dp), skin, haptics, onButton)
         }
         // RPG Maker : touches ESC, DEL (effacer) et ENTER dédiées (façon JoiPlay)
         if (platform == Platform.RPGM) {
             group("esc", Modifier.align(Alignment.TopStart).padding(top = unit * 0.9f)) {
-                KeyButton("ESC", RETROK_ESCAPE, unit * 1.4f, unit * 0.62f, RoundedCornerShape(50), skin, vibration, onKey)
+                KeyButton("ESC", RETROK_ESCAPE, unit * 1.4f, unit * 0.62f, RoundedCornerShape(50), skin, haptics, onKey)
             }
             group("del", Modifier.align(Alignment.TopEnd).padding(top = unit * 0.9f, end = unit * 1.62f + 8.dp)) {
-                KeyButton("⌫ DEL", RETROK_BACKSPACE, unit * 1.45f, unit * 0.62f, RoundedCornerShape(50), skin, vibration, onKey)
+                KeyButton("⌫ DEL", RETROK_BACKSPACE, unit * 1.45f, unit * 0.62f, RoundedCornerShape(50), skin, haptics, onKey)
             }
             group("enter", Modifier.align(Alignment.TopEnd).padding(top = unit * 0.9f)) {
-                KeyButton("↵ ENTER", RETROK_RETURN, unit * 1.62f, unit * 0.62f, RoundedCornerShape(50), skin, vibration, onKey)
+                KeyButton("↵ ENTER", RETROK_RETURN, unit * 1.62f, unit * 0.62f, RoundedCornerShape(50), skin, haptics, onKey)
             }
         }
 
@@ -166,46 +176,46 @@ fun VirtualGamepad(
             val cpadSize = unit * 2.05f
             val miniDpad = unit * 0.62f
             group("cpad", Modifier.align(Alignment.BottomStart).padding(bottom = clusterLift)) {
-                CirclePad(cpadSize, skin, vibration, onAnalog)
+                CirclePad(cpadSize, skin, haptics, onAnalog)
             }
             group("dpad", Modifier.align(Alignment.BottomStart).padding(bottom = clusterLift + cpadSize + 10.dp)) {
-                DpadCluster(miniDpad, skin, vibration, onButton)
+                DpadCluster(miniDpad, skin, haptics, onButton)
             }
         } else {
             group("dpad", Modifier.align(Alignment.BottomStart).padding(bottom = clusterLift)) {
-                DpadCluster(dpad, skin, vibration, onButton)
+                DpadCluster(dpad, skin, haptics, onButton)
             }
         }
 
         // Boutons C, au-dessus de A et B comme sur la manette de la N64
         if (n64) group("cbuttons", Modifier.align(Alignment.BottomEnd).padding(bottom = clusterLift + action * 1.55f + 10.dp)) {
-            CButtons(unit * N64_C_BUTTON, skin, vibration, onButton)
+            CButtons(unit * N64_C_BUTTON, skin, haptics, onButton)
         }
 
         // Boutons d'action
         group("actions", Modifier.align(Alignment.BottomEnd).padding(bottom = clusterLift)) {
             if (EmuButton.X in platform.buttons) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    PadButton("X", EmuButton.X, action, action, CircleShape, skin, vibration, onButton)
+                    PadButton("X", EmuButton.X, action, action, CircleShape, skin, haptics, onButton)
                     Row {
-                        PadButton("Y", EmuButton.Y, action, action, CircleShape, skin, vibration, onButton)
+                        PadButton("Y", EmuButton.Y, action, action, CircleShape, skin, haptics, onButton)
                         Spacer(Modifier.size(action))
-                        PadButton("A", EmuButton.A, action, action, CircleShape, skin, vibration, onButton)
+                        PadButton("A", EmuButton.A, action, action, CircleShape, skin, haptics, onButton)
                     }
-                    PadButton("B", EmuButton.B, action, action, CircleShape, skin, vibration, onButton)
+                    PadButton("B", EmuButton.B, action, action, CircleShape, skin, haptics, onButton)
                 }
             } else if (n64) {
                 // B plus haut que A, l'inverse des portables
                 Row(verticalAlignment = Alignment.Bottom) {
-                    PadButton("B", EmuButton.B, action, action, CircleShape, skin, vibration, onButton, Modifier.padding(bottom = action * 0.55f), n64Accent(EmuButton.B, skin))
+                    PadButton("B", EmuButton.B, action, action, CircleShape, skin, haptics, onButton, Modifier.padding(bottom = action * 0.55f), n64Accent(EmuButton.B, skin))
                     Spacer(Modifier.width(action * 0.3f))
-                    PadButton("A", EmuButton.A, action, action, CircleShape, skin, vibration, onButton, accent = n64Accent(EmuButton.A, skin))
+                    PadButton("A", EmuButton.A, action, action, CircleShape, skin, haptics, onButton, accent = n64Accent(EmuButton.A, skin))
                 }
             } else {
                 Row(verticalAlignment = Alignment.Bottom) {
-                    PadButton("B", EmuButton.B, action, action, CircleShape, skin, vibration, onButton)
+                    PadButton("B", EmuButton.B, action, action, CircleShape, skin, haptics, onButton)
                     Spacer(Modifier.width(action * 0.3f))
-                    PadButton("A", EmuButton.A, action, action, CircleShape, skin, vibration, onButton, Modifier.padding(bottom = action * 0.55f))
+                    PadButton("A", EmuButton.A, action, action, CircleShape, skin, haptics, onButton, Modifier.padding(bottom = action * 0.55f))
                 }
             }
         }
@@ -213,7 +223,7 @@ fun VirtualGamepad(
         // Stick C, à gauche de X et au-dessus de Y comme sur la New 3DS
         if (onRightStick != null && platform == Platform.N3DS) {
             group("cstick", Modifier.align(Alignment.BottomEnd).padding(bottom = clusterLift + action * 2f + 4.dp, end = action * 2f + 4.dp)) {
-                CirclePad(unit * 1.1f, skin, vibration, onRightStick, "C")
+                CirclePad(unit * 1.1f, skin, haptics, onRightStick, "C")
             }
         }
 
@@ -221,18 +231,18 @@ fun VirtualGamepad(
         if (wiiU) {
             val above = clusterLift + unit * WII_U_CLUSTER + 10.dp
             group("lstick", Modifier.align(Alignment.BottomStart).padding(bottom = above)) {
-                CirclePad(unit * WII_U_STICK, skin, vibration, onAnalog, "L") { onButton(EmuButton.L3, it) }
+                CirclePad(unit * WII_U_STICK, skin, haptics, onAnalog, "L") { onButton(EmuButton.L3, it) }
             }
             if (onRightStick != null) group("rstick", Modifier.align(Alignment.BottomEnd).padding(bottom = above)) {
-                CirclePad(unit * WII_U_STICK, skin, vibration, onRightStick, "R") { onButton(EmuButton.R3, it) }
+                CirclePad(unit * WII_U_STICK, skin, haptics, onRightStick, "R") { onButton(EmuButton.R3, it) }
             }
             Row(Modifier.align(Alignment.BottomCenter), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val pill: @Composable (String, String, EmuButton) -> Unit = { id, label, b ->
-                    Box { group(id, Modifier) { PadButton(label, b, unit * 0.9f, unit * 0.52f, RoundedCornerShape(50), skin, vibration, onButton) } }
+                    Box { group(id, Modifier) { PadButton(label, b, unit * 0.9f, unit * 0.52f, RoundedCornerShape(50), skin, haptics, onButton) } }
                 }
                 pill("select", "−", EmuButton.SELECT)
                 pill("l3", "L3", EmuButton.L3)
-                Box { group("ff", Modifier) { ToggleChip("▶▶", unit * 1.1f, unit * 0.52f, fastForward, skin, onFastForward) } }
+                Box { group("ff", Modifier) { ToggleChip("▶▶", unit * 1.1f, unit * 0.52f, fastForward, skin, haptics, onFastForward) } }
                 pill("r3", "R3", EmuButton.R3)
                 pill("start", "+", EmuButton.START)
             }
@@ -240,35 +250,114 @@ fun VirtualGamepad(
 
         // Select / Start / avance rapide
         if (!wiiU) Row(Modifier.align(Alignment.BottomCenter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (has(EmuButton.SELECT)) Box { group("select", Modifier) { PadButton("SELECT", EmuButton.SELECT, unit * 1.4f, unit * 0.52f, RoundedCornerShape(50), skin, vibration, onButton) } }
-            Box { group("ff", Modifier) { ToggleChip(if (fastForward) "▶▶ ON" else "▶▶", unit * 1.25f, unit * 0.52f, fastForward, skin, onFastForward) } }
-            Box { group("start", Modifier) { PadButton("START", EmuButton.START, unit * 1.4f, unit * 0.52f, RoundedCornerShape(50), skin, vibration, onButton) } }
+            if (has(EmuButton.SELECT)) Box { group("select", Modifier) { PadButton("SELECT", EmuButton.SELECT, unit * 1.4f, unit * 0.52f, RoundedCornerShape(50), skin, haptics, onButton) } }
+            Box { group("ff", Modifier) { ToggleChip(if (fastForward) "▶▶ ON" else "▶▶", unit * 1.25f, unit * 0.52f, fastForward, skin, haptics, onFastForward) } }
+            Box { group("start", Modifier) { PadButton("START", EmuButton.START, unit * 1.4f, unit * 0.52f, RoundedCornerShape(50), skin, haptics, onButton) } }
         }
+    }
+    }
 
+    if (editing) Box(Modifier.fillMaxSize().safeDrawingPadding()) {
         // Barre d'édition
-        if (editing) {
-            Column(
-                Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.88f), RoundedCornerShape(16.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(16.dp)).padding(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(stringResource(R.string.pad_edit_hint), color = Color.White, fontSize = 13.sp)
-                val sel = selected
-                if (sel != null) {
-                    val key = prefix + sel
-                    val cur = layout[key] ?: PadPlacement()
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        EditChip("−") { onLayoutChange(layout + (key to cur.copy(scale = (cur.scale - 0.1f).coerceAtLeast(0.5f)))) }
-                        Text("${(cur.scale * 100).roundToInt()} %", color = Color.White, fontSize = 13.sp)
-                        EditChip("+") { onLayoutChange(layout + (key to cur.copy(scale = (cur.scale + 0.1f).coerceAtMost(2.5f)))) }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EditChip(stringResource(R.string.pad_edit_reset)) { onLayoutChange(layout.filterKeys { !it.startsWith(prefix) }); selected = null }
-                    EditChip(stringResource(R.string.pad_edit_done)) { selected = null; onEditDone() }
+        Column(
+            Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.88f), RoundedCornerShape(16.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(16.dp)).padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(stringResource(R.string.pad_edit_hint), color = Color.White, fontSize = 13.sp)
+            val sel = selected
+            if (sel != null) {
+                val key = prefix + sel
+                val cur = layout[key] ?: PadPlacement()
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EditChip("−") { onLayoutChange(layout + (key to cur.copy(scale = (cur.scale - 0.1f).coerceAtLeast(0.5f)))) }
+                    Text("${(cur.scale * 100).roundToInt()} %", color = Color.White, fontSize = 13.sp)
+                    EditChip("+") { onLayoutChange(layout + (key to cur.copy(scale = (cur.scale + 0.1f).coerceAtMost(2.5f)))) }
                 }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                EditChip(stringResource(R.string.pad_edit_reset)) { onLayoutChange(layout.filterKeys { !it.startsWith(prefix) }); selected = null }
+                EditChip(stringResource(R.string.pad_edit_done)) { selected = null; onEditDone() }
+            }
+        }
+    }
+}
+
+/** Largeur de téléphone pour laquelle la disposition Azahar est dessinée : au-dessous, tout rétrécit. */
+private const val STACKED_WIDTH = 410f
+
+/**
+ * 3DS debout, comme Azahar : L, R et la croix à cheval sur le bas de l'écran tactile, le reste dessous.
+ * Les hauteurs se comptent depuis le bas ; sur un téléphone court, la manette monte davantage sur l'image.
+ */
+@Composable
+private fun StackedPad(
+    modifier: Modifier,
+    sizePercent: Int,
+    fastForward: Boolean,
+    skin: PadSkin,
+    haptics: PadHaptics,
+    onButton: (EmuButton, Boolean) -> Unit,
+    onFastForward: () -> Unit,
+    onAnalog: (Float, Float) -> Unit,
+    onRightStick: ((Float, Float) -> Unit)?,
+    group: @Composable BoxScope.(String, Modifier, @Composable () -> Unit) -> Unit,
+) {
+    BoxWithConstraints(modifier) {
+        val u = 1.dp * minOf(sizePercent / 100f, maxWidth.value / STACKED_WIDTH)
+        val w = maxWidth
+        val h = maxHeight
+        // Bord du bas de l'écran tactile, compté depuis le bas du téléphone
+        val seam = h - w * STACKED_SCREENS_RATIO
+        val row = seam.coerceIn(u * 297f, u * 380f)
+        // Place un groupe par son centre
+        val at = { x: Dp, up: Dp, gw: Dp, gh: Dp -> Modifier.align(Alignment.TopStart).offset(x - gw / 2, h - up - gh / 2) }
+        val azahar = skin == PadSkin.AZAHAR
+
+        val shoulderW = u * 76f
+        val shoulderH = u * 36f
+        group("L", at(u * 56f, row + u * 20f, shoulderW, shoulderH)) {
+            PadButton("L", EmuButton.L, shoulderW, shoulderH, if (azahar) azaharShoulder(true, shoulderH) else RoundedCornerShape(topStart = 20.dp, topEnd = 10.dp, bottomStart = 10.dp, bottomEnd = 10.dp), skin, haptics, onButton)
+        }
+        group("R", at(w - u * 56f, row + u * 20f, shoulderW, shoulderH)) {
+            PadButton("R", EmuButton.R, shoulderW, shoulderH, if (azahar) azaharShoulder(false, shoulderH) else RoundedCornerShape(topStart = 10.dp, topEnd = 20.dp, bottomStart = 10.dp, bottomEnd = 10.dp), skin, haptics, onButton)
+        }
+        group("ZL", at(u * 56f, row - u * 24f, shoulderW, shoulderH)) {
+            PadButton("ZL", EmuButton.ZL, shoulderW, shoulderH, RoundedCornerShape(if (azahar) 5.dp else 12.dp), skin, haptics, onButton)
+        }
+        group("ZR", at(w - u * 56f, row - u * 24f, shoulderW, shoulderH)) {
+            PadButton("ZR", EmuButton.ZR, shoulderW, shoulderH, RoundedCornerShape(if (azahar) 5.dp else 12.dp), skin, haptics, onButton)
+        }
+        group("dpad", at(w / 2, row, u * 96f, u * 96f)) { DpadCluster(u * 32f, skin, haptics, onButton) }
+
+        group("cpad", at(u * 90f, u * 134f, u * 114f, u * 114f)) { CirclePad(u * 114f, skin, haptics, onAnalog) }
+        if (onRightStick != null) group("cstick", at(w - u * 146f, u * 212f, u * 52f, u * 52f)) {
+            CirclePad(u * 52f, skin, haptics, onRightStick, "C")
+        }
+        // Ronds chez Azahar ; les autres habillages écrivent plus gros, il leur faut une pastille
+        val smallW = if (azahar) u * 36f else u * 60f
+        val smallH = if (azahar) u * 36f else u * 30f
+        group("select", at(w / 2, u * 166f, smallW, smallH)) {
+            PadButton("SELECT", EmuButton.SELECT, smallW, smallH, RoundedCornerShape(50), skin, haptics, onButton)
+        }
+        group("start", at(w / 2, u * 112f, smallW, smallH)) {
+            PadButton("START", EmuButton.START, smallW, smallH, RoundedCornerShape(50), skin, haptics, onButton)
+        }
+        // Losange plus aéré que des touches collées : 94 entre deux centres opposés, touches de 46
+        group("actions", at(w - u * 78f, u * 140f, u * 140f, u * 140f)) {
+            Box(Modifier.size(u * 140f)) {
+                val key: @Composable (String, EmuButton, Alignment) -> Unit = { label, b, side ->
+                    PadButton(label, b, u * 46f, u * 46f, CircleShape, skin, haptics, onButton, Modifier.align(side))
+                }
+                key("X", EmuButton.X, Alignment.TopCenter)
+                key("Y", EmuButton.Y, Alignment.CenterStart)
+                key("A", EmuButton.A, Alignment.CenterEnd)
+                key("B", EmuButton.B, Alignment.BottomCenter)
+            }
+        }
+        group("ff", at(w - u * 78f, u * 34f, u * 72f, u * 32f)) {
+            ToggleChip("▶▶", u * 72f, u * 32f, fastForward, skin, haptics, onFastForward)
         }
     }
 }
@@ -277,13 +366,17 @@ fun VirtualGamepad(
 private fun DpadCluster(
     cell: Dp,
     skin: PadSkin,
-    vibration: Boolean,
+    haptics: PadHaptics,
     onButton: (EmuButton, Boolean) -> Unit,
 ) {
+    if (skin == PadSkin.AZAHAR) {
+        AzaharDpad(cell * 3f, haptics, onButton)
+        return
+    }
     val palette = skinPalette(skin)
     val radius = (cell * 0.22f).coerceAtLeast(6.dp)
     Box(contentAlignment = Alignment.Center) {
-        if (skin == PadSkin.AZAHAR || skin == PadSkin.CLASSIC_RETRO) {
+        if (skin == PadSkin.CLASSIC_RETRO) {
             // Socle réaliste en creux sous la croix directionnelle
             Box(
                 Modifier
@@ -295,9 +388,9 @@ private fun DpadCluster(
             )
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            PadButton("▲", EmuButton.UP, cell, cell, RoundedCornerShape(topStart = radius, topEnd = radius, bottomStart = 4.dp, bottomEnd = 4.dp), skin, vibration, onButton)
+            PadButton("▲", EmuButton.UP, cell, cell, RoundedCornerShape(topStart = radius, topEnd = radius, bottomStart = 4.dp, bottomEnd = 4.dp), skin, haptics, onButton)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                PadButton("◀", EmuButton.LEFT, cell, cell, RoundedCornerShape(topStart = radius, bottomStart = radius, topEnd = 4.dp, bottomEnd = 4.dp), skin, vibration, onButton)
+                PadButton("◀", EmuButton.LEFT, cell, cell, RoundedCornerShape(topStart = radius, bottomStart = radius, topEnd = 4.dp, bottomEnd = 4.dp), skin, haptics, onButton)
                 // Centre de la croix directionnelle avec creux circulaire réaliste
                 Box(
                     Modifier
@@ -317,18 +410,18 @@ private fun DpadCluster(
                         )
                     }
                 }
-                PadButton("▶", EmuButton.RIGHT, cell, cell, RoundedCornerShape(topEnd = radius, bottomEnd = radius, topStart = 4.dp, bottomStart = 4.dp), skin, vibration, onButton)
+                PadButton("▶", EmuButton.RIGHT, cell, cell, RoundedCornerShape(topEnd = radius, bottomEnd = radius, topStart = 4.dp, bottomStart = 4.dp), skin, haptics, onButton)
             }
-            PadButton("▼", EmuButton.DOWN, cell, cell, RoundedCornerShape(bottomStart = radius, bottomEnd = radius, topStart = 4.dp, topEnd = 4.dp), skin, vibration, onButton)
+            PadButton("▼", EmuButton.DOWN, cell, cell, RoundedCornerShape(bottomStart = radius, bottomEnd = radius, topStart = 4.dp, topEnd = 4.dp), skin, haptics, onButton)
         }
     }
 }
 
 /** Les quatre boutons C, en losange. */
 @Composable
-private fun CButtons(size: Dp, skin: PadSkin, vibration: Boolean, onButton: (EmuButton, Boolean) -> Unit) {
+private fun CButtons(size: Dp, skin: PadSkin, haptics: PadHaptics, onButton: (EmuButton, Boolean) -> Unit) {
     val button: @Composable (String, EmuButton) -> Unit = { label, b ->
-        PadButton(label, b, size, size, CircleShape, skin, vibration, onButton, accent = n64Accent(b, skin))
+        PadButton(label, b, size, size, CircleShape, skin, haptics, onButton, accent = n64Accent(b, skin))
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         button("▲", EmuButton.C_UP)
@@ -342,7 +435,11 @@ private fun CButtons(size: Dp, skin: PadSkin, vibration: Boolean, onButton: (Emu
 }
 
 /** Couleurs de la vraie manette de la N64 : A bleu, B vert, boutons C jaunes. Rien pour les habillages sans couleurs. */
-private fun n64Accent(button: EmuButton, skin: PadSkin): Color? = actionAccent(
+private fun n64Accent(button: EmuButton, skin: PadSkin): Color? = if (skin == PadSkin.AZAHAR) when (button) {
+    EmuButton.A -> Color(0xFF42A5F5)
+    EmuButton.B -> Color(0xFF66BB6A)
+    else -> Color(0xFFFFCA28)
+} else actionAccent(
     when (button) {
         EmuButton.A -> EmuButton.X
         EmuButton.B -> EmuButton.Y
@@ -451,15 +548,8 @@ private fun skinPalette(skin: PadSkin): SkinPalette = when (skin) {
     )
 }
 
-/** Couleurs distinctives des boutons ABXY pour les skins Azahar / Rétro / Néon. */
+/** Couleurs distinctives des boutons ABXY pour les skins Rétro / Néon. */
 private fun actionAccent(button: EmuButton, skin: PadSkin): Color? = when (skin) {
-    PadSkin.AZAHAR -> when (button) {
-        EmuButton.A -> Color(0xFFEF5350) // rouge New 3DS
-        EmuButton.B -> Color(0xFFFFCA28) // jaune New 3DS
-        EmuButton.X -> Color(0xFF42A5F5) // bleu New 3DS
-        EmuButton.Y -> Color(0xFF66BB6A) // vert New 3DS
-        else -> null
-    }
     PadSkin.CLASSIC_RETRO -> when (button) {
         EmuButton.A -> Color(0xFFD32F2F)
         EmuButton.B -> Color(0xFFFBC02D)
@@ -539,6 +629,41 @@ fun virtualPadTopHeight(platform: Platform, sizePercent: Int): Dp {
     }
 }
 
+/** Suit un doigt : sa place tant qu'il est posé, puis null ; null aussi si la manette disparaît sous le doigt. */
+internal suspend fun PointerInputScope.trackFinger(onMove: (Offset?) -> Unit) = awaitEachGesture {
+    val down = awaitFirstDown(requireUnconsumed = false)
+    try {
+        onMove(down.position)
+        while (true) {
+            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+            if (!change.pressed) break
+            change.consume()
+            onMove(change.position)
+        }
+    } finally {
+        onMove(null)
+    }
+}
+
+/** Une touche : enfoncée tant que le doigt reste dessus. Relâchée aussi si le menu s'ouvre entre-temps. */
+@Composable
+private fun Modifier.padPress(key: Any, haptics: PadHaptics, onPress: (Boolean) -> Unit): Modifier {
+    val send by rememberUpdatedState(onPress)
+    val haptic by rememberUpdatedState(haptics)
+    return pointerInput(key) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            haptic.press()
+            try {
+                send(true)
+                waitForUpOrCancellation()
+            } finally {
+                send(false)
+            }
+        }
+    }
+}
+
 @Composable
 private fun PadButton(
     label: String,
@@ -547,13 +672,17 @@ private fun PadButton(
     height: Dp,
     shape: Shape,
     skin: PadSkin,
-    vibration: Boolean,
+    haptics: PadHaptics,
     onButton: (EmuButton, Boolean) -> Unit,
     modifier: Modifier = Modifier,
     accent: Color? = actionAccent(button, skin),
 ) {
     var pressed by remember { mutableStateOf(false) }
-    val haptic = LocalHapticFeedback.current
+    val press = Modifier.padPress(button, haptics) { pressed = it; onButton(button, it) }
+    if (skin == PadSkin.AZAHAR) {
+        AzaharFace(label, width, height, shape, pressed, modifier.then(press), accent)
+        return
+    }
     val palette = skinPalette(skin)
 
     val topCol = when {
@@ -572,13 +701,11 @@ private fun PadButton(
         pressed && accent != null -> accent
         pressed -> palette.borderPressed
         skin == PadSkin.NEON && accent != null -> accent.copy(alpha = 0.9f)
-        skin == PadSkin.AZAHAR && accent != null -> accent.copy(alpha = 0.65f)
         else -> palette.border
     }
     val textCol = when {
         pressed -> palette.glyphPressed
         skin == PadSkin.CLASSIC_RETRO && button == EmuButton.B -> Color(0xFF1F1B0E)
-        skin == PadSkin.AZAHAR && accent != null -> accent
         skin == PadSkin.NEON && accent != null -> accent
         else -> palette.glyph
     }
@@ -596,17 +723,7 @@ private fun PadButton(
             .clip(shape)
             .background(Brush.verticalGradient(listOf(topCol, botCol)), shape)
             .border(if (skin == PadSkin.NEON) 2.dp else 1.5.dp, borderCol, shape)
-            .pointerInput(button) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    pressed = true
-                    if (vibration) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onButton(button, true)
-                    waitForUpOrCancellation()
-                    pressed = false
-                    onButton(button, false)
-                }
-            },
+            .then(press),
         contentAlignment = Alignment.Center,
     ) {
         if (palette.useGloss) {
@@ -648,36 +765,41 @@ private fun Color.compositeOver(background: Color): Color {
 private fun CirclePad(
     size: Dp,
     skin: PadSkin,
-    vibration: Boolean,
+    haptics: PadHaptics,
     onAnalog: (Float, Float) -> Unit,
     label: String? = null,
     /** Stick cliquable : toucher deux fois et garder le doigt posé l'enfonce, tout en laissant le pousser. */
     onClick: ((Boolean) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
-    val haptic = LocalHapticFeedback.current
+    val haptic by rememberUpdatedState(haptics)
     val currentCallback by rememberUpdatedState(onAnalog)
     var knob by remember { mutableStateOf(Offset.Zero) }
     val currentClick by rememberUpdatedState(onClick)
     var active by remember { mutableStateOf(false) }
     val palette = skinPalette(skin)
-    val knobSize = size * 0.48f
-    val maxTravelPx = with(density) { ((size - knobSize) / 2f).toPx() }.coerceAtLeast(1f)
+    val azahar = skin == PadSkin.AZAHAR
+    val knobSize = size * if (azahar) AZAHAR_KNOB else 0.48f
+    val maxTravelPx = with(density) { (if (azahar) size * 0.26f else (size - knobSize) / 2f).toPx() }.coerceAtLeast(1f)
     // Un menu qui s'ouvre pendant qu'on pousse le stick ne doit pas le laisser poussé
     DisposableEffect(Unit) { onDispose { currentCallback(0f, 0f) } }
 
     Box(
         Modifier
             .size(size)
-            .then(if (palette.useShadow) Modifier.shadow(6.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
-            .background(
-                Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.5f), palette.baseRing)),
-                CircleShape,
-            )
-            .border(
-                width = if (skin == PadSkin.NEON) 2.dp else 1.8.dp,
-                color = if (active) palette.borderPressed else palette.border.copy(alpha = 0.85f),
-                shape = CircleShape,
+            .then(
+                if (azahar) Modifier.drawBehind { drawAzaharStickBase() }
+                else Modifier
+                    .then(if (palette.useShadow) Modifier.shadow(6.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
+                    .background(
+                        Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.5f), palette.baseRing)),
+                        CircleShape,
+                    )
+                    .border(
+                        width = if (skin == PadSkin.NEON) 2.dp else 1.8.dp,
+                        color = if (active) palette.borderPressed else palette.border.copy(alpha = 0.85f),
+                        shape = CircleShape,
+                    )
             )
             .pointerInput(Unit) {
                 var lastTap = Long.MIN_VALUE / 2
@@ -688,7 +810,7 @@ private fun CirclePad(
                     var end = down.uptimeMillis
                     if (clicked) currentClick?.invoke(true)
                     active = true
-                    if (vibration) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptic.press()
                     val center = Offset(this.size.width / 2f, this.size.height / 2f)
                     fun update(pos: Offset) {
                         val dx = pos.x - center.x
@@ -719,7 +841,7 @@ private fun CirclePad(
         contentAlignment = Alignment.Center,
     ) {
         // Anneau guide subtil façon vraie 3DS
-        if (skin != PadSkin.MINIMAL) {
+        if (skin != PadSkin.MINIMAL && !azahar) {
             Canvas(Modifier.fillMaxSize()) {
                 drawCircle(
                     color = palette.border.copy(alpha = 0.22f),
@@ -736,21 +858,25 @@ private fun CirclePad(
                     y = with(density) { knob.y.toDp() },
                 )
                 .size(knobSize)
-                .then(if (palette.useShadow) Modifier.shadow(8.dp, CircleShape) else Modifier)
-                .background(
-                    Brush.radialGradient(
-                        listOf(
-                            if (active) palette.pressedTop else palette.knobTop,
-                            if (active) palette.pressedBottom else palette.knobBottom,
-                        ),
-                    ),
-                    CircleShape,
-                )
-                .border(1.5.dp, if (active) palette.borderPressed else palette.border, CircleShape),
+                .then(
+                    if (azahar) Modifier.drawBehind { drawAzaharStickKnob(active) }
+                    else Modifier
+                        .then(if (palette.useShadow) Modifier.shadow(8.dp, CircleShape) else Modifier)
+                        .background(
+                            Brush.radialGradient(
+                                listOf(
+                                    if (active) palette.pressedTop else palette.knobTop,
+                                    if (active) palette.pressedBottom else palette.knobBottom,
+                                ),
+                            ),
+                            CircleShape,
+                        )
+                        .border(1.5.dp, if (active) palette.borderPressed else palette.border, CircleShape)
+                ),
             contentAlignment = Alignment.Center,
         ) {
-            if (label != null) Text(label, color = palette.glyph.copy(alpha = 0.8f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            if (skin != PadSkin.MINIMAL) {
+            if (label != null) Text(label, color = if (azahar) Color.Black.copy(alpha = 0.75f) else palette.glyph.copy(alpha = 0.8f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            if (skin != PadSkin.MINIMAL && !azahar) {
                 Canvas(Modifier.fillMaxSize()) {
                     val r = this.size.minDimension / 2f
                     drawCircle(
@@ -781,12 +907,16 @@ private fun KeyButton(
     height: Dp,
     shape: Shape,
     skin: PadSkin,
-    vibration: Boolean,
+    haptics: PadHaptics,
     onKey: (Int, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var pressed by remember { mutableStateOf(false) }
-    val haptic = LocalHapticFeedback.current
+    val press = Modifier.padPress(retroKey, haptics) { pressed = it; onKey(retroKey, it) }
+    if (skin == PadSkin.AZAHAR) {
+        AzaharFace(label, width, height, shape, pressed, modifier.then(press))
+        return
+    }
     val palette = skinPalette(skin)
     val accent = when (retroKey) {
         RETROK_RETURN -> Color(0xFF4CAF50)
@@ -819,17 +949,7 @@ private fun KeyButton(
             .clip(shape)
             .background(Brush.verticalGradient(listOf(topCol, botCol)), shape)
             .border(if (skin == PadSkin.NEON) 2.dp else 1.5.dp, borderCol, shape)
-            .pointerInput(retroKey) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    pressed = true
-                    if (vibration) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onKey(retroKey, true)
-                    waitForUpOrCancellation()
-                    pressed = false
-                    onKey(retroKey, false)
-                }
-            },
+            .then(press),
         contentAlignment = Alignment.Center,
     ) {
         if (palette.useGloss) {
@@ -857,8 +977,21 @@ private fun KeyButton(
 }
 
 @Composable
-private fun ToggleChip(label: String, width: Dp, height: Dp, active: Boolean, skin: PadSkin, onClick: () -> Unit) {
+private fun ToggleChip(label: String, width: Dp, height: Dp, active: Boolean, skin: PadSkin, haptics: PadHaptics, onClick: () -> Unit) {
     val shape = RoundedCornerShape(50)
+    val click by rememberUpdatedState(onClick)
+    val haptic by rememberUpdatedState(haptics)
+    val tap = Modifier.pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            haptic.press()
+            if (waitForUpOrCancellation() != null) click()
+        }
+    }
+    if (skin == PadSkin.AZAHAR) {
+        AzaharFace(label, width, height, shape, active, tap)
+        return
+    }
     val palette = skinPalette(skin)
     Box(
         Modifier
@@ -870,12 +1003,7 @@ private fun ToggleChip(label: String, width: Dp, height: Dp, active: Boolean, sk
                 shape,
             )
             .border(1.5.dp, if (active) palette.borderPressed else palette.border, shape)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    if (waitForUpOrCancellation() != null) onClick()
-                }
-            },
+            .then(tap),
         contentAlignment = Alignment.Center,
     ) {
         Text(

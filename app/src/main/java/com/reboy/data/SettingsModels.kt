@@ -8,6 +8,9 @@ enum class ScaleMode { FIT, STRETCH, INTEGER }
 /** Rendu de l'image (shaders OpenGL de ReBoy). */
 enum class VideoFilter { SHARP, SMOOTH, ANIME4K, HQ, LCD, CRT }
 
+/** Force du petit choc à l'appui sur une touche tactile. */
+enum class VibrationStrength { LIGHT, MEDIUM, STRONG }
+
 /** Habillage visuel des boutons tactiles (manette virtuelle). */
 enum class PadSkin { AZAHAR, GLASS, CLASSIC_RETRO, NEON, MINIMAL }
 
@@ -87,6 +90,7 @@ data class GeneralSettings(
     val uiSounds: Boolean = true,
     val playInBackground: Boolean = false,
     val vibration: Boolean = true,
+    val vibrationStrength: VibrationStrength = VibrationStrength.MEDIUM,
     val showFps: Boolean = false,
     val startInterface: StartInterface = StartInterface.SIMPLE,
     val background: BackgroundStyle = BackgroundStyle.CUBES,
@@ -104,7 +108,7 @@ data class GeneralSettings(
 ) {
     fun toJson(): String = JSONObject().apply {
         put("masterVolume", masterVolume); put("muted", muted); put("uiSounds", uiSounds)
-        put("playInBackground", playInBackground); put("vibration", vibration); put("showFps", showFps)
+        put("playInBackground", playInBackground); put("vibration", vibration); put("vibrationStrength", vibrationStrength.name); put("showFps", showFps)
         put("startInterface", startInterface.name); put("background", background.name)
         put("customBackgroundUri", customBackgroundUri ?: JSONObject.NULL)
         put("autoVirtualPad", autoVirtualPad); put("autoSaveOnExit", autoSaveOnExit)
@@ -125,6 +129,7 @@ data class GeneralSettings(
                     uiSounds = o.optBoolean("uiSounds", d.uiSounds),
                     playInBackground = o.optBoolean("playInBackground", d.playInBackground),
                     vibration = o.optBoolean("vibration", d.vibration),
+                    vibrationStrength = enumOr(o.optString("vibrationStrength"), d.vibrationStrength),
                     showFps = o.optBoolean("showFps", d.showFps),
                     startInterface = enumOr(o.optString("startInterface"), d.startInterface),
                     background = enumOr(o.optString("background"), d.background),
@@ -223,7 +228,7 @@ data class ConsoleSettings(
         put("ndsSwapScreens", ndsSwapScreens); put("padOverlay", padOverlay); put("fastForwardSpeed", fastForwardSpeed); put("gameSpeed", gameSpeed); put("frameSkip", frameSkip)
         put("volume", volume); put("biosMode", biosMode.name)
         put("customBiosName", customBiosName ?: JSONObject.NULL)
-        put("keyMap", keyMapToJson(keyMap)); put("padOpacity", padOpacity); put("padSize", padSize); put("padSkin", padSkin.name)
+        put("keyMap", keyMapToJson(keyMap)); put("padOpacity", padOpacity); put("padSize", padSize); put("padSkin", padSkin.name); put("azaharPad", true)
         put("padLayout", padLayoutToJson(padLayout)); put("remotePadLayout", padLayoutToJson(remotePadLayout))
         put("n64ResolutionFactor", n64ResolutionFactor)
         put("n3dsGraphicsApi", n3dsGraphicsApi.name)
@@ -256,7 +261,14 @@ data class ConsoleSettings(
     companion object {
         fun defaultKeyMap(): Map<EmuButton, Int> = EmuButton.entries.associateWith { it.defaultKeyCode }
 
-        fun fromJson(json: String?): ConsoleSettings {
+        /** 3DS : la manette passe une fois à l'habillage Azahar redessiné ; le joueur peut ensuite en changer. */
+        fun fromJson(json: String?, platform: Platform): ConsoleSettings {
+            val s = fromJson(json)
+            val seen = json.isNullOrBlank() || json.contains("\"azaharPad\"")
+            return if (platform == Platform.N3DS && !seen) s.copy(padSkin = PadSkin.AZAHAR) else s
+        }
+
+        private fun fromJson(json: String?): ConsoleSettings {
             if (json.isNullOrBlank()) return ConsoleSettings()
             val d = ConsoleSettings()
             return runCatching {

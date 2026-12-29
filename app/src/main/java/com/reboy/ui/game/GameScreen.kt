@@ -80,7 +80,9 @@ import com.reboy.data.ConsoleSettings
 import com.reboy.data.EffectiveSettings
 import com.reboy.data.GameOverrides
 import com.reboy.data.GeneralSettings
+import com.reboy.data.NdsLayout
 import com.reboy.data.PadPlacement
+import com.reboy.data.ScaleMode
 import com.reboy.emulator.AudioOutput
 import com.reboy.emulator.CoreRegistry
 import com.reboy.emulator.CpuHint
@@ -422,21 +424,25 @@ private fun GameSession(
     // En portrait, l'image du jeu se place entre les gâchettes et la manette tactile
     // au lieu d'être recouverte par les boutons (et l'écran tactile NDS reste accessible).
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
-    val reservePadSpace = (showPad || editingPad) && portrait && !console.padOverlay
+    val padShown = showPad || editingPad
+    val ndsLayout = effective.ndsLayout(portrait)
+    // 3DS debout : les deux écrans collés en pleine largeur, comme Azahar, et la manette posée dessous
+    val stacked = platform == com.reboy.core.Platform.N3DS && portrait && ndsLayout == NdsLayout.VERTICAL &&
+        effective.scale != ScaleMode.INTEGER && !remoteOn && !casting
+    val reservePadSpace = padShown && portrait && !console.padOverlay && !stacked
 
     // ---- Affichage ----
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         var area by remember { mutableStateOf(IntSize.Zero) }
-        val ndsLayout = effective.ndsLayout(portrait)
         val frameW = baseW * resScale
         val frameH = platform.frameHeight * resScale
-        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens, remoteOn, casting, frameW, frameH) {
+        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens, remoteOn, casting, frameW, frameH, stacked, padShown) {
             val size = Size(area.width.toFloat(), area.height.toFloat())
             when {
                 area == IntSize.Zero -> emptyList()
                 remoteOn -> computeRemoteLayout(platform, size, effective.scale, frameW, frameH)
                 casting && platform.isDualScreen -> computeCastLayout(platform, size, effective.scale, frameW, frameH)
-                else -> computeLayout(platform, size, effective.scale, ndsLayout, console.ndsSwapScreens, frameW, frameH)
+                else -> computeLayout(platform, size, effective.scale, ndsLayout, console.ndsSwapScreens, frameW, frameH, stacked, alignTop = padShown)
             }
         }
         SideEffect {
@@ -454,7 +460,7 @@ private fun GameSession(
                             top = virtualPadTopHeight(platform, console.padSize),
                             bottom = virtualPadBottomHeight(platform, console.padSize),
                         )
-                    } else Modifier,
+                    } else if (stacked) Modifier.safeDrawingPadding() else Modifier,
                 )
                 .onSizeChanged { area = it },
         ) {
@@ -511,6 +517,7 @@ private fun GameSession(
             VirtualGamepad(
                 layout = padDraft ?: console.padLayout,
                 portrait = portrait,
+                stacked = stacked,
                 editing = editingPad,
                 onLayoutChange = { padDraft = it },
                 onEditDone = {
@@ -521,7 +528,7 @@ private fun GameSession(
                 platform = platform,
                 opacity = console.padOpacity / 100f,
                 sizePercent = console.padSize,
-                vibration = general.vibration,
+                haptics = rememberPadHaptics(general.vibration, general.vibrationStrength),
                 fastForward = fastForward,
                 skin = console.padSkin,
                 onButton = { b, p -> core.setButton(b, p) },
@@ -534,7 +541,9 @@ private fun GameSession(
 
         if (!menuOpen && !editingPad && !casting) { // en diffusion, le menu s'ouvre depuis le téléphone
             Row(
-                Modifier.align(Alignment.TopCenter).safeDrawingPadding(),
+                // 3DS debout : tout en bas, pour ne rien poser sur l'écran du haut
+                if (stacked && showPad) Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 8.dp)
+                else Modifier.align(Alignment.TopCenter).safeDrawingPadding(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

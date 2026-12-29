@@ -96,6 +96,7 @@ import com.reboy.ui.game.RealSticks
 import com.reboy.ui.game.VirtualGamepad
 import com.reboy.ui.game.computeLayout
 import com.reboy.ui.game.fittingPadSize
+import com.reboy.ui.game.rememberPadHaptics
 import com.reboy.ui.game.virtualPadBottomHeight
 import com.reboy.ui.game.virtualPadTopHeight
 import com.reboy.ui.navigation.rememberApp
@@ -254,7 +255,7 @@ fun PadModeScreen() {
             platform = platform,
             opacity = if (wide || gameHere) console.padOpacity / 100f else 1f,
             sizePercent = console.padSize,
-            vibration = general.vibration,
+            haptics = rememberPadHaptics(general.vibration, general.vibrationStrength),
             fastForward = state.status.fastForward,
             skin = console.padSkin,
             onButton = mode::button,

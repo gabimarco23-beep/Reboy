@@ -21,6 +21,7 @@ import com.reboy.data.NdsLayout
 import com.reboy.data.PadSkin
 import com.reboy.data.ScaleMode
 import com.reboy.data.StartInterface
+import com.reboy.data.VibrationStrength
 import com.reboy.data.VideoFilter
 
 @StringRes fun ScaleMode.label() = when (this) {
@@ -36,6 +37,12 @@ import com.reboy.data.VideoFilter
     VideoFilter.HQ -> R.string.filter_hq
     VideoFilter.LCD -> R.string.filter_lcd
     VideoFilter.CRT -> R.string.filter_crt
+}
+
+@StringRes fun VibrationStrength.label() = when (this) {
+    VibrationStrength.LIGHT -> R.string.vibration_light
+    VibrationStrength.MEDIUM -> R.string.vibration_medium
+    VibrationStrength.STRONG -> R.string.vibration_strong
 }
 
 @StringRes fun PadSkin.label() = when (this) {

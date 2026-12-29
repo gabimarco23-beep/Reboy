@@ -29,6 +29,7 @@ Mesurer la fluidité d'un jeu : `REBOY_BENCH=1 reboy --shot <jeu> <image.png> 90
 | `sync.rs` | sauvegardes partagées avec le téléphone (voir `docs/sync-protocol.md`) |
 | `pad.rs` | mode ReboyRemote : touches du téléphone, sticks, clavier, écran du bas (NDS, 3DS) ou tout le jeu avec le son |
 | `n3ds.rs` | jeux 3DS : dossier des sauvegardes, reprise d'une carte SD, nom du joueur, messages d'Azahar |
+| `readahead.rs` | lecture du jeu 3DS à l'avance pendant la partie, pour les disques durs |
 | `cast.rs`, `bluetooth.rs` | réception d'un jeu qui tourne sur le téléphone |
 | `rpgm.rs` | jeux RPG Maker : pack RTP, saisie de texte, vieux scripts Ruby 1.8, sauvegardes de `Game.exe` |
 | `session.rs` | partie en cours : rythme, sauvegardes, réglages traduits pour les moteurs |

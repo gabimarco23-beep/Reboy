@@ -22,6 +22,7 @@ mod libretro;
 mod n3ds;
 mod pad;
 mod platform;
+mod readahead;
 mod rpgm;
 mod rpgsave;
 mod saves;

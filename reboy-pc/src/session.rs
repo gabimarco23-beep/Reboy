@@ -8,6 +8,7 @@ use crate::library::Game;
 use crate::n3ds;
 use crate::pad::{Hub, Shot, View};
 use crate::platform::Platform;
+use crate::readahead::ReadAhead;
 use crate::rpgm;
 use crate::saves::{self, SavePaths};
 use crate::settings::{ConsoleSettings, Settings, WiiUScreen};
@@ -56,6 +57,8 @@ pub struct Session {
     clock: Clock,
     /// Voir show_screen.
     screen: Option<WiiUScreen>,
+    /// Les jeux 3DS lisent leur fichier pendant la partie ; les autres sont chargés en entier au début.
+    _ahead: Option<ReadAhead>,
 }
 
 /// Combien d'images calculer à chaque rafraîchissement de l'écran.
@@ -320,6 +323,7 @@ impl Session {
             saved_ram,
             ram_checked: Instant::now(),
             clock: Clock::new(),
+            _ahead: n3ds.then(|| ReadAhead::start(&game.path)),
             screen: None,
         })
     }

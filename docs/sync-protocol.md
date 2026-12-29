@@ -5,11 +5,12 @@ Test des deux côtés ensemble : `reboy-pc/scripts/sync-test.sh`.
 
 ## Règles
 
-- Sont partagées les sauvegardes de cartouche GBA, GBC et NDS, `saves/<gba|gbc|nds>/« Jeu - Profil.sav »`, et
+- Sont partagées les sauvegardes de cartouche GBA, GBC, NDS et N64, `saves/<gba|gbc|nds|n64>/« Jeu - Profil.sav »`, et
   celles des jeux RPG Maker (voir plus bas).
   Celles des jeux 3DS ne le sont pas : elles tiennent dans la carte SD virtuelle d'Azahar, qui se copie en entier
   (fiche d'un jeu 3DS sur le PC).
   Les sauvegardes rapides non plus : elles dépendent de la version exacte du moteur.
+- Celles de la N64 ne partent que si la liste du PC porte `"n64": true` : un ReBoy PC plus ancien les refuserait.
 - Le téléphone retient, pour chaque sauvegarde, l'empreinte de la dernière version commune :
   - un seul côté a changé : sa version est copiée sur l'autre, l'ancienne devient `.sav.bak` ;
   - les deux ont changé : le joueur choisit, l'autre version part dans `conflits/<console>/` de l'appareil où elle était.
@@ -62,7 +63,7 @@ Chaque message : taille (u32), puis AES-256-GCM de : taille du JSON (u32), JSON,
 
 | Demande | Réponse |
 | --- | --- |
-| `{"op":"list"}` | `{"files":[{"path","hash","mtime","blank"}],"rpgm","running"}` |
+| `{"op":"list"}` | `{"files":[{"path","hash","mtime","blank"}],"rpgm","n64","running"}` |
 | `{"op":"get","path"}` | `{"hash","mtime"}` + contenu |
 | `{"op":"put","path","hash","base","mtime","aside"?}` + contenu | `{"ok":true}` |
 
@@ -76,7 +77,7 @@ attendre de réponse. Code : `pad/PadLink.kt` et `reboy-pc/src/pad.rs`. Test : `
 
 | Téléphone vers PC | Contenu |
 | --- | --- |
-| `1` touches | u16 : tous les boutons enfoncés, un bit par numéro libretro (ZL et ZR : 12 et 13 ; clics des sticks : 14 et 15) |
+| `1` touches | u16 : tous les boutons enfoncés, un bit par numéro libretro (ZL et ZR : 12 et 13 ; clics des sticks : 14 et 15). N64 : Z est ZL, et les boutons C haut, bas, gauche, droite sont X (9), ZR (13), Y (1) et R3 (15), qu'elle n'a pas |
 | `2` écran tactile | appuyé (u8), x et y (u16, de 0 à 65535 sur l'écran du bas) |
 | `3` image reçue | |
 | `4` commande | `1` menu, `2` avance rapide, `3` télé ou GamePad (seulement si la console est la Wii U) |
@@ -87,7 +88,7 @@ attendre de réponse. Code : `pad/PadLink.kt` et `reboy-pc/src/pad.rs`. Test : `
 
 | PC vers téléphone | Contenu |
 | --- | --- |
-| `1` état | console (0 aucune, 1 GBA, 2 GBC, 3 NDS, 4 RPG Maker, 5 3DS, 6 Wii U), bits : 1 menu ouvert, 2 avance rapide, 4 « je sais envoyer tout le jeu », 8 « je comprends les messages 7 et 8 », 16 « le jeu attend un texte », puis nom du jeu |
+| `1` état | console (0 aucune, 1 GBA, 2 GBC, 3 NDS, 4 RPG Maker, 5 3DS, 6 Wii U, 7 N64), bits : 1 menu ouvert, 2 avance rapide, 4 « je sais envoyer tout le jeu », 8 « je comprends les messages 7 et 8 », 16 « le jeu attend un texte », puis nom du jeu |
 | `2` image | drapeaux (u8 : 1 différence, 2 jeu entier, 4 fenêtre de ReBoy, 8 JPEG ; ni 2 ni 4 = écran du bas, ou celui du GamePad de la Wii U), largeur et hauteur (u16), RVB compressé par zlib, en XOR avec l'image d'avant si différence |
 | `3` signe de vie | le u32 reçu |
 | `4` son | stéréo 16 bits, 48 kHz, en mode « tout le jeu » |

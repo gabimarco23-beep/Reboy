@@ -172,17 +172,14 @@ private fun GameSession(
     // ---- Moteur ----
     val core = remember(game.id) { CoreRegistry.create(platform) }
     val saveHold = remember(game.id) { app.sync.newHold() }
-    val initialResScale = remember(game.id) {
-        if (platform == com.reboy.core.Platform.N3DS) {
-            (initialOverrides.n3dsResolutionFactor ?: initialConsole.n3dsResolutionFactor).coerceIn(1, 4)
-        } else 1
-    }
-    val resScale = if (platform == com.reboy.core.Platform.N3DS) effective.n3dsResolutionFactor else 1
+    val initialResScale = remember(game.id) { effective.resolutionFactor }
+    // Le moteur de la N64 garde jusqu'à la fin la définition du lancement
+    val resScale = if (platform == com.reboy.core.Platform.N64) initialResScale else effective.resolutionFactor
     val frame = remember(game.id) { FrameBuffer(platform.frameWidth * initialResScale, platform.frameHeight * initialResScale) }
     val renderer = remember(game.id) { GameRenderer(platform) }
     val audio = remember(game.id) { runCatching { AudioOutput() }.getOrNull() }
     // Mode ReBoy Remote : l'image et le son partent aussi vers le PC ; le clavier du PC joue ici
-    val remote = remember(game.id) { RemoteSession(platform, game.title) { b, p -> core.setButton(b, p) } }
+    val remote = remember(game.id) { RemoteSession(platform, game.title, core::setAnalog) { b, p -> core.setButton(b, p) } }
     // Toute l'appli diffusée sur le PC : cet écran y est déjà, le son des jeux part avec l'image
     val casting = LocalCastScreen.current
     val baseW = platform.frameWidth
@@ -192,7 +189,7 @@ private fun GameSession(
     val castBottom = remember(game.id) { if (casting && platform.isDualScreen) IntArray(baseW * baseHalfH) else null }
     val castVersion = remember(game.id) { java.util.concurrent.atomic.AtomicLong() }
     val loop = remember(game.id) {
-        EmulationLoop(core, frame, audio, if (platform == com.reboy.core.Platform.N3DS) CpuHint(context) else null) { pixels, fw, fh, fps ->
+        EmulationLoop(core, frame, audio, if (platform == com.reboy.core.Platform.N3DS || platform == com.reboy.core.Platform.N64) CpuHint(context) else null) { pixels, fw, fh, fps ->
             renderer.submit(pixels, fw, fh, fps)
             val curScale = (fw / baseW).coerceAtLeast(1)
             if (curScale == 1) {
@@ -404,9 +401,9 @@ private fun GameSession(
                     }
                     return@handler true
                 }
-                val button = settingsState.value.keyMap.entries.firstOrNull { it.value == code }?.key
-                    ?: return@handler false
-                if (button !in platform.buttons) return@handler false
+                // Une même touche peut servir à deux boutons, sur des consoles différentes
+                val keyMap = settingsState.value.keyMap
+                val button = platform.buttons.firstOrNull { keyMap[it] == code } ?: return@handler false
                 if (event.repeatCount == 0) core.setButton(button, down)
                 true
             }
@@ -417,6 +414,16 @@ private fun GameSession(
             onDispose { }
         }
     }
+    // Le stick d'une manette est celui de la N64, et son stick droit fait les boutons C
+    RealSticks(
+        active = platform == com.reboy.core.Platform.N64 && !menuOpen && !editingPad,
+        left = core::setAnalog,
+        right = core::setRightStick,
+        key = { code, down ->
+            val keyMap = settingsState.value.keyMap
+            platform.buttons.firstOrNull { keyMap[it] == code }?.let { core.setButton(it, down) }
+        },
+    )
     BackHandler(enabled = menuOpen) { menuOpen = false }
     BackHandler(enabled = editingPad) {
         val done = padDraft ?: emptyMap()

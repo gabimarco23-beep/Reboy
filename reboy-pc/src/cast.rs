@@ -45,6 +45,10 @@ const ORDER: [Button; 14] = [
     Button::Up, Button::Down, Button::Left, Button::Right, Button::A, Button::B, Button::X, Button::Y, Button::L, Button::R, Button::Start, Button::Select,
     Button::Zl, Button::Zr,
 ];
+/// N64 : la suite de l'ordre d'EmuButton après les clics des sticks, puis les directions du stick.
+const ORDER_N64: [Button; 8] = [
+    Button::CUp, Button::CDown, Button::CLeft, Button::CRight, Button::LeftUp, Button::LeftDown, Button::LeftLeft, Button::LeftRight,
+];
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Info {
@@ -67,6 +71,7 @@ impl Info {
                 2 => Some(Platform::Nds),
                 3 => Some(Platform::N3ds),
                 4 => Some(Platform::Rpgm),
+                7 => Some(Platform::N64),
                 _ => None,
             },
             width: u16(1)?,
@@ -101,7 +106,7 @@ struct State {
     sound: Vec<i16>,
     /// Aller-retour, en millisecondes.
     delay: u32,
-    buttons: u16,
+    buttons: u32,
 }
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -177,10 +182,13 @@ impl Cast {
 
     /// `mask` : boutons enfoncés, en bits libretro.
     pub fn set_buttons(&self, mask: u32) {
-        let bits = ORDER.iter().enumerate().filter(|(_, b)| mask & b.bit() != 0).fold(0, |m, (i, _)| m | 1 << i);
+        let bits = |order: &[Button]| order.iter().enumerate().filter(|(_, b)| mask & b.bit() != 0).fold(0u32, |m, (i, _)| m | 1 << i);
+        let bits = bits(&ORDER) | bits(&ORDER_N64) << 16;
         if let Some(mut s) = self.state().filter(|s| s.buttons != bits) {
+            // Seule la N64 a besoin des quatre octets
+            let n = if s.info.platform == Some(Platform::N64) { 4 } else { 2 };
             s.buttons = bits;
-            send(&mut s, BUTTONS, &bits.to_le_bytes());
+            send(&mut s, BUTTONS, &bits.to_le_bytes()[..n]);
         }
     }
 

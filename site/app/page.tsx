@@ -41,17 +41,17 @@ export default async function Home() {
         <section className="wrap hero">
           <CubeWord />
           <div className="intro">
-            <h1>Tes jeux Game Boy Color, Game Boy Advance, DS et 3DS, sur ton téléphone et ton PC. La Wii U, sur ton PC.</h1>
+            <h1>Tes jeux Game Boy Color, Game Boy Advance, DS, 3DS et Nintendo 64, sur ton téléphone et ton PC. La Wii U, sur ton PC.</h1>
             <div className="downloads" id="telecharger">
               <DownloadButton
                 label="Télécharger pour Android"
-                consoles="GBC, GBA, DS, 3DS et RPG Maker"
+                consoles="GBC, GBA, DS, 3DS, N64 et RPG Maker"
                 needs="Android 10 ou plus récent"
                 download={android}
               />
               <DownloadButton
                 label="Télécharger pour Windows"
-                consoles="GBC, GBA, DS, 3DS, Wii U et RPG Maker"
+                consoles="GBC, GBA, DS, 3DS, N64, Wii U et RPG Maker"
                 needs="Windows 64 bits"
                 download={windows}
               />
@@ -77,7 +77,7 @@ export default async function Home() {
               et VX Ace.
             </p>
             <p>
-              Tes sauvegardes GBC, GBA, DS et RPG Maker passent du téléphone au PC sur le même Wi-Fi, et le téléphone
+              Tes sauvegardes GBC, GBA, DS, N64 et RPG Maker passent du téléphone au PC sur le même Wi-Fi, et le téléphone
               peut servir de manette. Les jeux 3DS doivent être déchiffrés et
               demandent, sur PC, une carte graphique avec OpenGL 4.3.
             </p>

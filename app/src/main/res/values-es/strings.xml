@@ -254,6 +254,7 @@
     <string name="save_import_empty">Este archivo está vacío</string>
     <string name="save_import_too_big">Este archivo es demasiado grande para ser una partida</string>
     <string name="save_import_state">Es un guardado rápido de otro emulador: no se puede cargar. Elige el archivo .sav, .srm o .dsv.</string>
+    <string name="save_import_n64">Para la N64, elige el archivo .srm de RetroArch, el .sav de ReBoy o un archivo .eep.</string>
     <string name="share_save">Compartir la partida</string>
     <string name="share_save_hint">Google Drive, correo, Bluetooth…</string>
     <string name="share_with">Enviar la partida</string>
@@ -428,7 +429,7 @@ El botón de menú de arriba abre el menú del juego.</string>
     <!-- Sauvegardes partagées avec ReBoy PC -->
     <string name="sync_title">Sincronización con el PC</string>
     <string name="sync_pair">Vincular un PC</string>
-    <string name="sync_pair_hint">Tus partidas de GBA, GBC, NDS y RPG Maker pasan del teléfono al PC, y del PC al teléfono</string>
+    <string name="sync_pair_hint">Tus partidas de GBA, GBC, NDS, N64 y RPG Maker pasan del teléfono al PC, y del PC al teléfono</string>
     <string name="sync_pair_again">Vincular de nuevo</string>
     <string name="sync_pair_confirm">Vincular</string>
     <string name="sync_continue">Continuar</string>

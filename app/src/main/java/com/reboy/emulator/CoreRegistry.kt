@@ -32,6 +32,9 @@ object CoreRegistry {
         Platform.N3DS to listOf(
             LibretroCoreSpec("azahar", "Azahar", "GPL-2.0", "https://github.com/azahar-emu/azahar"),
         ),
+        Platform.N64 to listOf(
+            LibretroCoreSpec("mupen64plus_next_gles3", "Mupen64Plus-Next", "GPL-2.0", "https://github.com/libretro/mupen64plus-libretro-nx"),
+        ),
         // Fan games RPG Maker XP / VX / VX Ace (Pokémon Essentials…), comme JoiPlay
         Platform.RPGM to listOf(
             LibretroCoreSpec("mkxp-z", "mkxp-z", "GPL-2.0", "https://github.com/mkxp-z/mkxp-z"),

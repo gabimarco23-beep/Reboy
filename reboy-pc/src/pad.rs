@@ -335,6 +335,7 @@ impl Hub {
                     Some(Platform::Rpgm) => 4,
                     Some(Platform::N3ds) => 5,
                     Some(Platform::WiiU) => 6,
+                    Some(Platform::N64) => 7,
                 };
                 tx.send(&[&[STATUS, platform, s.menu as u8 | (s.turbo as u8) << 1 | CAN_PLAY_ON_PHONE | STICKS_AND_TEXT | s.typing as u8 * WANTS_TEXT][..], s.title.as_bytes()].concat())?;
             }

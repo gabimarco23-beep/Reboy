@@ -125,6 +125,15 @@ fun ConsoleSettingsContent(platform: Platform) {
             ToggleRow(stringResource(R.string.color_correction), s.colorCorrection) { v -> update { it.copy(colorCorrection = v) } }
             ToggleRow(stringResource(R.string.frame_blending), s.frameBlending, subtitle = stringResource(R.string.frame_blending_hint)) { v -> update { it.copy(frameBlending = v) } }
         }
+        if (platform == Platform.N64) {
+            StepperRow(
+                stringResource(R.string.n3ds_resolution),
+                s.n64ResolutionFactor,
+                1..4,
+                format = { "${it}× (${320 * it}×${240 * it})" },
+                subtitle = stringResource(R.string.n3ds_restart_hint),
+            ) { v -> update { it.copy(n64ResolutionFactor = v) } }
+        }
         if (platform.isDualScreen) {
             ChoiceRow(stringResource(R.string.nds_layout_portrait), NdsLayout.entries, s.ndsLayout, { stringResource(it.label()) }) { v -> update { it.copy(ndsLayout = v) } }
             ChoiceRow(stringResource(R.string.nds_layout_landscape), NdsLayout.entries, s.ndsLayoutLandscape, { stringResource(it.label()) }) { v -> update { it.copy(ndsLayoutLandscape = v) } }
@@ -235,7 +244,7 @@ fun ConsoleSettingsContent(platform: Platform) {
             ) { v -> update { it.copy(n3dsMotionSensitivity = v) } }
         }
 
-        if (onPhone && platform != Platform.RPGM && platform != Platform.N3DS) {
+        if (onPhone && platform != Platform.RPGM && platform != Platform.N3DS && platform != Platform.N64) {
         SectionHeader(stringResource(R.string.bios))
         ChoiceRow(
             stringResource(R.string.bios),

@@ -87,7 +87,9 @@ object ReBoyCast {
     val session = RemoteSession(
         kind = 3, width = WIDTH, height = HEIGHT, gameTitle = "ReBoy",
         buttons = EmuButton.entries,
-    ) { b, p -> main.post { button(b, p) } }
+        onPcButton = { b, p -> main.post { button(b, p) } },
+        onPcStick = { x, y -> main.post { _game.value?.setAnalog?.invoke(x, y) } },
+    )
 
     private val _active = MutableStateFlow(false)
     /** true pendant la diffusion : l'appli est sur le PC, le téléphone montre la manette. */
@@ -217,6 +219,7 @@ object ReBoyCast {
             EmuButton.R3 -> KeyEvent.KEYCODE_BUTTON_THUMBR
             EmuButton.START -> KeyEvent.KEYCODE_BUTTON_START
             EmuButton.SELECT -> KeyEvent.KEYCODE_BUTTON_SELECT
+            EmuButton.C_UP, EmuButton.C_DOWN, EmuButton.C_LEFT, EmuButton.C_RIGHT -> return
         }
         key(code, pressed)
     }

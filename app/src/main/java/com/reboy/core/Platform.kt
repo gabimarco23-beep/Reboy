@@ -8,7 +8,9 @@ enum class EmuButton {
     // Toujours à la fin : la place d'un bouton est son numéro dans ReBoy Remote
     ZL, ZR,
     // Clic des sticks (Wii U)
-    L3, R3;
+    L3, R3,
+    // Les quatre boutons jaunes de la N64. Sa gâchette Z est ZL
+    C_UP, C_DOWN, C_LEFT, C_RIGHT;
 
     val defaultKeyCode: Int
         get() = when (this) {
@@ -30,6 +32,11 @@ enum class EmuButton {
             ZR -> KeyEvent.KEYCODE_BUTTON_R2
             L3 -> KeyEvent.KEYCODE_BUTTON_THUMBL
             R3 -> KeyEvent.KEYCODE_BUTTON_THUMBR
+            // La N64 n'a ni X, ni Y, ni ZR : leurs touches font les boutons C, comme le stick droit
+            C_UP -> KeyEvent.KEYCODE_BUTTON_Y
+            C_LEFT -> KeyEvent.KEYCODE_BUTTON_X
+            C_DOWN -> KeyEvent.KEYCODE_BUTTON_R2
+            C_RIGHT -> KeyEvent.KEYCODE_BUTTON_THUMBR
         }
 }
 
@@ -77,6 +84,14 @@ enum class Platform(
         ),
         // Azahar en mode Top-Bottom : haut 400 × 240, bas 320 × 240 centré (400 × 480)
         frameWidth = 400, frameHeight = 480, plannedEngine = "Azahar",
+    ),
+    N64(
+        id = "n64", displayName = "N64", extensions = setOf("z64", "n64", "v64"),
+        buttons = DPAD + listOf(
+            EmuButton.A, EmuButton.B, EmuButton.ZL, EmuButton.L, EmuButton.R,
+            EmuButton.C_UP, EmuButton.C_DOWN, EmuButton.C_LEFT, EmuButton.C_RIGHT, EmuButton.START,
+        ),
+        frameWidth = 320, frameHeight = 240, plannedEngine = "Mupen64Plus-Next",
     ),
     RPGM(
         id = "rpgm", displayName = "RPG Maker", extensions = setOf("ini"),

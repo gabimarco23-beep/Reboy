@@ -1,14 +1,15 @@
 # ReBoy PC
 
-Émulateur **GBA, GBC, NDS, 3DS, RPG Maker** (XP, VX, VX Ace) **et Wii U** pour Windows, écrit en Rust : c'est l'ordinateur qui fait tourner le jeu.
+Émulateur **GBA, GBC, NDS, 3DS, N64, RPG Maker** (XP, VX, VX Ace) **et Wii U** pour Windows, écrit en Rust : c'est l'ordinateur qui fait tourner le jeu.
 
 **Télécharger** : [ReBoyPC-Installer.exe](https://github.com/gabimarco23-beep/reboy/releases/tag/reboy-pc) (sans droits administrateur).
 
 - **Mode ReBoy**, comme sur le téléphone : carrousel de cartouches, dock, menu principal (F1 / Start), menu rapide (F2 / Select), fonds animés, image, GIF ou vidéo perso, favoris, jaquettes et profils. Souris, clavier, manette ou téléphone.
 - **Jeux** : ajoute un dossier, ReBoy range chaque jeu dans sa console et relit la liste quand tu reviens sur la fenêtre.
-- **Image** : filtres (pixels nets, lissé, Anime4K léger, HQ, LCD, CRT) calculés à la taille de l'écran ; 3D de la NDS et de la 3DS jusqu'à 8× la définition d'origine.
+- **Image** : filtres (pixels nets, lissé, Anime4K léger, HQ, LCD, CRT) calculés à la taille de l'écran ; 3D de la NDS et de la 3DS jusqu'à 8×, de la N64 jusqu'à 6× la définition d'origine.
 - **Écrans NDS et 3DS** : quatre dispositions, inversion, stylet à la souris.
 - **3DS** (moteur Azahar) : jeux déchiffrés `.3ds`, `.cci`, `.cxi`, `.3dsx` et leurs versions compressées `.z3ds`, `.zcci`, `.zcxi`. Demande une carte graphique avec OpenGL 4.3 ; sans elle, le jeu tourne au ralenti. Le moteur range lui-même les sauvegardes dans `saves/3ds/Azahar/sdmc`, communes à tous les profils ; la fiche d'un jeu reprend celles d'Azahar, de Citra ou du téléphone. Il ne sait pas afficher le clavier de la console : il répond le nom du joueur, choisi dans les réglages 3DS.
+- **N64** (moteur Mupen64Plus-Next) : jeux `.z64`, `.n64` et `.v64`. Au clavier : flèches = stick, I J K L = boutons C, E = Z, T F G H = croix. À la manette : stick gauche = stick, stick droit = boutons C, gâchette gauche = Z.
 - **Wii U** (moteur Cemu) : jeux `.wua`, `.wux`, `.wud` et dossiers `code` / `content` / `meta`. Télé, GamePad ou les deux à l'écran, tactile à la souris, 3D jusqu'à 3×. Il faut un PC de jeu avec OpenGL 4.5. Les `.wux` et `.wud` demandent les clés lues sur ta console (*Paramètres > Wii U*).
 - **Touches** : *Paramètres > Touches*, ou *Échap > Touches* pendant le jeu. Sur 3DS : ZL et ZR sur E et V ou les gâchettes, stick C sur I, J, K, L ou le stick droit. Sur Wii U, le GamePad est dessiné avec toutes ses touches ; F6 passe de la télé au GamePad.
 - **Téléphone** : manette complète, écran tactile et clavier avec le mode ReboyRemote. Sur Wii U, il devient le GamePad : son écran tactile sur le téléphone, la télé sur le PC ; toucher deux fois un stick en gardant le doigt posé le clique, et le clavier s'ouvre quand le jeu attend un texte.
@@ -37,7 +38,7 @@ Mesurer la fluidité d'un jeu : `REBOY_BENCH=1 reboy --shot <jeu> <image.png> 90
 | `app.rs`, `app/home.rs`, `background.rs`, `wallpaper.rs`, `ui.rs` | interface (egui) : paramètres et jeu, mode ReBoy, fonds animés, fonds GIF et vidéo, éléments |
 | `library.rs`, `covers.rs`, `saves.rs`, `settings.rs` | jeux, jaquettes, fichiers, réglages |
 
-Les moteurs restent en C/C++ : mGBA, SameBoy, melonDS DS, Azahar, mkxp-z et Cemu (voir `MOTEURS.txt`).
+Les moteurs restent en C/C++ : mGBA, SameBoy, melonDS DS, Azahar, Mupen64Plus-Next, mkxp-z et Cemu (voir `MOTEURS.txt`).
 
 ```sh
 scripts/fetch-cores.sh windows target/release/cores   # ou linux

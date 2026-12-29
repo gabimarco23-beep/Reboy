@@ -1,4 +1,4 @@
-// Le mode ReboyRemote : la manette de l'appli Android joue à de vrais jeux NDS, 3DS, RPG Maker et Wii U sur ReBoy PC. Lancé par scripts/pad-test.sh.
+// Le mode ReboyRemote : la manette de l'appli Android joue à de vrais jeux NDS, 3DS, N64, RPG Maker et Wii U sur ReBoy PC. Lancé par scripts/pad-test.sh.
 import com.reboy.pad.PadLink
 import com.reboy.pad.PadScreen
 import com.reboy.pad.SoundBuffer
@@ -40,7 +40,7 @@ fun testSound() {
     }
 }
 
-/** args : code d'association, image reçue à écrire, facteur attendu (1 ou 2), bouton « Reprendre », console (nds, 3ds, rpgm ou wiiu). */
+/** args : code d'association, image reçue à écrire, facteur attendu (1 ou 2), bouton « Reprendre », console (nds, 3ds, n64, rpgm ou wiiu). */
 fun main(args: Array<String>) {
     testSound()
     val pc = SyncProtocol.pair("127.0.0.1", SyncProtocol.PORT, PHONE, "Téléphone de test", args[0])
@@ -132,6 +132,40 @@ fun main(args: Array<String>) {
         pad.type("\n")
         expect("le texte arrive exactement dans le jeu, accent compris", 20) { rgb(0.5f, 0.2f) == blue }
         expect("et le clavier peut se refermer") { !status.wantsText }
+        pad.close()
+        println("Tout est bon.")
+        kotlin.system.exitProcess(0)
+    }
+    if (args[4] == "n64") {
+        thread { runCatching { pad.run() } }
+        // Le JPEG change un peu les couleurs
+        fun white(x: Int, y: Int) = at(x / 320f, y / 240f).let { c -> (0..16 step 8).all { c shr it and 0xff > 170 } }
+        fun red(x: Int, y: Int) = at(x / 320f, y / 240f).let { (it shr 16) > 170 && (it shr 8 and 0xff) < 90 && (it and 0xff) < 90 }
+        expect("le PC annonce le jeu N64 et comprend les sticks") { status.platform == "n64" && status.fullControls }
+        pad.playHere(true)
+        expect("le jeu arrive en entier sur le téléphone", 30) { view == PadScreen.View.GAME && red(160, 60) && white(160, 120) }
+        expect("avec son image en 4:3") { size.first * 3 == size.second * 4 }
+        // Dans l'ordre des carrés du jeu de test (voir test-roms/n64.c), avec les numéros de PadMode.kt
+        val buttons = listOf("A" to 8, "B" to 0, "Z" to 12, "Start" to 3, "haut" to 4, "bas" to 5, "gauche" to 6, "droite" to 7, "L" to 10, "R" to 11, "C haut" to 9, "C bas" to 13, "C gauche" to 1, "C droite" to 15)
+        fun lit() = buttons.indices.filter { white(22 + 21 * it, 218) }
+        for ((i, b) in buttons.withIndex()) {
+            pad.button(b.second, true)
+            expect("${b.first}, seul") { lit() == listOf(i) }
+            pad.button(b.second, false)
+            expect("relâché") { lit().isEmpty() }
+        }
+        for ((x, y) in listOf(1f to 0f, -1f to 0f, 0f to 1f, 0f to -1f)) {
+            pad.leftStick(x, y)
+            expect("stick vers $x, $y") { white((160 + 75 * x).toInt(), (120 + 75 * y).toInt()) && lit().isEmpty() }
+            pad.leftStick(0f, 0f)
+            expect("il revient au centre") { white(160, 120) }
+        }
+        for ((i, xy) in listOf(10 to (0f to -1f), 11 to (0f to 1f), 12 to (-1f to 0f), 13 to (1f to 0f))) {
+            pad.rightStick(xy.first, xy.second)
+            expect("le stick droit fait ${buttons[i].first}") { lit() == listOf(i) }
+            pad.rightStick(0f, 0f)
+            expect("relâché") { lit().isEmpty() }
+        }
         pad.close()
         println("Tout est bon.")
         kotlin.system.exitProcess(0)

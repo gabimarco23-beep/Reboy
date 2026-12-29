@@ -12,7 +12,7 @@ trap 'rm -rf "$tmp"' EXIT
 json="${ORG_JSON_JAR:-$tmp/json.jar}"
 [ -f "$json" ] || "$here/scripts/fetch-json.sh" "$json"
 kotlinc -nowarn -cp "$json" -include-runtime -d "$tmp/test.jar" "$app/sync/SyncProtocol.kt" "$app/pad/PadLink.kt" "$app/pad/SoundBuffer.kt" "$here/test-sync/PadTest.kt"
-games="${GAMES:-nds:1 nds:4 3ds:1 3ds:2 rpgm:1 wiiu:1 wiiu:2}"
+games="${GAMES:-nds:1 nds:4 3ds:1 3ds:2 n64:1 n64:4 rpgm:1 wiiu:1 wiiu:2}"
 # ROMS : dossier de jeux de test déjà compilés
 if [ -n "${ROMS:-}" ]; then ln -s "$(realpath "$ROMS")" "$tmp/roms"; else
   "$here/test-roms/build.sh" "$tmp/roms" >/dev/null
@@ -23,7 +23,7 @@ for game in $games; do
   console="${game%:*}" n="${game#*:}"
   title="Test ${console^^}"
   [ "$console" != wiiu ] || title="Test Wii U"
-  case "$console" in wiiu) file="$title.rpx" ;; nds) file="$title.nds" ;; 3ds) file="$title.3dsx" ;; rpgm) file="Test RPG/Game.ini" ;; esac
+  case "$console" in wiiu) file="$title.rpx" ;; nds) file="$title.nds" ;; 3ds) file="$title.3dsx" ;; n64) file="$title.z64" ;; rpgm) file="Test RPG/Game.ini" ;; esac
   echo "== $title en ${n}x"
   mkdir -p "$tmp/pc-$console-$n"
   echo "{\"consoles\":{\"$console\":{\"resolution\":$n}}}" >"$tmp/pc-$console-$n/settings.json"

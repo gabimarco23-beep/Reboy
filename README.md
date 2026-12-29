@@ -1,6 +1,6 @@
 # ReBoy
 
-Émulateur Android open source pour **Game Boy Color**, **Game Boy Advance** et **Nintendo DS**, en Kotlin et Jetpack Compose. Android 10 minimum.
+Émulateur Android open source pour **Game Boy Color**, **Game Boy Advance**, **Nintendo DS**, **3DS** et **Nintendo 64**, en Kotlin et Jetpack Compose. Android 10 minimum.
 
 > État : v0.2. Les vrais moteurs sont branchés : **mGBA** (GBA), **SameBoy** (GBC, mGBA en secours) et **melonDS** (NDS), avec leurs BIOS libres intégrés. Si un moteur manque dans l'APK, un moteur de test (mire animée) prend le relais.
 
@@ -8,11 +8,11 @@
 
 - **Interface simple** : les catégories GBA, GBC et NDS l'une sous l'autre, avec les jeux en dessous. Toucher = jouer, appui long = fiche du jeu.
 - **Mode ReBoy** : interface immersive plein écran, pensée pour la manette. Noir et blanc, fond animé (par défaut le nom REBOY qui se construit cube par cube), menu principal (Start), menu rapide (Select), bibliothèque avec L/R pour changer de console.
-- **Écran de jeu** : affichage OpenGL, mise à l'échelle (adapter, étirer, pixels entiers), filtres graphiques (net, lissé, lissage HQ, écran LCD, télé CRT), correction des couleurs et anti-scintillement GBA/GBC, langue et région NDS, deux écrans NDS avec 4 dispositions et écran tactile, manette tactile (avec le stick C de la New 3DS), avance rapide, vitesse du jeu de 50 à 200 % (par console ou par jeu, le son suit sans changer de hauteur), FPS.
+- **Écran de jeu** : affichage OpenGL, mise à l'échelle (adapter, étirer, pixels entiers), filtres graphiques (net, lissé, lissage HQ, écran LCD, télé CRT), correction des couleurs et anti-scintillement GBA/GBC, langue et région NDS, deux écrans NDS avec 4 dispositions et écran tactile, manette tactile (avec le stick C de la New 3DS ; sur N64 : le stick, la croix, Z et les quatre boutons C), avance rapide, vitesse du jeu de 50 à 200 % (par console ou par jeu, le son suit sans changer de hauteur), FPS.
 - **Mode fluidité** (bouton *FPS* en jeu) : 30, 60, 90 ou 120 images par seconde pour tous les jeux. ReBoy ne les accélère pas : il repère ce qui a bougé entre deux images du jeu et dessine les positions intermédiaires. Le jeu s'affiche alors avec une image de retard (environ 20 ms pour un jeu à 60 FPS, 40 ms à 30 FPS).
 - **Menu en jeu** (bouton Menu, Retour, Mode, ou Select + Start) : reprendre, 10 emplacements de sauvegarde rapide avec aperçu, configurer le mode de la console en pleine partie, réglages rapides, capture d'écran, redémarrer, quitter.
 - **Paramètres** : général (son, affichage, langue, fond animé, manettes), profils, bibliothèque, sauvegardes, une page par console (touches, image, son, BIOS), réglages par jeu.
-- **Sauvegardes partagées avec ReBoy PC** : *Paramètres > Sauvegardes > Associer un PC*. Les sauvegardes GBA, GBC, NDS et RPG Maker passent d'un appareil à l'autre sur le même Wi-Fi ; si une partie a avancé des deux côtés, ReBoy demande laquelle garder et met l'autre de côté.
+- **Sauvegardes partagées avec ReBoy PC** : *Paramètres > Sauvegardes > Associer un PC*. Les sauvegardes GBA, GBC, NDS, N64 et RPG Maker passent d'un appareil à l'autre sur le même Wi-Fi ; si une partie a avancé des deux côtés, ReBoy demande laquelle garder et met l'autre de côté.
 - **Profils joueurs** : chaque sauvegarde s'appelle `Nom du jeu - Profil.sav`.
 - **Sauvegardes** physiques sur le téléphone, export et import vers un fichier ou Google Drive.
 - **BIOS** : libres et intégrés aux moteurs par défaut (jouable dès l'installation), BIOS personnel possible dans les paramètres. Aucun BIOS ni jeu de Nintendo n'est fourni.
@@ -67,7 +67,10 @@ ReBoy embarque des cœurs **libretro** (le format commun des émulateurs de Retr
 | GBA | mGBA | MPL-2.0 | https://github.com/libretro/mgba |
 | GBC | SameBoy (sinon mGBA) | MIT | https://github.com/libretro/SameBoy |
 | NDS | melonDS DS (sinon melonDS) | GPL-3.0 | https://github.com/JesseTG/melonds-ds |
+| N64 | Mupen64Plus-Next (GLideN64) | GPL-2.0 | https://github.com/libretro/mupen64plus-libretro-nx |
 | RPG Maker XP/VX/VX Ace | mkxp-z | GPL-2.0 | https://github.com/mkxp-z/mkxp-z |
+
+**N64** : jeux `.z64`, `.n64` et `.v64`. La 3D se règle de 1× à 4× la définition d'origine (2× au départ), au prochain lancement du jeu. Avec une manette branchée, le stick gauche est celui de la console, le stick droit fait les boutons C et la gâchette gauche est Z.
 
 **Fan games RPG Maker** (Pokémon Essentials : Solar Eclipse, Insurgence…) : ajoute dans la catégorie « RPG Maker » le dossier qui contient tes jeux. Chaque dossier avec un `Game.ini` devient un jeu (le `.exe` ne sert pas). Au premier lancement, le jeu est recopié une fois dans `Android/data/com.reboy.emulator/files/rpgmaker/` car mkxp-z lit de vrais fichiers ; les sauvegardes vont dans `saves/rpgm/<jeu - profil>/`. mkxp-z dessine en OpenGL ES : le frontal crée un contexte EGL hors écran et relit l'image.
 

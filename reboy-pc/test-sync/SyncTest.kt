@@ -58,6 +58,11 @@ fun main(args: Array<String>) {
     r = sync()
     check("deuxième passage : rien à faire", r.toPc.isEmpty() && r.fromPc.isEmpty() && r.waiting.isEmpty())
 
+    phone("n64/Zelda - Joueur 1.sav").writeText("temple")
+    pc("n64/Mario - Joueur 1.sav").writeText("étoiles")
+    r = sync()
+    check("N64 : dans les deux sens", r.toPc.size == 1 && r.fromPc.size == 1 && pc("n64/Zelda - Joueur 1.sav").readText() == "temple" && phone("n64/Mario - Joueur 1.sav").readText() == "étoiles")
+
     phone(EMERALD).writeText("partie 2")
     sync()
     check("avancée sur le téléphone, reprise sur le PC", pc(EMERALD).readText() == "partie 2" && pc("$EMERALD.bak").readText() == "partie 1")

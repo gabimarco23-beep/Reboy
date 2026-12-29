@@ -15,7 +15,7 @@ use crate::pad;
 use crate::platform::{Button, Platform};
 use crate::saves::SavePaths;
 use crate::session::{self, Command, Session, SLOTS};
-use crate::settings::{Filter, NdsLayout, Scale, Settings, TextureFilter, WiiUScreen, N3DS_LANGUAGES, N3DS_REGIONS};
+use crate::settings::{ControlSet, Filter, NdsLayout, Scale, Settings, TextureFilter, WiiUScreen, N3DS_LANGUAGES, N3DS_REGIONS};
 use crate::sync::{Event, SaveSync};
 use crate::ui::{self as w, BLACK, LINE, MUTED, SURFACE, SURFACE_HIGH, WHITE};
 use crate::video::{self, Part, Renderer};
@@ -125,8 +125,8 @@ pub struct App {
     typed: std::collections::VecDeque<char>,
     typed_at: Option<Instant>,
     waiting: Option<Waiting>,
-    /// L'écran « Touches » montre celles de la Wii U.
-    wii_u_controls: bool,
+    /// Consoles dont l'écran « Touches » montre les touches.
+    control_set: ControlSet,
     /// Wii U : l'autre écran que celui des réglages (GamePad au lieu de la télé, ou l'inverse).
     other_screen: bool,
     toasts: Vec<(String, Instant)>,
@@ -204,7 +204,7 @@ impl App {
             typed: Default::default(),
             typed_at: None,
             waiting: None,
-            wii_u_controls: false,
+            control_set: ControlSet::default(),
             other_screen: false,
             toasts: vec![],
             error: None,
@@ -405,7 +405,7 @@ impl App {
     }
 
     fn pick_folder(&mut self) {
-        if let Some(dir) = rfd::FileDialog::new().set_title("Dossier des jeux GBA, GBC, NDS, 3DS, RPG Maker et Wii U").pick_folder() {
+        if let Some(dir) = rfd::FileDialog::new().set_title("Dossier des jeux GBA, GBC, NDS, 3DS, N64, RPG Maker et Wii U").pick_folder() {
             self.settings.add_folder(dir);
             self.folders_changed();
         }
@@ -518,7 +518,7 @@ impl App {
 
     /// Sauvegardes partagées avec le téléphone.
     fn phone_tab(&mut self, ui: &mut Ui) {
-        ui.label("Une fois associé, le téléphone partage ses sauvegardes GBA, GBC, NDS et RPG Maker avec ce PC, et peut servir de manette et de clavier (mode ReboyRemote). Les sauvegardes 3DS se reprennent depuis la fiche d'un jeu.");
+        ui.label("Une fois associé, le téléphone partage ses sauvegardes GBA, GBC, NDS, N64 et RPG Maker avec ce PC, et peut servir de manette et de clavier (mode ReboyRemote). Les sauvegardes 3DS se reprennent depuis la fiche d'un jeu.");
         ui.label(RichText::new("Les deux doivent être sur le même réseau. Pour les sauvegardes, le jeu doit avoir le même nom de fichier et de profil des deux côtés.").small().color(MUTED));
         ui.add_space(12.0);
         if let Some((code, left)) = self.sync.pairing() {
@@ -598,13 +598,15 @@ impl App {
         let pads = self.input.names();
         ui.label(RichText::new(if pads.is_empty() { "Aucune manette branchée. Xbox, PS4, PS5 et Switch Pro sont reconnues.".to_string() } else { format!("Manette : {}", pads.join(", ")) }).color(MUTED));
         match playing {
-            Some(p) => self.wii_u_controls = p == Platform::WiiU,
+            Some(p) => self.control_set = ControlSet::of(p),
             None => {
-                w::choice(ui, "Console", &mut self.wii_u_controls, &[(false, "GBA, GBC, NDS, 3DS, RPG Maker".to_string()), (true, "Wii U".into())]);
+                let sets = [(ControlSet::Shared, "GBA, GBC, NDS, 3DS, RPG Maker"), (ControlSet::N64, "N64"), (ControlSet::WiiU, "Wii U")];
+                w::choice(ui, "Console", &mut self.control_set, &sets.map(|(s, name)| (s, name.to_string())));
                 ui.add_space(6.0);
             }
         }
-        let wii_u = self.wii_u_controls;
+        let set = self.control_set;
+        let (wii_u, n64) = (set == ControlSet::WiiU, set == ControlSet::N64);
         if wii_u {
             ui.label(RichText::new("Clique sur un bouton du GamePad pour changer sa touche.").color(MUTED));
             let waiting = if let Some(Waiting::Key(b)) = self.waiting { Some(b) } else { None };
@@ -614,10 +616,12 @@ impl App {
             }
             ui.add_space(12.0);
         }
-        let controls = if wii_u { &self.settings.controls_wiiu } else { &self.settings.controls };
-        let n3ds = playing.is_none_or(|p| p == Platform::N3ds);
+        let controls = self.settings.controls_of(set);
+        let n3ds = set == ControlSet::Shared && playing.is_none_or(|p| p == Platform::N3ds);
         let buttons: Vec<Button> = if wii_u {
             Button::WII_U.to_vec()
+        } else if n64 {
+            Button::N64.to_vec()
         } else {
             Button::ALL.into_iter().chain(Button::N3DS_ONLY.into_iter().filter(|_| n3ds)).collect()
         };
@@ -627,15 +631,19 @@ impl App {
             }
             ui.end_row();
             for b in buttons {
-                if b == Button::Zl && playing.is_none() && !wii_u {
+                if b == Button::Zl && playing.is_none() && set == ControlSet::Shared {
                     ui.label(RichText::new("Seulement sur 3DS").color(MUTED));
                     ui.end_row();
                 }
-                ui.label(RichText::new(if wii_u { b.wii_u_label() } else { b.label() }).size(17.0).strong().color(WHITE));
+                ui.label(RichText::new(match set {
+                    ControlSet::Shared => b.label(),
+                    ControlSet::N64 => b.n64_label(),
+                    ControlSet::WiiU => b.wii_u_label(),
+                }).size(17.0).strong().color(WHITE));
                 let keys = controls.keys.get(&b).map(|k| k.iter().map(|k| key_label(*k)).collect::<Vec<_>>().join(" ou ")).unwrap_or_default();
                 let pad = controls.pad.get(&b).map(|n| input::pad_label(n).to_string()).unwrap_or_default();
-                // Les sticks d'une manette sont ceux de la console : rien à choisir
-                let stick = b as u32 >= Button::CUp as u32;
+                // Les sticks d'une manette sont ceux de la console : rien à choisir. Sur N64, C est quatre vrais boutons
+                let stick = b as u32 >= if n64 { Button::LeftUp } else { Button::CUp } as u32;
                 for (what, text) in [(Waiting::Key(b), keys), (Waiting::Pad(b), pad)] {
                     if stick && matches!(what, Waiting::Pad(_)) {
                         ui.label(RichText::new("Le stick de la manette").color(MUTED));
@@ -655,15 +663,15 @@ impl App {
             ui.add_space(6.0);
             ui.label(RichText::new("3DS : les flèches et la croix déplacent aussi le Circle Pad, le stick gauche de la manette est le Circle Pad, et la souris touche l'écran du bas.").color(MUTED));
         }
+        if n64 {
+            ui.add_space(6.0);
+            ui.label(RichText::new("Le stick droit de la manette fait aussi les quatre boutons C.").color(MUTED));
+        }
         ui.add_space(8.0);
         let r = ui.button("Touches d'origine");
         w::focus_ring(ui, &r);
         if r.clicked() {
-            if wii_u {
-                self.settings.controls_wiiu = crate::settings::Controls::wii_u();
-            } else {
-                self.settings.controls = Default::default();
-            }
+            *self.settings.controls_of_mut(set) = set.origin();
             self.changed();
         }
         ui.label(RichText::new("En jeu : Échap ou bouton central = menu, Tab ou RT = avance rapide (RT est ZR sur 3DS et Wii U), F5 = sauvegarde rapide, F8 = la charger, F12 = capture. Dans les jeux RPG Maker, les lettres gardent leur rôle d'origine : C ou Entrée valide, X annule. Sur Wii U : F6 passe de la télé au GamePad (à la manette, Select + clic du stick droit).").small().color(MUTED));
@@ -677,7 +685,7 @@ impl App {
             self.waiting = None;
             return;
         }
-        let controls = if self.wii_u_controls { &mut self.settings.controls_wiiu } else { &mut self.settings.controls };
+        let controls = self.settings.controls_of_mut(self.control_set);
         match waiting {
             Waiting::Key(b) => {
                 let Some(k) = key else { return };
@@ -696,7 +704,7 @@ impl App {
     }
 
     fn games_tab(&mut self, ui: &mut Ui) {
-        ui.label("ReBoy range tout seul chaque jeu dans sa console (.gba, .gb, .gbc, .nds, .3ds, .wua, .wux, .wud), même dans les sous-dossiers.");
+        ui.label("ReBoy range tout seul chaque jeu dans sa console (.gba, .gb, .gbc, .nds, .3ds, .z64, .n64, .v64, .wua, .wux, .wud), même dans les sous-dossiers.");
         ui.label(RichText::new("La liste se met à jour quand tu reviens sur ReBoy. Tu peux aussi glisser un jeu ou un dossier dans la fenêtre.").small().color(MUTED));
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
@@ -778,6 +786,10 @@ impl App {
             changed |= w::choice(ui, "Écran", &mut c.wiiu_screen, &WiiUScreen::ALL.map(|s| (s, s.label().to_string())));
             changed |= w::toggle(ui, "GamePad de l'autre côté", &mut c.swap_screens);
             ui.label(RichText::new("La souris touche l'écran du GamePad. En jeu, F6 ou Select + clic du stick droit passe de la télé au GamePad. Avec le téléphone comme manette, il montre l'écran du GamePad et le PC celui de la télé.").small().color(MUTED));
+        } else if p == Platform::N64 {
+            let sizes = crate::session::N64_SIZES.map(|n| (n, if n == 1 { "Origine".to_string() } else { format!("{n}×") }));
+            changed |= w::choice(ui, "Définition de la 3D", &mut c.resolution, &sizes);
+            ui.label(RichText::new("Prise en compte au prochain lancement du jeu.").small().color(MUTED));
         } else if p != Platform::Rpgm {
             changed |= w::toggle(ui, "Couleurs d'origine", &mut c.color_correction);
             changed |= w::toggle(ui, "Anti-scintillement", &mut c.frame_blending);
@@ -964,6 +976,11 @@ impl App {
             }
             Platform::N3ds => {
                 let (buttons, s) = self.input.n3ds(ctx, &self.settings.controls, self.phone.sticks);
+                sticks = s;
+                (buttons, vec![])
+            }
+            Platform::N64 => {
+                let (buttons, s) = self.input.n64(ctx, &self.settings.controls_n64, self.phone.sticks);
                 sticks = s;
                 (buttons, vec![])
             }
@@ -1317,7 +1334,11 @@ impl App {
             return;
         }
         let Some(info) = self.cast.info() else { return };
-        self.cast.set_buttons(if ctx.input(|i| i.focused) { self.input.mask(&ctx, &self.settings.controls, info.platform) } else { 0 });
+        self.cast.set_buttons(match info.platform {
+            _ if !ctx.input(|i| i.focused) => 0,
+            Some(Platform::N64) => self.input.n64_cast(&ctx, &self.settings.controls_n64),
+            p => self.input.mask(&ctx, &self.settings.controls, p),
+        });
         if let (Some(audio), Some((data, rate))) = (&mut self.cast_audio, self.cast.sound()) {
             audio.volume = self.settings.gain();
             audio.push(&data, rate);

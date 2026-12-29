@@ -147,6 +147,9 @@ fn n3ds_on_gpu() -> bool {
     libretro::has_gl((4, 3))
 }
 
+/// Multiples de 320 × 240 que connaît le moteur de la N64, parmi ceux proposés au joueur.
+pub const N64_SIZES: [u32; 5] = [1, 2, 3, 4, 6];
+
 /// Réglages de ReBoy traduits en options des moteurs.
 /// `screen` : ce que montre l'image sur Wii U ; le réglage du joueur si `None`.
 fn core_options(p: Platform, settings: &Settings, screen: Option<WiiUScreen>) -> Vec<Rule> {
@@ -233,6 +236,20 @@ fn core_options(p: Platform, settings: &Settings, screen: Option<WiiUScreen>) ->
                 rule("region_value", &[&o.region]),
                 rule("is_new_3ds", &[if o.new_3ds { "New 3DS" } else { "Old 3DS" }]),
                 rule("cpu_clock_percentage", &[&near(o.cpu_clock.clamp(25, 400), 25)]),
+            ]
+        }
+        Platform::N64 => {
+            let n = N64_SIZES.iter().rev().find(|n| **n <= s.resolution).unwrap_or(&1);
+            vec![
+                rule("mupen64plus-rdp-plugin", &["gliden64"]),
+                rule("mupen64plus-43screensize", &[&format!("{}x{}", 320 * n, 240 * n)]),
+                rule("mupen64plus-aspect", &["4:3"]),
+                rule("mupen64plus-cpucore", &["dynamic_recompiler"]),
+                // Les boutons C ont chacun leur numéro : voir n64_core dans input.rs
+                rule("mupen64plus-alt-map", &["True"]),
+                // Avec son propre fil, le moteur dessinerait hors du contexte OpenGL de ReBoy
+                rule("mupen64plus-ThreadedRenderer", &["False"]),
+                rule("mupen64plus-pak1", &["memory"]),
             ]
         }
         Platform::Rpgm => {

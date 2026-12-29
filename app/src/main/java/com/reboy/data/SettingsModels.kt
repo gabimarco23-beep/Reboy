@@ -194,6 +194,8 @@ data class ConsoleSettings(
     val padLayout: Map<String, PadPlacement> = emptyMap(),
     /** Disposition du mode ReboyRemote, où l'écran du bas prend le milieu. */
     val remotePadLayout: Map<String, PadPlacement> = emptyMap(),
+    /** N64 : la 3D est calculée en n fois 320 × 240. */
+    val n64ResolutionFactor: Int = 2,
     // ---- Nintendo 3DS (Azahar) ----
     val n3dsGraphicsApi: N3dsGraphicsApi = N3dsGraphicsApi.OPENGL,
     /** Identifiant du pilote Turnip importé (null = pilote Vulkan système Android). */
@@ -230,6 +232,7 @@ data class ConsoleSettings(
         put("customBiosName", customBiosName ?: JSONObject.NULL)
         put("keyMap", keyMapToJson(keyMap)); put("padOpacity", padOpacity); put("padSize", padSize); put("padSkin", padSkin.name)
         put("padLayout", padLayoutToJson(padLayout)); put("remotePadLayout", padLayoutToJson(remotePadLayout))
+        put("n64ResolutionFactor", n64ResolutionFactor)
         put("n3dsGraphicsApi", n3dsGraphicsApi.name)
         put("n3dsCustomDriverId", n3dsCustomDriverId ?: JSONObject.NULL)
         put("n3dsResolutionFactor", n3dsResolutionFactor)
@@ -287,6 +290,7 @@ data class ConsoleSettings(
                     padSkin = enumOr(o.optString("padSkin"), d.padSkin),
                     padLayout = padLayoutFromJson(o.optJSONObject("padLayout")),
                     remotePadLayout = padLayoutFromJson(o.optJSONObject("remotePadLayout")),
+                    n64ResolutionFactor = o.optInt("n64ResolutionFactor", d.n64ResolutionFactor).coerceIn(1, 4),
                     n3dsGraphicsApi = enumOr(o.optString("n3dsGraphicsApi"), d.n3dsGraphicsApi),
                     n3dsCustomDriverId = o.optStringOrNull("n3dsCustomDriverId"),
                     n3dsResolutionFactor = o.optInt("n3dsResolutionFactor", d.n3dsResolutionFactor).coerceIn(1, 4),
@@ -378,6 +382,12 @@ data class EffectiveSettings(
     val keyMap get() = game.keyMap ?: console.keyMap
     val n3dsGraphicsApi get() = game.n3dsGraphicsApi ?: console.n3dsGraphicsApi
     val n3dsResolutionFactor get() = (game.n3dsResolutionFactor ?: console.n3dsResolutionFactor).coerceIn(1, 4)
+    /** Définition de l'image, en multiple de celle de la console. */
+    val resolutionFactor get() = when (platform) {
+        Platform.N3DS -> n3dsResolutionFactor
+        Platform.N64 -> console.n64ResolutionFactor
+        else -> 1
+    }
     val n3dsCpuClock get() = (game.n3dsCpuClock ?: console.n3dsCpuClock).coerceIn(25, 400)
 
     /** Volume final de 0 à 1 (général × console × jeu). */

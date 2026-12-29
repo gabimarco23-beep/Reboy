@@ -30,7 +30,7 @@ import java.util.zip.Deflater
  * des images au lieu de prendre du retard.
  */
 class RemoteSession(
-    /** Contenu annoncé au PC : 0 GBA, 1 GBC, 2 NDS, 3 interface de ReBoy (diffusion complète). */
+    /** Contenu annoncé au PC : 0 GBA, 1 GBC, 2 NDS, 3 interface de ReBoy (diffusion complète)… Voir remoteKind. */
     private val kind: Int,
     /** Taille de l'image envoyée. */
     val width: Int,
@@ -40,15 +40,18 @@ class RemoteSession(
     private val buttons: List<EmuButton>,
     /** Touche du clavier du PC appuyée / relâchée (appelé sur le fil de réception). */
     private val onPcButton: (EmuButton, Boolean) -> Unit,
+    /** Stick poussé avec le clavier du PC (N64), de -1 à 1. */
+    private val onPcStick: (Float, Float) -> Unit = { _, _ -> },
 ) {
     /** En jeu : tout l'écran (GBA, GBC) ou l'écran du haut (NDS, l'écran tactile reste sur le téléphone). */
-    constructor(platform: Platform, gameTitle: String, onPcButton: (EmuButton, Boolean) -> Unit) : this(
+    constructor(platform: Platform, gameTitle: String, onPcStick: (Float, Float) -> Unit, onPcButton: (EmuButton, Boolean) -> Unit) : this(
         kind = platform.remoteKind,
         width = platform.frameWidth,
         height = if (platform.isDualScreen) platform.frameHeight / 2 else platform.frameHeight,
         gameTitle = gameTitle,
         buttons = platform.buttons,
         onPcButton = onPcButton,
+        onPcStick = onPcStick,
     )
 
     sealed interface State {
@@ -369,9 +372,17 @@ class RemoteSession(
                         _state.compareAndSetConnected(gen) { it.copy(rttMs = rttMs) }
                     }
                     RemoteProtocol.MSG_BUTTONS -> if (len >= 2) {
-                        val m = (payload[0].toInt() and 0xff) or ((payload[1].toInt() and 0xff) shl 8)
+                        // Deux octets, ou quatre pour la N64
+                        val m = payload.take(4).foldIndexed(0) { i, all, b -> all or ((b.toInt() and 0xff) shl (8 * i)) }
                         val changed = m xor mask
                         mask = m
+                        if (changed ushr PC_STICK != 0) {
+                            fun on(i: Int) = m ushr (PC_STICK + i) and 1
+                            val x = (on(3) - on(2)).toFloat()
+                            val y = (on(1) - on(0)).toFloat()
+                            val k = if (x != 0f && y != 0f) 0.7071f else 1f
+                            onPcStick(x * k, y * k)
+                        }
                         EmuButton.entries.forEachIndexed { i, b ->
                             if (changed and (1 shl i) != 0 && b in buttons) onPcButton(b, m and (1 shl i) != 0)
                         }
@@ -398,6 +409,7 @@ class RemoteSession(
 
     private fun releasePcButtons() {
         buttons.forEach { onPcButton(it, false) }
+        onPcStick(0f, 0f)
     }
 
     fun release() = disconnect(sendEnd = true)
@@ -413,8 +425,11 @@ class RemoteSession(
         const val TAG = "ReBoyRemote"
         const val KIND_INTERFACE = 3
 
+        /** Dans BUTTONS, premier des quatre bits du stick : haut, bas, gauche, droite. */
+        const val PC_STICK = 20
+
         val Platform.remoteKind: Int
-            get() = when (this) { Platform.GBA -> 0; Platform.GBC -> 1; Platform.NDS, Platform.N3DS -> 2; Platform.RPGM -> 4; Platform.WIIU -> 6 }
+            get() = when (this) { Platform.GBA -> 0; Platform.GBC -> 1; Platform.NDS, Platform.N3DS -> 2; Platform.RPGM -> 4; Platform.WIIU -> 6; Platform.N64 -> 7 }
 
         fun writeMessage(out: OutputStream, kind: Int, payload: ByteArray, length: Int = payload.size) {
             val head = ByteArray(5)

@@ -89,6 +89,7 @@ fun VirtualGamepad(
     onEditDone: () -> Unit = {},
 ) {
     val wiiU = platform == Platform.WIIU
+    val n64 = platform == Platform.N64
     val screen = LocalConfiguration.current
     val unit = 56.dp * (fittingPadSize(platform, sizePercent, screen.screenWidthDp, screen.screenHeightDp, portrait) / 100f)
     val style = padStyle(platform)
@@ -139,10 +140,10 @@ fun VirtualGamepad(
         if (has(EmuButton.R)) group("R", Modifier.align(Alignment.TopEnd)) {
             PadButton("R", EmuButton.R, unit * 1.65f, unit * 0.78f, RoundedCornerShape(topStart = 10.dp, topEnd = 20.dp, bottomStart = 16.dp, bottomEnd = 10.dp), skin, vibration, onButton)
         }
-        // ZL / ZR, sous L et R ; à côté quand les sticks de la Wii U prennent toute la hauteur
-        val beside = wiiU && !portrait
+        // ZL / ZR, sous L et R ; à côté quand les sticks de la Wii U ou de la N64 prennent toute la hauteur
+        val beside = (wiiU || n64) && !portrait
         if (has(EmuButton.ZL)) group("ZL", Modifier.align(Alignment.TopStart).then(if (beside) Modifier.padding(start = unit * 1.65f + 8.dp) else Modifier.padding(top = unit * 0.9f))) {
-            PadButton("ZL", EmuButton.ZL, unit * 1.3f, unit * 0.62f, RoundedCornerShape(12.dp), skin, vibration, onButton)
+            PadButton(if (n64) "Z" else "ZL", EmuButton.ZL, unit * 1.3f, unit * 0.62f, RoundedCornerShape(12.dp), skin, vibration, onButton)
         }
         if (has(EmuButton.ZR)) group("ZR", Modifier.align(Alignment.TopEnd).then(if (beside) Modifier.padding(end = unit * 1.65f + 8.dp) else Modifier.padding(top = unit * 0.9f))) {
             PadButton("ZR", EmuButton.ZR, unit * 1.3f, unit * 0.62f, RoundedCornerShape(12.dp), skin, vibration, onButton)
@@ -160,8 +161,8 @@ fun VirtualGamepad(
             }
         }
 
-        // Croix directionnelle (+ Circle Pad analogique sur 3DS)
-        if (platform == Platform.N3DS) {
+        // Croix directionnelle (+ Circle Pad analogique sur 3DS, stick sur N64)
+        if (platform == Platform.N3DS || n64) {
             val cpadSize = unit * 2.05f
             val miniDpad = unit * 0.62f
             group("cpad", Modifier.align(Alignment.BottomStart).padding(bottom = clusterLift)) {
@@ -176,6 +177,11 @@ fun VirtualGamepad(
             }
         }
 
+        // Boutons C, au-dessus de A et B comme sur la manette de la N64
+        if (n64) group("cbuttons", Modifier.align(Alignment.BottomEnd).padding(bottom = clusterLift + action * 1.55f + 10.dp)) {
+            CButtons(unit * N64_C_BUTTON, skin, vibration, onButton)
+        }
+
         // Boutons d'action
         group("actions", Modifier.align(Alignment.BottomEnd).padding(bottom = clusterLift)) {
             if (EmuButton.X in platform.buttons) {
@@ -187,6 +193,13 @@ fun VirtualGamepad(
                         PadButton("A", EmuButton.A, action, action, CircleShape, skin, vibration, onButton)
                     }
                     PadButton("B", EmuButton.B, action, action, CircleShape, skin, vibration, onButton)
+                }
+            } else if (n64) {
+                // B plus haut que A, l'inverse des portables
+                Row(verticalAlignment = Alignment.Bottom) {
+                    PadButton("B", EmuButton.B, action, action, CircleShape, skin, vibration, onButton, Modifier.padding(bottom = action * 0.55f), n64Accent(EmuButton.B, skin))
+                    Spacer(Modifier.width(action * 0.3f))
+                    PadButton("A", EmuButton.A, action, action, CircleShape, skin, vibration, onButton, accent = n64Accent(EmuButton.A, skin))
                 }
             } else {
                 Row(verticalAlignment = Alignment.Bottom) {
@@ -227,7 +240,7 @@ fun VirtualGamepad(
 
         // Select / Start / avance rapide
         if (!wiiU) Row(Modifier.align(Alignment.BottomCenter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box { group("select", Modifier) { PadButton("SELECT", EmuButton.SELECT, unit * 1.4f, unit * 0.52f, RoundedCornerShape(50), skin, vibration, onButton) } }
+            if (has(EmuButton.SELECT)) Box { group("select", Modifier) { PadButton("SELECT", EmuButton.SELECT, unit * 1.4f, unit * 0.52f, RoundedCornerShape(50), skin, vibration, onButton) } }
             Box { group("ff", Modifier) { ToggleChip(if (fastForward) "▶▶ ON" else "▶▶", unit * 1.25f, unit * 0.52f, fastForward, skin, onFastForward) } }
             Box { group("start", Modifier) { PadButton("START", EmuButton.START, unit * 1.4f, unit * 0.52f, RoundedCornerShape(50), skin, vibration, onButton) } }
         }
@@ -310,6 +323,33 @@ private fun DpadCluster(
         }
     }
 }
+
+/** Les quatre boutons C, en losange. */
+@Composable
+private fun CButtons(size: Dp, skin: PadSkin, vibration: Boolean, onButton: (EmuButton, Boolean) -> Unit) {
+    val button: @Composable (String, EmuButton) -> Unit = { label, b ->
+        PadButton(label, b, size, size, CircleShape, skin, vibration, onButton, accent = n64Accent(b, skin))
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        button("▲", EmuButton.C_UP)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            button("◀", EmuButton.C_LEFT)
+            Box(Modifier.size(size), contentAlignment = Alignment.Center) { Text("C", color = skinPalette(skin).glyph, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+            button("▶", EmuButton.C_RIGHT)
+        }
+        button("▼", EmuButton.C_DOWN)
+    }
+}
+
+/** Couleurs de la vraie manette de la N64 : A bleu, B vert, boutons C jaunes. Rien pour les habillages sans couleurs. */
+private fun n64Accent(button: EmuButton, skin: PadSkin): Color? = actionAccent(
+    when (button) {
+        EmuButton.A -> EmuButton.X
+        EmuButton.B -> EmuButton.Y
+        else -> EmuButton.B
+    },
+    skin,
+)
 
 private data class SkinPalette(
     val faceTop: Color,
@@ -458,11 +498,20 @@ private fun padStyle(platform: Platform) = when (platform) {
     Platform.GBC -> PadStyle(dpadScale = 1.1f, actionScale = 1.3f)
     Platform.GBA -> PadStyle(dpadScale = 1.0f, actionScale = 1.15f)
     Platform.NDS, Platform.N3DS, Platform.RPGM -> PadStyle(dpadScale = 0.9f, actionScale = 0.9f)
+    Platform.N64 -> PadStyle(dpadScale = 0.62f, actionScale = 1.05f)
     Platform.WIIU -> PadStyle(dpadScale = 0.76f, actionScale = WII_U_CLUSTER / 3f)
 }
 
+/** N64 : taille d'un bouton C. */
+private const val N64_C_BUTTON = 0.68f
+
 /** Taille de la manette, réduite si besoin : avec deux sticks, la croix et quatre boutons, elle se toucherait sur un petit téléphone. */
 fun fittingPadSize(platform: Platform, sizePercent: Int, widthDp: Int, heightDp: Int, portrait: Boolean): Int {
+    if (platform == Platform.N64) {
+        // Couché, le stick et la croix montent jusque sous L et Z
+        val fit = if (portrait) (widthDp - 48) / 4.2f else (heightDp - 62) / 5.3f
+        return minOf(sizePercent, (fit / 56f * 100).toInt())
+    }
     if (platform != Platform.WIIU) return sizePercent
     val unit = if (portrait) (widthDp - 60) / 4.9f else (heightDp - 58) / 5.5f
     return minOf(sizePercent, (unit / 56f * 100).toInt())
@@ -471,8 +520,12 @@ fun fittingPadSize(platform: Platform, sizePercent: Int, widthDp: Int, heightDp:
 fun virtualPadBottomHeight(platform: Platform, sizePercent: Int): Dp {
     val unit = 56.dp * (sizePercent / 100f)
     val style = padStyle(platform)
-    val actions = if (EmuButton.X in platform.buttons) unit * style.actionScale * 3f else unit * style.actionScale * 1.55f
-    val left = if (platform == Platform.N3DS) unit * 2.05f + 10.dp + unit * 0.62f * 3f else unit * style.dpadScale * 3f
+    val actions = when {
+        EmuButton.X in platform.buttons -> unit * style.actionScale * 3f
+        platform == Platform.N64 -> unit * (style.actionScale * 1.55f + N64_C_BUTTON * 3f) + 10.dp
+        else -> unit * style.actionScale * 1.55f
+    }
+    val left = if (platform == Platform.N3DS || platform == Platform.N64) unit * 2.05f + 10.dp + unit * 0.62f * 3f else unit * style.dpadScale * 3f
     val cluster = maxOf(left, actions) + if (platform == Platform.WIIU) unit * WII_U_STICK + 10.dp else 0.dp
     return cluster + unit * 0.55f + 12.dp + 16.dp * 2
 }
@@ -497,11 +550,11 @@ private fun PadButton(
     vibration: Boolean,
     onButton: (EmuButton, Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    accent: Color? = actionAccent(button, skin),
 ) {
     var pressed by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val palette = skinPalette(skin)
-    val accent = actionAccent(button, skin)
 
     val topCol = when {
         pressed && skin == PadSkin.CLASSIC_RETRO && accent != null -> accent.copy(alpha = 0.95f)

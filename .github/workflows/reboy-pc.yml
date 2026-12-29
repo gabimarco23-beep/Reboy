@@ -28,7 +28,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
-            xvfb libgl1-mesa-dri libegl1 gcc-arm-none-eabi imagemagick xdotool
+            xvfb libgl1-mesa-dri libegl1 gcc-arm-none-eabi clang lld llvm imagemagick xdotool
       - name: Tests
         run: cargo test --release
       # Dépend d'un site extérieur : son échec se voit mais ne bloque rien
@@ -156,4 +156,4 @@ jobs:
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "ReBoy pour PC (${GITHUB_REF_NAME})" \
-            --notes "Émulateur GBA, GBC, NDS, 3DS, RPG Maker et Wii U pour Windows, compilé depuis ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::7}). Télécharge ReBoyPC-Installer.exe et lance-le. Si Windows affiche « Windows a protégé votre ordinateur », clique sur Informations complémentaires puis Exécuter quand même."
+            --notes "Émulateur GBA, GBC, NDS, 3DS, N64, RPG Maker et Wii U pour Windows, compilé depuis ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::7}). Télécharge ReBoyPC-Installer.exe et lance-le. Si Windows affiche « Windows a protégé votre ordinateur », clique sur Informations complémentaires puis Exécuter quand même."

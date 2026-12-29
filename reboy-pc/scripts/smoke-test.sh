@@ -26,7 +26,7 @@ expect() { # nom, x, y (de 0 à 100 %), canal qui doit dominer
 # Couleurs brutes : la correction d'écran GBA / GBC changerait les teintes attendues
 settings() {
   mkdir -p "$REBOY_HOME"
-  echo "{\"consoles\":{\"gba\":{\"color_correction\":false},\"gbc\":{\"color_correction\":false},\"nds\":{\"resolution\":$1},\"3ds\":{\"resolution\":$1}}}" >"$REBOY_HOME/settings.json"
+  echo "{\"consoles\":{\"gba\":{\"color_correction\":false},\"gbc\":{\"color_correction\":false},\"nds\":{\"resolution\":$1},\"3ds\":{\"resolution\":$1},\"n64\":{\"resolution\":$1}}}" >"$REBOY_HOME/settings.json"
 }
 
 settings 1
@@ -69,6 +69,14 @@ settings 4
 # Deuxième lancement : la sauvegarde du premier est relue (deux carrés blancs)
 shot gba-2 "Test GBA.gba"
 convert "$out/gba-2.png" -crop 1x1+25+13 -format '%[fx:mean>0.9]' info: | grep -qx 1
+# N64 : fond rouge et stick au centre, à la définition choisie ; le deuxième lancement relit la sauvegarde (carré blanc)
+for n in 1 4; do
+  settings "$n"
+  shot "n64-${n}x" "Test N64.z64"
+  expect "n64-${n}x" 50 25 r
+  test "$(identify -format '%wx%h' "$out/n64-${n}x.png")" = "$((320 * n))x$((240 * n))"
+  convert "$out/n64-${n}x.png" -format "%[fx:p{w*18/320,h*18/240}.b>0.8]" info: | grep -qx "$((n == 4))"
+done
 # RPG Maker : fond rouge, touches et texte lus, sauvegarde relue (carré blanc) ; le dossier du jeu ne change pas
 (cd "$tmp/roms/Test RPG" && find . -type f -exec sha256sum {} + | sort) >"$tmp/rpg-avant"
 shot rpgm "Test RPG/Game.ini"
@@ -95,10 +103,12 @@ for n in 1 4; do
   mkdir -p "$out/suite-$n"
   xvfb-run -a -s "-screen 0 1280x800x24" timeout 300 "$reboy" --tour "$out/suite-$n" 60 \
     "$tmp/roms/Test NDS.nds" "$tmp/roms/Test GBA.gba" "$tmp/roms/Test NDS.nds" "$tmp/roms/Test NDS.nds" "$tmp/roms/Test GBC.gbc" "$tmp/roms/Test GBA.gba" "$tmp/roms/Test GBC.gbc" \
-    "$tmp/roms/Test 3DS.3dsx" "$tmp/roms/Test 3DS.3dsx" "$tmp/roms/Test NDS.nds" "$tmp/roms/Test 3DS.3dsx" 2>&1 | grep -v ALSA
+    "$tmp/roms/Test 3DS.3dsx" "$tmp/roms/Test 3DS.3dsx" "$tmp/roms/Test NDS.nds" "$tmp/roms/Test 3DS.3dsx" \
+    "$tmp/roms/Test N64.z64" "$tmp/roms/Test N64.z64" "$tmp/roms/Test GBA.gba" "$tmp/roms/Test N64.z64" 2>&1 | grep -v ALSA
   for i in 1 3 4 10; do expect "suite-$n/$i" 14 42 r; done
-  for i in 2 6; do expect "suite-$n/$i" 50 50 r; done
+  for i in 2 6 14; do expect "suite-$n/$i" 50 50 r; done
   test -s "$out/suite-$n/7.png"
+  for i in 12 13 15; do expect "suite-$n/$i" 50 25 r; done
   for i in 8 9 11; do expect "suite-$n/$i" 50 25 r; expect "suite-$n/$i" 50 75 g; done
 done
 # Wii U : télé rouge avec un carré blanc, GamePad vert. Le deuxième lancement vérifie aussi que le premier s'est bien fermé.

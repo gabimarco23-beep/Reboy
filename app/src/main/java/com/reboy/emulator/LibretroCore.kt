@@ -214,6 +214,18 @@ class LibretroCore(
                     add(Rule("jit_enable$", "enabled", "on"))
                 }
                 Platform.N3DS -> addAll(n3dsRules(settings, liveOnly = false))
+                Platform.N64 -> {
+                    val n = settings?.resolutionFactor ?: 1
+                    add(Rule("-rdp-plugin$", "gliden64"))
+                    add(Rule("-43screensize$", "${320 * n}x${240 * n}"))
+                    add(Rule("-aspect$", "4:3"))
+                    add(Rule("-cpucore$", "dynamic_recompiler"))
+                    // Les boutons C ont chacun leur numéro : voir n64Id
+                    add(Rule("-alt-map$", "True"))
+                    // Avec son propre fil, le moteur dessinerait hors du contexte OpenGL de ReBoy
+                    add(Rule("-ThreadedRenderer$", "False"))
+                    add(Rule("-pak1$", "memory"))
+                }
                 Platform.RPGM -> {
                     add(Rule("frame_?skip$", "disabled", "off", "0"))
                     add(Rule("rgss_version$", "inherit", "auto"))
@@ -237,7 +249,7 @@ class LibretroCore(
                 }
                 Platform.NDS -> add(Rule("language$", *c.ndsLanguage.coreValues))
                 Platform.N3DS -> addAll(n3dsRules(settings, liveOnly = true))
-                Platform.RPGM, Platform.WIIU -> Unit
+                Platform.N64, Platform.RPGM, Platform.WIIU -> Unit
             }
         }
         synchronized(LibretroBridge.lock) { applyOptions(rules) }
@@ -261,20 +273,20 @@ class LibretroCore(
     }
 
     override fun setButton(button: EmuButton, pressed: Boolean) {
-        val bit = 1 shl button.retroId
+        val bit = 1 shl ((if (platform == Platform.N64) button.n64Id else button.retroId) ?: return)
         buttonMask = if (pressed) buttonMask or bit else buttonMask and bit.inv()
         LibretroBridge.nativeSetButtons(buttonMask)
     }
 
     override fun setAnalog(x: Float, y: Float) {
-        if (platform != Platform.N3DS) return
+        if (platform != Platform.N3DS && platform != Platform.N64) return
         val ix = (x.coerceIn(-1f, 1f) * 32767f).toInt()
         val iy = (y.coerceIn(-1f, 1f) * 32767f).toInt()
         LibretroBridge.nativeSetAnalog(ix, iy)
     }
 
     override fun setRightStick(x: Float, y: Float) {
-        if (platform != Platform.N3DS) return
+        if (platform != Platform.N3DS && platform != Platform.N64) return
         LibretroBridge.nativeSetRightAnalog((x.coerceIn(-1f, 1f) * 32767f).toInt(), (y.coerceIn(-1f, 1f) * 32767f).toInt())
     }
 
@@ -398,7 +410,7 @@ class LibretroCore(
                         else -> "firmware.bin"
                     },
                 )
-                Platform.N3DS, Platform.RPGM, Platform.WIIU -> emptyList()
+                Platform.N3DS, Platform.N64, Platform.RPGM, Platform.WIIU -> emptyList()
             }
             names.forEach { bios.file.copyTo(File(dir, it), overwrite = true) }
         }
@@ -444,7 +456,7 @@ class LibretroCore(
 }
 
 /** Numéro du bouton dans la norme libretro (RETRO_DEVICE_ID_JOYPAD_*). */
-private val EmuButton.retroId: Int
+private val EmuButton.retroId: Int?
     get() = when (this) {
         EmuButton.B -> 0
         EmuButton.Y -> 1
@@ -462,4 +474,25 @@ private val EmuButton.retroId: Int
         EmuButton.ZR -> 13
         EmuButton.L3 -> 14
         EmuButton.R3 -> 15
+        EmuButton.C_UP, EmuButton.C_DOWN, EmuButton.C_LEFT, EmuButton.C_RIGHT -> null
+    }
+
+/** Où Mupen64Plus-Next lit chaque bouton de la N64 (option « alt-map »). Mêmes numéros que N64_CORE dans input.rs. */
+private val EmuButton.n64Id: Int?
+    get() = when (this) {
+        EmuButton.A -> 0
+        EmuButton.B -> 1
+        EmuButton.L -> 2
+        EmuButton.START -> 3
+        EmuButton.UP -> 4
+        EmuButton.DOWN -> 5
+        EmuButton.LEFT -> 6
+        EmuButton.RIGHT -> 7
+        EmuButton.C_DOWN -> 8
+        EmuButton.C_UP -> 9
+        EmuButton.C_LEFT -> 10
+        EmuButton.C_RIGHT -> 11
+        EmuButton.ZL -> 12
+        EmuButton.R -> 13
+        else -> null
     }

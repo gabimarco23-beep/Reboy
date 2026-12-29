@@ -38,7 +38,7 @@ fun KeyMappingList(platform: Platform, keyMap: Map<EmuButton, Int>, onChange: (E
     Column {
         platform.buttons.forEach { button ->
             ActionRow(
-                title = button.label(),
+                title = button.label(platform),
                 subtitle = InputHub.keyLabel(context, keyMap[button] ?: KeyEvent.KEYCODE_UNKNOWN),
                 onClick = { capturing = button },
             )
@@ -46,7 +46,7 @@ fun KeyMappingList(platform: Platform, keyMap: Map<EmuButton, Int>, onChange: (E
     }
     capturing?.let { button ->
         KeyCaptureDialog(
-            button = button,
+            name = button.label(platform),
             onKey = { onChange(button, it); capturing = null },
             onClear = { onChange(button, KeyEvent.KEYCODE_UNKNOWN); capturing = null },
             onDismiss = { capturing = null },
@@ -59,13 +59,13 @@ fun KeyMappingList(platform: Platform, keyMap: Map<EmuButton, Int>, onChange: (E
  * La boîte de dialogue a sa propre fenêtre : on lit donc les touches directement dans son contenu.
  */
 @Composable
-private fun KeyCaptureDialog(button: EmuButton, onKey: (Int) -> Unit, onClear: () -> Unit, onDismiss: () -> Unit) {
+private fun KeyCaptureDialog(name: String, onKey: (Int) -> Unit, onClear: () -> Unit, onDismiss: () -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = ReBoyColors.Surface,
-        title = { Text(stringResource(R.string.map_button_title, button.label())) },
+        title = { Text(stringResource(R.string.map_button_title, name)) },
         text = {
             Box(
                 Modifier

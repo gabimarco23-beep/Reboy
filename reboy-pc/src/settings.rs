@@ -149,7 +149,7 @@ pub struct ConsoleSettings {
     /// Couleurs proches de l'écran d'origine (GBA / GBC).
     pub color_correction: bool,
     pub frame_blending: bool,
-    /// NDS, 3DS et Wii U : la 3D est calculée en `n` fois la définition d'origine.
+    /// NDS, 3DS, N64 et Wii U : la 3D est calculée en `n` fois la définition d'origine.
     pub resolution: u32,
     pub layout: NdsLayout,
     /// NDS : écrans inversés. Wii U : GamePad de l'autre côté.
@@ -183,6 +183,8 @@ impl ConsoleSettings {
             Platform::N3ds => ConsoleSettings { resolution: 2, ..Default::default() },
             // Déjà en 720p : ni pixels à souligner, ni définition à multiplier sur un PC ordinaire
             Platform::WiiU => ConsoleSettings { filter: Filter::Smooth, resolution: 1, ..Default::default() },
+            // Une console de salon, faite pour l'image douce d'une télé
+            Platform::N64 => ConsoleSettings { filter: Filter::Smooth, ..Default::default() },
             _ => Default::default(),
         }
     }
@@ -351,6 +353,17 @@ impl Controls {
         c
     }
 
+    /// N64 : les flèches sont le stick, et I, J, K, L les quatre boutons C.
+    pub fn n64() -> Controls {
+        use Button::*;
+        let mut c = Controls::wii_u();
+        c.keys.retain(|b, _| Button::N64.contains(b));
+        // Le stick droit fait déjà les quatre boutons C, et RT reste l'avance rapide
+        c.pad.retain(|b, _| Button::N64.contains(b));
+        c.pad.extend([(CUp, "North"), (CLeft, "West")].map(|(b, n)| (b, n.to_string())));
+        c
+    }
+
     /// Réglages d'avant la 3DS : ses boutons reçoivent leur touche d'origine, si elle est encore libre.
     fn add_new_buttons(&mut self) {
         let origin = Controls::default();
@@ -418,6 +431,7 @@ pub struct Settings {
     pub controls: Controls,
     /// Touches de la Wii U, qui a bien plus de boutons.
     pub controls_wiiu: Controls,
+    pub controls_n64: Controls,
     pub consoles: BTreeMap<Platform, ConsoleSettings>,
     pub n3ds: N3dsSettings,
     /// Clé : chemin du jeu.
@@ -444,6 +458,7 @@ impl Default for Settings {
             receive_cast: false,
             controls: Controls::default(),
             controls_wiiu: Controls::wii_u(),
+            controls_n64: Controls::n64(),
             consoles: Platform::ALL.into_iter().map(|p| (p, ConsoleSettings::new(p))).collect(),
             n3ds: N3dsSettings::default(),
             games: BTreeMap::new(),
@@ -451,7 +466,50 @@ impl Default for Settings {
     }
 }
 
+/// Les jeux de touches : les autres consoles se partagent le même.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ControlSet {
+    #[default]
+    Shared,
+    N64,
+    WiiU,
+}
+
+impl ControlSet {
+    pub fn of(p: Platform) -> ControlSet {
+        match p {
+            Platform::N64 => ControlSet::N64,
+            Platform::WiiU => ControlSet::WiiU,
+            _ => ControlSet::Shared,
+        }
+    }
+
+    pub fn origin(self) -> Controls {
+        match self {
+            ControlSet::Shared => Controls::default(),
+            ControlSet::N64 => Controls::n64(),
+            ControlSet::WiiU => Controls::wii_u(),
+        }
+    }
+}
+
 impl Settings {
+    pub fn controls_of(&self, set: ControlSet) -> &Controls {
+        match set {
+            ControlSet::Shared => &self.controls,
+            ControlSet::N64 => &self.controls_n64,
+            ControlSet::WiiU => &self.controls_wiiu,
+        }
+    }
+
+    pub fn controls_of_mut(&mut self, set: ControlSet) -> &mut Controls {
+        match set {
+            ControlSet::Shared => &mut self.controls,
+            ControlSet::N64 => &mut self.controls_n64,
+            ControlSet::WiiU => &mut self.controls_wiiu,
+        }
+    }
+
     /// Un fichier illisible est mis de côté (`.bad`) plutôt qu'écrasé.
     pub fn load(root: &Path) -> Settings {
         let path = root.join("settings.json");
@@ -568,5 +626,6 @@ mod tests {
         assert_eq!(r.volume, 100);
         assert_eq!(r.controls.keys.len(), 18);
         assert_eq!(r.controls_wiiu.keys.len(), Button::WII_U.len());
+        assert_eq!(r.controls_n64.keys.len(), Button::N64.len());
     }
 }

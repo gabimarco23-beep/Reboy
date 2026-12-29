@@ -70,7 +70,7 @@ class SaveSyncEngine(private val root: () -> File, private val known: MutableMap
         val answer = channel.ask(JSONObject().put("op", "list"))
         val list = answer.head.getJSONArray("files")
         val pc = (0 until list.length()).map(list::getJSONObject).filter { valid(it.getString("path")) }.associateBy { it.getString("path") }
-        val phone = local(rpgMaker = answer.head.optBoolean("rpgm"))
+        val phone = local(rpgMaker = answer.head.optBoolean("rpgm"), n64 = answer.head.optBoolean("n64"))
         val fromPc = mutableListOf<String>()
         val toPc = mutableListOf<String>()
         val conflicts = mutableListOf<SaveConflict>()
@@ -97,7 +97,7 @@ class SaveSyncEngine(private val root: () -> File, private val known: MutableMap
      */
     fun resolve(channel: SyncChannel, conflict: SaveConflict, keepPhone: Boolean, date: String): Boolean =
         if (keepPhone) {
-            val here = local(rpgMaker = true)[conflict.path]
+            val here = local(rpgMaker = true, n64 = true)[conflict.path]
             here != null && here.hash == conflict.phoneHash && push(channel, conflict.path, here, conflict.pcHash, date)
         } else {
             pull(channel, conflict.path, conflict.pcHash, conflict.phoneHash, date)
@@ -175,8 +175,8 @@ class SaveSyncEngine(private val root: () -> File, private val known: MutableMap
         }
     }
 
-    /** [rpgMaker] : seulement si le PC sait recevoir ces jeux (ReBoy PC 0.5.0). */
-    private fun local(rpgMaker: Boolean): Map<String, Local> {
+    /** [rpgMaker] et [n64] : seulement si le PC sait recevoir ces jeux. */
+    private fun local(rpgMaker: Boolean, n64: Boolean): Map<String, Local> {
         val out = HashMap<String, Local>()
         /** Relit seulement ce qui a changé depuis la dernière fois, d'après [stamp]. */
         fun add(path: String, file: File, stamp: Any, date: Long, read: () -> ByteArray) {
@@ -184,6 +184,7 @@ class SaveSyncEngine(private val root: () -> File, private val known: MutableMap
             out[path] = cached ?: read().let { Local(file, sha256(it).hex(), date, blank(it), read) }.also { hashes[path] = stamp to it }
         }
         for (console in CONSOLES) {
+            if (console == N64 && !n64) continue
             for (f in File(root(), "saves/$console").listFiles().orEmpty()) {
                 val path = "$console/${f.name}"
                 val size = f.length()
@@ -206,7 +207,8 @@ class SaveSyncEngine(private val root: () -> File, private val known: MutableMap
     }
 
     companion object {
-        val CONSOLES = listOf("gba", "gbc", "nds")
+        private const val N64 = "n64"
+        val CONSOLES = listOf("gba", "gbc", "nds", N64)
 
         /** Un jeu RPG Maker est un dossier, partagé comme un seul fichier « rpgm/Jeu - Profil.sav » : voir [RpgSaves]. */
         const val RPGM = "rpgm"

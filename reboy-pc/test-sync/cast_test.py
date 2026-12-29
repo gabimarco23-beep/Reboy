@@ -47,7 +47,8 @@ def receive():
             kind, n = struct.unpack("<BI", exact(s, 5))
             d = exact(s, n)
             if kind == 0x81:
-                got["buttons"].append(struct.unpack("<H", d)[0])
+                got["buttons"].append(int.from_bytes(d, "little"))
+                got["size"] = n
             got["pong"] += kind == 0x84
             got["key"] += kind == 0x82
             got["color"] |= kind == 0x85
@@ -104,6 +105,16 @@ time.sleep(0.4)
 subprocess.run(["xdotool", "keyup", "x"], check=True)
 time.sleep(0.4)
 ok(f"le clavier du PC joue sur le téléphone {got['buttons']}", got["buttons"][-2:] == [1 << 4, 0])
+ok("en deux octets, comme les anciens téléphones l'attendent", got["size"] == 2)
+session(7, 320, 240, b"N64")
+video(1, struct.pack("<H", 0x07E0) * 320 * 240)
+time.sleep(0.6)
+for key, bit in ("i", 16), ("l", 19), ("Up", 20), ("Right", 23), ("e", 12):
+    subprocess.run(["xdotool", "keydown", key], check=True)
+    time.sleep(0.3)
+    subprocess.run(["xdotool", "keyup", key], check=True)
+    time.sleep(0.3)
+    ok(f"N64, touche {key} du PC {got['buttons'][-2:]}", got["buttons"][-2:] == [1 << bit, 0] and got["size"] == 4)
 video(2, b"abc")
 time.sleep(0.4)
 ok("une image abîmée est redemandée", got["key"] == 1)

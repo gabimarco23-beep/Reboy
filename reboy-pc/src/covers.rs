@@ -146,6 +146,7 @@ fn systems(game: &Game) -> &'static [&'static str] {
         Platform::N3ds => &["Nintendo - Nintendo 3DS"],
         Platform::Rpgm => &[],
         Platform::WiiU => &["Nintendo - Wii U"],
+        Platform::N64 => &["Nintendo - Nintendo 64"],
         Platform::Gbc if gb => &["Nintendo - Game Boy", "Nintendo - Game Boy Color"],
         Platform::Gbc => &["Nintendo - Game Boy Color", "Nintendo - Game Boy"],
     }

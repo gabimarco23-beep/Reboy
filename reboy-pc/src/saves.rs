@@ -149,6 +149,9 @@ impl SavePaths {
         if data.ends_with(b"|-DESMUME SAVE-|") && data.len() > DESMUME_FOOTER {
             data.truncate(data.len() - DESMUME_FOOTER);
         }
+        if self.platform == Platform::N64 && data.len() != N64_SAVE && data.len() > N64_EEPROM {
+            return Err("pour la N64, prends le fichier .srm de RetroArch, le .sav de ReBoy ou un fichier .eep".into());
+        }
         if data.len() < 512 || data.len() > 16 << 20 {
             return Err("ce fichier n'est pas une sauvegarde de cartouche".into());
         }
@@ -188,6 +191,10 @@ fn newest_save(dir: &Path) -> Option<SystemTime> {
 
 /// Ce que DeSmuME ajoute à la fin de ses `.dsv`.
 const DESMUME_FOOTER: usize = 122;
+
+/// N64 : son moteur range toutes les puces de sauvegarde dans un fichier, l'EEPROM d'abord (celle d'un `.eep`).
+const N64_SAVE: usize = 296_960;
+const N64_EEPROM: usize = 2048;
 
 /// Noms de profils présents dans les sauvegardes, dont celles venues du téléphone.
 pub fn known_profiles(root: &Path) -> Vec<String> {

@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import androidx.annotation.StringRes
 import com.reboy.R
 import com.reboy.core.EmuButton
+import com.reboy.core.Platform
 import com.reboy.data.BackgroundStyle
 import com.reboy.data.BiosMode
 import com.reboy.data.Fluidity
@@ -144,13 +145,18 @@ import com.reboy.data.VideoFilter
     BackgroundStyle.NONE -> R.string.bg_none
 }
 
-fun EmuButton.label(): String = when (this) {
+fun EmuButton.label(platform: Platform): String = when (this) {
     EmuButton.UP -> "↑"
     EmuButton.DOWN -> "↓"
     EmuButton.LEFT -> "←"
     EmuButton.RIGHT -> "→"
     EmuButton.START -> "Start"
     EmuButton.SELECT -> "Select"
+    EmuButton.ZL -> if (platform == Platform.N64) "Z" else name
+    EmuButton.C_UP -> "C ↑"
+    EmuButton.C_DOWN -> "C ↓"
+    EmuButton.C_LEFT -> "C ←"
+    EmuButton.C_RIGHT -> "C →"
     else -> name
 }
 

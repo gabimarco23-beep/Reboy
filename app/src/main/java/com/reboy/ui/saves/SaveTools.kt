@@ -39,13 +39,14 @@ fun SaveManager.ImportResult.message(): Int = when (this) {
     SaveManager.ImportResult.EMPTY -> R.string.save_import_empty
     SaveManager.ImportResult.TOO_BIG -> R.string.save_import_too_big
     SaveManager.ImportResult.NOT_A_SAVE -> R.string.save_import_state
+    SaveManager.ImportResult.NOT_N64 -> R.string.save_import_n64
     SaveManager.ImportResult.FAILED -> R.string.save_import_failed
 }
 
 /** Importe [source] comme sauvegarde de [game] et affiche le résultat. */
 suspend fun importSave(context: Context, saves: SaveManager, game: Game, profile: Profile, source: Uri) {
     val result = saves.import(game, profile, source)
-    val long = result == SaveManager.ImportResult.NOT_A_SAVE
+    val long = result == SaveManager.ImportResult.NOT_A_SAVE || result == SaveManager.ImportResult.NOT_N64
     Toast.makeText(context, result.message(), if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
 }
 

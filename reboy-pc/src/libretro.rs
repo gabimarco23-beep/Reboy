@@ -222,6 +222,10 @@ pub fn set_gl(info: GlInfo) {
     *lock(&GL) = Some(info);
 }
 
+pub fn gl_loader() -> Option<GlLoader> {
+    lock(&GL).as_ref().map(|g| g.loader.clone())
+}
+
 pub fn frame() -> MutexGuard<'static, Frame> {
     lock(&FRAME)
 }
@@ -438,7 +442,8 @@ unsafe extern "C" fn cb_framebuffer() -> usize {
 
 unsafe extern "C" fn cb_proc_address(name: *const c_char) -> ProcAddress {
     let loader = lock(&GL).as_ref()?.loader.clone();
-    let p = crate::bench::watch(CStr::from_ptr(name), loader(CStr::from_ptr(name)));
+    let name = CStr::from_ptr(name);
+    let p = crate::shaders::hook(name, crate::bench::watch(name, loader(name)));
     std::mem::transmute::<*const c_void, ProcAddress>(p)
 }
 

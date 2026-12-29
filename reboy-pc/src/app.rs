@@ -813,6 +813,7 @@ impl App {
             changed |= w::slider(ui, "Profondeur du relief", &mut s.depth, 0..=100, " %");
         }
         changed |= w::toggle(ui, "Calcul précis des ombres et couleurs (plus lent)", &mut s.accurate_mul);
+        changed |= w::toggle(ui, "Préparer les effets en arrière-plan (moins de saccades)", &mut s.background_shaders);
         changed |= w::toggle(ui, "Textures personnalisées", &mut s.custom_textures);
         ui.add_space(8.0);
         for (label, value, list) in [("Langue de la console", &mut s.language, &N3DS_LANGUAGES), ("Région", &mut s.region, &N3DS_REGIONS)] {

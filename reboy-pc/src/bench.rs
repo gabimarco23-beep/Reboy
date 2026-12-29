@@ -67,14 +67,23 @@ struct Bench {
     /// Rafraîchissements sans nouvelle image, et avec plusieurs.
     none: u32,
     many: u32,
+    /// Images où des dessins attendaient leur shader, et ces dessins.
+    partial: u32,
+    skipped: u32,
     part: u64,
     commanded: Option<u64>,
 }
 
-static BENCH: Mutex<Bench> = Mutex::new(Bench { last: None, between: Vec::new(), core: Vec::new(), none: 0, many: 0, part: 0, commanded: None });
+static BENCH: Mutex<Bench> = Mutex::new(Bench { last: None, between: Vec::new(), core: Vec::new(), none: 0, many: 0, partial: 0, skipped: 0, part: 0, commanded: None });
 
 pub fn on() -> bool {
     SCRIPT.is_some()
+}
+
+/// Imite une carte graphique lente : `REBOY_SHADER_MS=<durée>` de plus par shader, pendant une mesure.
+pub fn shader_delay() -> Duration {
+    static MS: LazyLock<u64> = LazyLock::new(|| std::env::var("REBOY_SHADER_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+    Duration::from_millis(if on() { *MS } else { 0 })
 }
 
 /// Touches enfoncées à cette image : un instant toutes les secondes pour un appui répété.
@@ -167,6 +176,7 @@ pub fn record(core: Duration, frames: u64, steps: u32) {
     if !on() {
         return;
     }
+    let (skipped, pending) = crate::shaders::report();
     let (shaders, shader_ms) = (SHADERS.swap(0, Relaxed), SHADER_NS.swap(0, Relaxed) as f32 / 1e6);
     let mut b = BENCH.lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
@@ -176,8 +186,10 @@ pub fn record(core: Duration, frames: u64, steps: u32) {
         b.core.push(core);
         b.none += (steps == 0) as u32;
         b.many += (steps > 1) as u32;
+        b.skipped += skipped;
+        b.partial += (skipped > 0) as u32;
         if between > 40.0 {
-            eprintln!("[arrêt] image {frames} : {between:.0} ms, dont moteur {core:.0} ms, dont {shaders} shaders {shader_ms:.0} ms");
+            eprintln!("[arrêt] image {frames} : {between:.0} ms, dont moteur {core:.0} ms, dont {shaders} shaders {shader_ms:.0} ms ; {pending} shaders en arrière-plan");
         }
     }
     if frames / PART > b.part {
@@ -185,8 +197,8 @@ pub fn record(core: Duration, frames: u64, steps: u32) {
         let seconds = b.between.iter().sum::<f32>() / 1000.0;
         let slow = |ms: f32| b.between.iter().filter(|t| **t > ms).count();
         eprintln!(
-            "[mesure] images {}-{} : {:.1} img/s de jeu ; entre deux images (ms) {} ; moteur (ms) {} ; plus de 25 ms : {}, plus de 50 ms : {}, plus de 100 ms : {} ; sans nouvelle image : {}, plusieurs à la fois : {}",
-            (b.part - 1) * PART, b.part * PART, PART as f32 / seconds, spread(&b.between), spread(&b.core), slow(25.0), slow(50.0), slow(100.0), b.none, b.many,
+            "[mesure] images {}-{} : {:.1} img/s de jeu ; entre deux images (ms) {} ; moteur (ms) {} ; plus de 25 ms : {}, plus de 50 ms : {}, plus de 100 ms : {} ; sans nouvelle image : {}, plusieurs à la fois : {} ; images incomplètes : {} ({} dessins)",
+            (b.part - 1) * PART, b.part * PART, PART as f32 / seconds, spread(&b.between), spread(&b.core), slow(25.0), slow(50.0), slow(100.0), b.none, b.many, b.partial, b.skipped,
         );
         *b = Bench { last: b.last, part: b.part, commanded: b.commanded, ..Default::default() };
     }

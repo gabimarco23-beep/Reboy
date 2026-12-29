@@ -12,6 +12,7 @@ use crate::readahead::ReadAhead;
 use crate::rpgm;
 use crate::saves::{self, SavePaths};
 use crate::settings::{ConsoleSettings, Settings, WiiUScreen};
+use crate::shaders;
 use crate::stretch::Stretch;
 use crate::video::{self, Part, Renderer};
 use eframe::glow;
@@ -59,6 +60,8 @@ pub struct Session {
     screen: Option<WiiUScreen>,
     /// Les jeux 3DS lisent leur fichier pendant la partie ; les autres sont chargés en entier au début.
     _ahead: Option<ReadAhead>,
+    background_shaders: bool,
+    shader_cache: PathBuf,
 }
 
 /// Combien d'images calculer à chaque rafraîchissement de l'écran.
@@ -323,6 +326,8 @@ impl Session {
             saved_ram,
             ram_checked: Instant::now(),
             clock: Clock::new(),
+            background_shaders: settings.n3ds.background_shaders,
+            shader_cache: root.join("cache").join("shaders-3ds"),
             _ahead: n3ds.then(|| ReadAhead::start(&game.path)),
             screen: None,
         })
@@ -398,6 +403,10 @@ impl Session {
                 }
             }
             if !self.core.ready() {
+                if let Some(loader) = libretro::gl_loader() {
+                    let wanted = n3ds && n3ds_on_gpu() && self.background_shaders;
+                    shaders::begin(gl, &loader, &self.shader_cache, wanted);
+                }
                 self.core.context_reset();
                 video::restore_gl(gl);
                 // Azahar n'ouvre le jeu qu'ici : un message veut dire qu'il n'a pas pu
@@ -429,6 +438,7 @@ impl Session {
         // Azahar dessine aussi pendant une sauvegarde rapide : il lui faut l'état OpenGL qu'il a laissé à l'image d'avant
         let steps = if n3ds && !self.commands.is_empty() { steps.max(1) } else { steps };
         let started = Instant::now();
+        shaders::frame();
         for i in 0..steps {
             libretro::skip_video(i + 1 < steps);
             self.core.run();
@@ -517,6 +527,7 @@ impl Session {
         self.flush();
         let notices = std::mem::take(&mut self.notices);
         drop(self);
+        shaders::end();
         r.drop_target(gl);
         unsafe { gl.bind_framebuffer(glow::FRAMEBUFFER, window) };
         video::restore_gl(gl);

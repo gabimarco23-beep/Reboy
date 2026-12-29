@@ -11,6 +11,7 @@
 mod app;
 mod audio;
 mod background;
+mod bench;
 #[cfg(windows)]
 mod bluetooth;
 mod cast;

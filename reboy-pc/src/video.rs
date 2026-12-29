@@ -5,7 +5,7 @@ use crate::platform::Platform;
 use crate::settings::{ConsoleSettings, Filter, NdsLayout, Scale};
 use eframe::egui::{pos2, vec2, Rect, Vec2};
 use eframe::glow::{self, HasContext};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 /// Un écran de la console : zone de l'image (de 0 à 1) et zone dans la fenêtre (points egui).
 #[derive(Clone, Copy, Debug)]
@@ -121,6 +121,14 @@ struct Target {
     size: (u32, u32),
 }
 
+/// Image en route de la carte graphique vers la mémoire.
+struct Asked {
+    buffer: glow::Buffer,
+    done: glow::Fence,
+    /// Zone et taille demandées.
+    of: ([i32; 4], (u32, u32)),
+}
+
 pub struct Renderer {
     header: &'static str,
     programs: HashMap<u8, Option<Program>>,
@@ -131,6 +139,8 @@ pub struct Renderer {
     flip: bool,
     /// Copie réduite de l'image, pour le téléphone.
     small: Option<(glow::Framebuffer, glow::Texture, (u32, u32))>,
+    /// Images demandées à la carte graphique et pas encore reçues, de la plus ancienne à la plus récente.
+    asked: VecDeque<Asked>,
 }
 
 impl Renderer {
@@ -146,6 +156,7 @@ impl Renderer {
                 target: None,
                 flip: false,
                 small: None,
+                asked: VecDeque::new(),
             })
         }
     }
@@ -194,6 +205,7 @@ impl Renderer {
     }
 
     pub fn drop_target(&mut self, gl: &glow::Context) {
+        self.forget_asked(gl);
         if let Some(t) = self.target.take() {
             unsafe {
                 gl.delete_framebuffer(t.fbo);
@@ -335,7 +347,7 @@ impl Renderer {
             (false, true) => (0, fh),
             (false, false) => (fh / 2, fh),
         };
-        self.copy(gl, Some(fbo), [left as i32, y0, (left + width).min(fw as u32) as i32, y1], size)
+        self.copy(gl, Some(fbo), [left as i32, y0, (left + width).min(fw as u32) as i32, y1], size, true)
     }
 
     /// L'écran du GamePad seul, pour le téléphone : l'image du jeu à partir de la hauteur `from` (de 0 à 1).
@@ -344,7 +356,7 @@ impl Renderer {
         let (fbo, w, h) = (t.fbo, f.width.min(t.size.0) as i32, f.height.min(t.size.1) as i32);
         let y = (h as f32 * from) as i32;
         let zone = if self.flip { [0, h - y, w, 0] } else { [0, y, w, h] };
-        self.copy(gl, Some(fbo), zone, size)
+        self.copy(gl, Some(fbo), zone, size, true)
     }
 
     /// Ce que montre la fenêtre, pour le téléphone. À appeler une fois tout le reste dessiné.
@@ -353,11 +365,13 @@ impl Renderer {
             return None;
         }
         let window = unsafe { gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING) };
-        self.copy(gl, window, [0, screen[1] as i32, screen[0] as i32, 0], shrunk(screen[0], screen[1]))
+        self.copy(gl, window, [0, screen[1] as i32, screen[0] as i32, 0], shrunk(screen[0], screen[1]), false)
     }
 
     /// Relit la zone [x0, y0, x1, y1] d'une image de la carte graphique, mise à la taille `size`.
-    fn copy(&mut self, gl: &glow::Context, from: Option<glow::Framebuffer>, zone: [i32; 4], size: (u32, u32)) -> Option<(u32, u32, Vec<u8>)> {
+    /// `later` : sans attendre la carte graphique, qui ralentirait le jeu ; l'image reçue est alors celle d'avant,
+    /// ou rien si elle n'est pas prête.
+    fn copy(&mut self, gl: &glow::Context, from: Option<glow::Framebuffer>, zone: [i32; 4], size: (u32, u32), later: bool) -> Option<(u32, u32, Vec<u8>)> {
         let (w, h) = (size.0 as i32, size.1 as i32);
         unsafe {
             let old = gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING);
@@ -381,10 +395,62 @@ impl Renderer {
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(small));
             gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
             gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+            if later {
+                let px = self.read_later(gl, zone, size);
+                gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+                gl.bind_framebuffer(glow::FRAMEBUFFER, old);
+                return px.map(|px| (size.0, size.1, px));
+            }
             let mut px = vec![0u8; (size.0 * size.1 * 4) as usize];
             gl.read_pixels(0, 0, w, h, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px)));
             gl.bind_framebuffer(glow::FRAMEBUFFER, old);
             Some((size.0, size.1, px))
+        }
+    }
+
+    /// Demande l'image active, et rend la plus ancienne déjà demandée si elle est arrivée.
+    unsafe fn read_later(&mut self, gl: &glow::Context, zone: [i32; 4], size: (u32, u32)) -> Option<Vec<u8>> {
+        let len = (size.0 * size.1 * 4) as i32;
+        // Autre écran ou autre définition : les images en route ne servent plus
+        if self.asked.back().is_some_and(|a| a.of != (zone, size)) {
+            self.forget_asked(gl);
+        }
+        // La carte graphique a trop de retard : on lui laisse finir ce qu'elle a
+        if self.asked.len() < 3 {
+            let buffer = gl.create_buffer().ok()?;
+            gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(buffer));
+            gl.buffer_data_size(glow::PIXEL_PACK_BUFFER, len, glow::STREAM_READ);
+            gl.read_pixels(0, 0, size.0 as i32, size.1 as i32, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::BufferOffset(0));
+            match gl.fence_sync(glow::SYNC_GPU_COMMANDS_COMPLETE, 0) {
+                Ok(done) => self.asked.push_back(Asked { buffer, done, of: (zone, size) }),
+                Err(_) => gl.delete_buffer(buffer),
+            }
+        }
+        let ready = |a: &Asked| matches!(gl.client_wait_sync(a.done, glow::SYNC_FLUSH_COMMANDS_BIT, 0), glow::ALREADY_SIGNALED | glow::CONDITION_SATISFIED);
+        let mut px = None;
+        // La plus récente de celles qui sont arrivées
+        while self.asked.front().is_some_and(ready) {
+            let a = self.asked.pop_front()?;
+            if !self.asked.front().is_some_and(ready) {
+                gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(a.buffer));
+                let data = gl.map_buffer_range(glow::PIXEL_PACK_BUFFER, 0, len, glow::MAP_READ_BIT);
+                if !data.is_null() {
+                    px = Some(std::slice::from_raw_parts(data, len as usize).to_vec());
+                    gl.unmap_buffer(glow::PIXEL_PACK_BUFFER);
+                }
+            }
+            gl.delete_sync(a.done);
+            gl.delete_buffer(a.buffer);
+        }
+        px
+    }
+
+    fn forget_asked(&mut self, gl: &glow::Context) {
+        for a in self.asked.drain(..) {
+            unsafe {
+                gl.delete_sync(a.done);
+                gl.delete_buffer(a.buffer);
+            }
         }
     }
 

@@ -2,6 +2,7 @@
 //! pendant le dessin, car certains moteurs utilisent la carte graphique.
 
 use crate::audio::Audio;
+use crate::bench;
 use crate::libretro::{self, rule, Core, LoadRequest, Rule};
 use crate::library::Game;
 use crate::n3ds;
@@ -403,6 +404,7 @@ impl Session {
         }
         // Azahar dessine aussi pendant une sauvegarde rapide : il lui faut l'état OpenGL qu'il a laissé à l'image d'avant
         let steps = if n3ds && !self.commands.is_empty() { steps.max(1) } else { steps };
+        let started = Instant::now();
         for i in 0..steps {
             libretro::skip_video(i + 1 < steps);
             self.core.run();
@@ -418,6 +420,7 @@ impl Session {
             }
         }
         libretro::skip_video(false);
+        bench::record(started.elapsed(), self.frames);
         let messages = libretro::take_messages();
         self.notices.extend(messages.into_iter().map(|m| if n3ds { n3ds::explain(m) } else { m }));
         for c in std::mem::take(&mut self.commands) {

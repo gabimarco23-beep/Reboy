@@ -3,6 +3,7 @@
 mod home;
 mod keys;
 
+use crate::bench;
 use crate::audio::Audio;
 use crate::cast::Cast;
 use crate::covers::Covers;
@@ -39,6 +40,8 @@ struct Shot {
     out: PathBuf,
     frames: u64,
     asked: bool,
+    /// Images intermédiaires déjà prises pendant une mesure (bench.rs).
+    part: u64,
     next: VecDeque<(PathBuf, PathBuf)>,
 }
 
@@ -232,7 +235,7 @@ impl App {
             Start::Game(p) => app.play_path(&p),
             Start::Shots { mut shots, frames } => {
                 if let Some((game, out)) = shots.pop_front() {
-                    app.shot = Some(Shot { out, frames, asked: false, next: shots });
+                    app.shot = Some(Shot { out, frames, asked: false, part: 0, next: shots });
                     app.play_path(&game);
                 }
             }
@@ -971,7 +974,8 @@ impl App {
             _ => (self.input.mask(ctx, &self.settings.controls, Some(platform)), vec![]),
         };
         libretro::set_sticks(sticks);
-        libretro::set_buttons(buttons);
+        let pressed = bench::on() && lock(&self.stage).session.as_ref().is_some_and(|s| bench::press(s.frames));
+        libretro::set_buttons(if pressed { buttons | Button::A.bit() } else { buttons });
         libretro::set_keys(keys);
         let touch = ctx.input(|i| i.pointer.primary_down().then(|| i.pointer.interact_pos()).flatten()).filter(|_| playing);
         // Écran du bas touché sur le téléphone, sinon à la souris
@@ -1004,6 +1008,10 @@ impl App {
                 self.error = Some(std::mem::take(&mut s.notices).join(" "));
             }
             if let Some(shot) = &mut self.shot {
+                if bench::on() && s.frames / bench::PART > shot.part {
+                    shot.part = s.frames / bench::PART;
+                    s.commands.push(Command::Screenshot(shot.out.with_extension(format!("{}.png", shot.part))));
+                }
                 if s.frames >= shot.frames && !shot.asked {
                     s.commands.push(Command::Screenshot(shot.out.clone()));
                     shot.asked = true;
@@ -1495,7 +1503,7 @@ impl eframe::App for App {
                 } else {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
-            } else if self.error.is_some() || (self.view != View::Game && self.pending.is_none()) || self.started.elapsed() > Duration::from_secs(120) {
+            } else if self.error.is_some() || (self.view != View::Game && self.pending.is_none()) || self.started.elapsed() > Duration::from_secs(if bench::on() { 900 } else { 120 }) {
                 eprintln!("Capture impossible : {}", self.error.as_deref().or(self.toasts.last().map(|t| t.0.as_str())).unwrap_or("délai dépassé"));
                 self.failed.store(true, Ordering::Relaxed);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);

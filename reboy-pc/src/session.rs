@@ -10,6 +10,7 @@ use crate::platform::Platform;
 use crate::rpgm;
 use crate::saves::{self, SavePaths};
 use crate::settings::{ConsoleSettings, Settings, WiiUScreen};
+use crate::stretch::Stretch;
 use crate::video::{self, Part, Renderer};
 use eframe::glow;
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
@@ -36,6 +37,7 @@ pub struct Session {
     pub engine: String,
     pub paused: bool,
     pub fast_forward: u32,
+    stretch: Stretch,
     pub commands: Vec<Command>,
     /// Messages à montrer au joueur.
     pub notices: Vec<String>,
@@ -286,6 +288,7 @@ impl Session {
             engine: core.name.clone(),
             paused: false,
             fast_forward: 1,
+            stretch: Stretch::default(),
             commands: vec![],
             notices,
             fatal: false,
@@ -323,7 +326,7 @@ impl Session {
         use glow::HasContext;
         let window = unsafe { gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING) };
         let on_phone = phone.filter(|h| h.full());
-        self.advance(gl, r, on_phone, console.resolution);
+        self.advance(gl, r, on_phone, console);
         unsafe { gl.bind_framebuffer(glow::FRAMEBUFFER, window) };
         let mut f = libretro::frame();
         r.upload(gl, &mut f);
@@ -349,14 +352,14 @@ impl Session {
         r.draw(gl, &f, parts, console.filter, screen);
     }
 
-    fn advance(&mut self, gl: &glow::Context, r: &mut Renderer, phone: Option<&Hub>, resolution: u32) {
+    fn advance(&mut self, gl: &glow::Context, r: &mut Renderer, phone: Option<&Hub>, console: &ConsoleSettings) {
         let n3ds = self.game.platform == Platform::N3ds;
         if let Some(hw) = self.core.hw() {
             // Avant chaque image : le moteur peut avoir demandé une image plus grande.
             let g = self.core.av().geometry;
             let size = if n3ds {
                 // Azahar annonce au plus 8000 × 4800, soit 150 Mo : la définition choisie suffit
-                let (n, (w, h)) = (resolution.clamp(1, 8), Platform::N3ds.frame_size());
+                let (n, (w, h)) = (console.resolution.clamp(1, 8), Platform::N3ds.frame_size());
                 (g.base_width.max(w * n), g.base_height.max(h * n))
             } else {
                 (g.max_width.max(g.base_width), g.max_height.max(g.base_height))
@@ -382,11 +385,12 @@ impl Session {
             }
             video::before_core(gl);
         }
+        let speed = if self.game.platform == Platform::WiiU { 1.0 } else { console.speed.clamp(50, 200) as f64 / 100.0 };
         let steps = if self.paused {
             self.clock.last = None;
             0
         } else {
-            let due = self.clock.steps(Instant::now(), self.core.av().timing.fps);
+            let due = self.clock.steps(Instant::now(), self.core.av().timing.fps * speed);
             // Cemu attend lui-même chaque image : rattraper un retard ne ferait que l'aggraver
             let due = if self.game.platform == Platform::WiiU { due.min(1) } else { due };
             due * self.fast_forward.max(1)
@@ -406,6 +410,7 @@ impl Session {
             let sound = self.core.take_audio();
             if self.fast_forward <= 1 {
                 let rate = self.core.av().timing.sample_rate;
+                let sound = if speed == 1.0 { sound } else { self.stretch.run(&sound, rate, speed) };
                 match phone {
                     Some(hub) => hub.play(&sound, rate),
                     None => self.audio.push(&sound, rate),

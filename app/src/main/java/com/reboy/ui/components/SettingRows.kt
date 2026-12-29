@@ -160,6 +160,7 @@ fun StepperRow(
     range: IntRange,
     step: Int = 1,
     format: (Int) -> String = { it.toString() },
+    subtitle: String? = null,
     onChange: (Int) -> Unit,
 ) {
     val inc = { onChange((value + step).coerceAtMost(range.last)) }
@@ -168,7 +169,7 @@ fun StepperRow(
     RowFrame(onClick = cycle, onLeft = dec, onRight = inc) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Titles(title, null, Modifier.weight(1f))
+                Titles(title, subtitle, Modifier.weight(1f))
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = ReBoyColors.Muted,
                     modifier = Modifier.clickable(onClick = dec),

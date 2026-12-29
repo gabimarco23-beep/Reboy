@@ -26,6 +26,7 @@ mod rpgsave;
 mod saves;
 mod session;
 mod settings;
+mod stretch;
 mod sync;
 mod ui;
 mod video;

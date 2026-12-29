@@ -272,6 +272,7 @@ private fun GameSession(
     LaunchedEffect(effective.console.fastForwardSpeed) {
         loop.fastForwardSpeed = effective.console.fastForwardSpeed
     }
+    LaunchedEffect(effective.gameSpeed) { loop.speed = effective.gameSpeed }
     // Mode Remote resté actif à la dernière partie : on se reconnecte tout seul au même PC
     LaunchedEffect(loaded) {
         if (!loaded || casting) return@LaunchedEffect

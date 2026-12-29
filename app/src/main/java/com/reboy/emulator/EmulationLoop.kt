@@ -18,6 +18,11 @@ class EmulationLoop(
     @Volatile var paused = true
     @Volatile var fastForward = false
     @Volatile var fastForwardSpeed = 3
+    /** Vitesse du jeu en %, son compris ; à part de l'avance rapide. */
+    @Volatile var speed = 100
+    /** Images calculées par seconde, vitesse du jeu comprise. */
+    val gameFps: Double get() = core.fps.coerceIn(20.0, 120.0) * speed / 100.0
+    private val stretch = TimeStretch()
     @Volatile var desiredWidth = frame.width
     @Volatile var desiredHeight = frame.height
 
@@ -79,7 +84,10 @@ class EmulationLoop(
                 core.runFrame(frame)
                 onFrame(frame.pixels, frame.width, frame.height)
             }
-            val samples = core.drainAudio()
+            val pace = speed
+            var samples = core.drainAudio()
+            if (pace == 100) stretch.clear()
+            else if (!ff && samples != null) samples = stretch.run(samples, pace / 100.0)
             if (!ff && samples != null) onAudio?.invoke(samples)
             if (!ff && samples != null && audio != null) audio.writePaced(samples)
 
@@ -90,7 +98,7 @@ class EmulationLoop(
             }
             // Horloge de secours : jamais plus vite que la console (et rattrapage limité si on est en retard).
             // La cadence est relue à chaque image : un jeu RPG Maker peut la changer en cours de partie.
-            next += (1_000_000_000.0 / core.fps.coerceIn(20.0, 120.0)).toLong()
+            next += (1_000_000_000.0 / gameFps).toLong()
             val wait = next - System.nanoTime()
             if (wait > 0) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt())
             else if (wait < -100_000_000L) next = System.nanoTime()

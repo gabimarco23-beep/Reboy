@@ -756,6 +756,10 @@ impl App {
         let c = self.settings.console_mut(p);
         let mut changed = w::choice(ui, "Filtre", &mut c.filter, &Filter::ALL.map(|f| (f, f.label().to_string())));
         changed |= w::choice(ui, "Taille de l'image", &mut c.scale, &Scale::ALL.map(|s| (s, s.label().to_string())));
+        if p != Platform::WiiU {
+            changed |= w::steps(ui, "Vitesse du jeu", &mut c.speed, 50..=200, 5, " %");
+            ui.label(RichText::new("100 % = vitesse normale. Le son suit, sans devenir aigu. Au-dessus, il faut un PC assez rapide.").small().color(MUTED));
+        }
         if p.dual_screen() {
             let sizes = [1, 2, 3, 4, 6, 8].map(|n| (n, if n == 1 { "Origine".to_string() } else { format!("{n}×") }));
             changed |= w::choice(ui, "Définition de la 3D", &mut c.resolution, &sizes);

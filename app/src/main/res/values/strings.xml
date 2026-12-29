@@ -47,6 +47,8 @@
     <string name="export_save">Exporter la sauvegarde</string>
     <string name="export_save_hint">Vers un fichier ou Google Drive</string>
     <string name="extensions_hint">Fichiers %1$s</string>
+    <string name="game_speed">Vitesse du jeu</string>
+    <string name="game_speed_hint" formatted="false">100 % = vitesse normale. Le son suit, sans devenir aigu. Au-dessus, il faut un appareil assez rapide.</string>
     <string name="fast_forward_speed">Vitesse de l\'avance rapide</string>
     <string name="filter">Filtre</string>
     <string name="filter_lcd">Écran LCD</string>

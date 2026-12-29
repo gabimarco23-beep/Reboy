@@ -154,6 +154,15 @@
     <string name="settings_language">Idioma</string>
     <string name="settings_start_interface">Interfaz al iniciar</string>
     <string name="show_fps">Mostrar FPS</string>
+    <string name="fluidity">Fluidez</string>
+    <string name="fluidity_hint">Añade imágenes entre las del juego para movimientos más suaves, sin acelerarlo. Gasta más batería.</string>
+    <string name="fluidity_off">Normal</string>
+    <string name="fluidity_30">30 FPS</string>
+    <string name="fluidity_60">60 FPS</string>
+    <string name="fluidity_90">90 FPS</string>
+    <string name="fluidity_120">120 FPS</string>
+    <string name="fluidity_screen_max">Tu pantalla llega hasta %1$d Hz.</string>
+    <string name="fluidity_counter">%1$d FPS (juego: %2$d)</string>
     <string name="slot_empty">Vacío</string>
     <string name="slot_n">Ranura %1$d</string>
     <string name="sort">Orden</string>
@@ -398,6 +407,7 @@ El botón de menú de arriba abre el menú del juego.</string>
     <string name="n3ds_analog_touch">Puntero táctil</string>
     <string name="n3ds_analog_deadzone">Zona muerta analógica</string>
     <string name="n3ds_motion">Giroscopio / acelerómetro</string>
+    <string name="n3ds_motion_no_gyro">Este teléfono no tiene giroscopio: solo se envía la inclinación al juego</string>
     <string name="n3ds_motion_sensitivity">Sensibilidad de movimiento</string>
     <string name="filter_anime4k">Anime4K</string>
     <string name="pad_skin">Estilo de botones</string>

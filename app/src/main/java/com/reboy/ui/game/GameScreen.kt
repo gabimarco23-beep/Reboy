@@ -1,8 +1,13 @@
 package com.reboy.ui.game
 
+import android.app.ActivityManager
+import android.content.Context
 import android.content.res.Configuration
 import android.opengl.GLSurfaceView
+import android.os.Build
 import android.view.KeyEvent
+import android.view.Surface
+import android.view.SurfaceHolder
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -83,10 +88,12 @@ import com.reboy.data.GeneralSettings
 import com.reboy.data.PadPlacement
 import com.reboy.emulator.AudioOutput
 import com.reboy.emulator.CoreRegistry
+import com.reboy.emulator.CpuHint
 import com.reboy.emulator.EmulationLoop
 import com.reboy.emulator.RpgMakerFiles
 import com.reboy.emulator.FrameBuffer
 import com.reboy.emulator.LaunchRequest
+import com.reboy.emulator.MotionSensors
 import com.reboy.input.InputHub
 import com.reboy.remote.CastGame
 import com.reboy.remote.LocalCastScreen
@@ -170,7 +177,7 @@ private fun GameSession(
     }
     val resScale = if (platform == com.reboy.core.Platform.N3DS) effective.n3dsResolutionFactor else 1
     val frame = remember(game.id) { FrameBuffer(platform.frameWidth * initialResScale, platform.frameHeight * initialResScale) }
-    val renderer = remember(game.id) { GameRenderer(frame.width, frame.height) }
+    val renderer = remember(game.id) { GameRenderer(platform) }
     val audio = remember(game.id) { runCatching { AudioOutput() }.getOrNull() }
     // Mode ReBoy Remote : l'image et le son partent aussi vers le PC ; le clavier du PC joue ici
     val remote = remember(game.id) { RemoteSession(platform, game.title) { b, p -> core.setButton(b, p) } }
@@ -183,12 +190,12 @@ private fun GameSession(
     val castBottom = remember(game.id) { if (casting && platform.isDualScreen) IntArray(baseW * baseHalfH) else null }
     val castVersion = remember(game.id) { java.util.concurrent.atomic.AtomicLong() }
     val loop = remember(game.id) {
-        EmulationLoop(core, frame, audio) { pixels, fw, fh ->
-            renderer.submit(pixels, fw, fh)
+        EmulationLoop(core, frame, audio, if (platform == com.reboy.core.Platform.N3DS) CpuHint(context) else null) { pixels, fw, fh, fps ->
+            renderer.submit(pixels, fw, fh, fps)
             val curScale = (fw / baseW).coerceAtLeast(1)
             if (curScale == 1) {
                 remote.submitFrame(pixels)
-            } else {
+            } else if (remote.connected) {
                 downsample(pixels, fw, 0, scaledTop, remote.width, remote.height, curScale)
                 remote.submitFrame(scaledTop)
             }
@@ -219,6 +226,8 @@ private fun GameSession(
     var loaded by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var fps by remember { mutableIntStateOf(0) }
+    var drawnFps by remember { mutableIntStateOf(0) }
+    var fluidityOpen by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var keyboardOpen by remember { mutableStateOf(false) }
     var lifecyclePaused by remember { mutableStateOf(false) }
@@ -281,9 +290,48 @@ private fun GameSession(
         withContext(Dispatchers.IO) { remote.connect(context, target) }
     }
     LaunchedEffect(paused) { loop.paused = paused }
+    LaunchedEffect(core, paused) { if (!paused) MotionSensors(context, core).run() }
     LaunchedEffect(fastForward) { loop.fastForward = fastForward }
     LaunchedEffect(general.showFps) {
-        while (general.showFps) { fps = loop.fps; delay(500) }
+        while (general.showFps) { fps = loop.fps; drawnFps = renderer.drawnFps; delay(500) }
+    }
+
+    // ---- Mode fluidité : images intercalées et écran du téléphone à la bonne fréquence ----
+    // Inutile quand l'image part vers le PC (qui reçoit celles du jeu) ou en avance rapide
+    val fluidFps = if (casting || remoteOn) 0 else general.fluidity.fps
+    val smoothing = fluidFps > 0 && !fastForward && !paused
+    val pacer = remember(game.id) { FramePacer(renderer::onVsync) }
+    DisposableEffect(pacer) { onDispose { pacer.release() } }
+    LaunchedEffect(fluidFps, smoothing) {
+        renderer.fluidTarget = if (smoothing) fluidFps else 0
+        pacer.setTarget(if (smoothing) fluidFps else 0)
+        glView?.requestRender()
+    }
+    DisposableEffect(fluidFps, glView) {
+        val gl = glView
+        val window = context.findActivity()?.window
+        if (fluidFps == 0 || gl == null || window == null) return@DisposableEffect onDispose { }
+        fun ask(modeId: Int) { window.attributes = window.attributes.apply { preferredDisplayModeId = modeId } }
+        view.display?.let { ask(it.modeFor(fluidFps).modeId) }
+        // Android 15 bride les jeux à 60 Hz tant qu'ils ne demandent pas plus pour leur surface d'affichage.
+        // La surface est recréée à chaque retour dans l'appli : la demande est refaite à chaque fois.
+        fun askSurface(rate: Float) {
+            if (Build.VERSION.SDK_INT >= 30) runCatching {
+                gl.holder.surface.takeIf { it.isValid }?.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+            }
+        }
+        val callback = object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) = askSurface(fluidFps.toFloat())
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+            override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+        }
+        gl.holder.addCallback(callback)
+        askSurface(fluidFps.toFloat())
+        onDispose {
+            gl.holder.removeCallback(callback)
+            askSurface(0f)
+            ask(0)
+        }
     }
 
     // ---- Plein écran, écran allumé, pause quand l'appli passe en arrière-plan ----
@@ -449,7 +497,9 @@ private fun GameSession(
         AndroidView(
             factory = { ctx ->
                 GLSurfaceView(ctx).apply {
-                    setEGLContextClientVersion(2)
+                    val gles = (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).deviceConfigurationInfo.reqGlEsVersion
+                    renderer.glVersion = if (gles >= 0x30000) 3 else 2
+                    setEGLContextClientVersion(renderer.glVersion)
                     setRenderer(renderer)
                     renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
                     renderer.view = this
@@ -519,8 +569,8 @@ private fun GameSession(
         }
 
         if (!menuOpen && !editingPad && !casting) { // en diffusion, le menu s'ouvre depuis le téléphone
+            Column(Modifier.align(Alignment.TopCenter).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
-                Modifier.align(Alignment.TopCenter).safeDrawingPadding(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -537,6 +587,12 @@ private fun GameSession(
                         ),
                     ) { Icon(Icons.Filled.Keyboard, stringResource(R.string.rpgm_keyboard), tint = Color.White) }
                 }
+                if (!remoteOn) FluidityButton(general.fluidity, fluidityOpen) { fluidityOpen = !fluidityOpen }
+            }
+            if (fluidityOpen && !remoteOn) FluidityPicker(general.fluidity) { f ->
+                fluidityOpen = false
+                scope.launch { app.settings.updateGeneral { it.copy(fluidity = f) } }
+            }
             }
         }
 
@@ -564,7 +620,11 @@ private fun GameSession(
         }
 
         if (general.showFps) {
-            Text("$fps FPS", color = Color.White, modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(start = 90.dp, top = 8.dp))
+            Text(
+                if (smoothing) stringResource(R.string.fluidity_counter, drawnFps, fps) else "$fps FPS",
+                color = Color.White,
+                modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(start = 90.dp, top = 8.dp),
+            )
         }
 
         if (core.info.isPlaceholder && !menuOpen) {

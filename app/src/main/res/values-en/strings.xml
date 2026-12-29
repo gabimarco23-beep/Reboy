@@ -154,6 +154,15 @@
     <string name="settings_language">Language</string>
     <string name="settings_start_interface">Startup interface</string>
     <string name="show_fps">Show FPS</string>
+    <string name="fluidity">Smoothness</string>
+    <string name="fluidity_hint">Adds frames between the game\'s own for smoother motion, without speeding it up. Uses more battery.</string>
+    <string name="fluidity_off">Normal</string>
+    <string name="fluidity_30">30 FPS</string>
+    <string name="fluidity_60">60 FPS</string>
+    <string name="fluidity_90">90 FPS</string>
+    <string name="fluidity_120">120 FPS</string>
+    <string name="fluidity_screen_max">Your screen tops out at %1$d Hz.</string>
+    <string name="fluidity_counter">%1$d FPS (game: %2$d)</string>
     <string name="slot_empty">Empty</string>
     <string name="slot_n">Slot %1$d</string>
     <string name="sort">Sort</string>
@@ -398,6 +407,7 @@ The menu button at the top opens the game menu.</string>
     <string name="n3ds_analog_touch">Touch pointer</string>
     <string name="n3ds_analog_deadzone">Analog deadzone</string>
     <string name="n3ds_motion">Gyroscope / accelerometer</string>
+    <string name="n3ds_motion_no_gyro">This phone has no gyroscope: only tilt is sent to the game</string>
     <string name="n3ds_motion_sensitivity">Motion sensitivity</string>
     <string name="filter_anime4k">Anime4K</string>
     <string name="pad_skin">Button skin</string>

@@ -10,14 +10,19 @@ import java.io.File
  * sans scripts/fetch-cores.sh), [TestPatternCore] prend le relais pour que l'appli reste utilisable.
  */
 object CoreRegistry {
+    private val mgba = LibretroCoreSpec("mgba", "mGBA", "MPL-2.0", "https://github.com/libretro/mgba")
+
+    /** Moteur des cartouches GBC à détecteur d'inclinaison. */
+    val tiltEngine: LibretroCoreSpec get() = mgba
+
     /** Moteurs possibles par console, du préféré au moins préféré. */
     private val candidates = mapOf(
         Platform.GBA to listOf(
-            LibretroCoreSpec("mgba", "mGBA", "MPL-2.0", "https://github.com/libretro/mgba"),
+            mgba,
         ),
         Platform.GBC to listOf(
             LibretroCoreSpec("sameboy", "SameBoy", "MIT", "https://github.com/libretro/SameBoy"),
-            LibretroCoreSpec("mgba", "mGBA", "MPL-2.0", "https://github.com/libretro/mgba"),
+            mgba,
         ),
         Platform.NDS to listOf(
             LibretroCoreSpec("melondsds", "melonDS DS", "GPL-3.0", "https://github.com/JesseTG/melonds-ds"),

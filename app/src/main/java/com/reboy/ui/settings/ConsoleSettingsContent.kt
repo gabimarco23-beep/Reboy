@@ -38,6 +38,7 @@ import com.reboy.data.PadSkin
 import com.reboy.data.ScaleMode
 import com.reboy.data.VideoFilter
 import com.reboy.emulator.CoreRegistry
+import com.reboy.emulator.MotionSensors
 import com.reboy.ui.components.ActionRow
 import com.reboy.ui.components.ChoiceRow
 import com.reboy.ui.components.InfoRow
@@ -221,7 +222,11 @@ fun ConsoleSettingsContent(platform: Platform) {
             SectionHeader(stringResource(R.string.n3ds_section_input))
             ChoiceRow(stringResource(R.string.n3ds_right_analog), N3dsRightAnalog.entries, s.n3dsRightAnalog, { stringResource(it.label()) }) { v -> update { it.copy(n3dsRightAnalog = v) } }
             StepperRow(stringResource(R.string.n3ds_analog_deadzone), s.n3dsAnalogDeadzone, 0..35, step = 5, format = { "$it %" }) { v -> update { it.copy(n3dsAnalogDeadzone = v) } }
-            ToggleRow(stringResource(R.string.n3ds_motion), s.n3dsMotion) { v -> update { it.copy(n3dsMotion = v) } }
+            ToggleRow(
+                stringResource(R.string.n3ds_motion),
+                s.n3dsMotion,
+                subtitle = if (MotionSensors.hasGyroscope(context)) null else stringResource(R.string.n3ds_motion_no_gyro),
+            ) { v -> update { it.copy(n3dsMotion = v) } }
             ChoiceRow(
                 stringResource(R.string.n3ds_motion_sensitivity),
                 listOf(10, 25, 50, 75, 100, 125, 150, 200),

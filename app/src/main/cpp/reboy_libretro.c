@@ -179,6 +179,23 @@ static unsigned hw_w = 0, hw_h = 0;
 static uint8_t *hw_pixels = NULL;
 static size_t hw_pixels_cap = 0;
 
+/* Relecture sans attente (3DS) : voir reboy_ring.h. Les autres moteurs OpenGL relisent l'image directement. */
+typedef struct {
+    GLuint pbo;
+    GLsync done;
+    size_t size;
+    unsigned w, h;
+} PackSlot;
+static PackSlot pack_slots[READ_SLOTS];
+static bool pack_unread[READ_SLOTS];
+static bool pack_queued = false;
+static int pack_next = 0, pack_calm = 0;
+static bool pack_on = false;
+static bool want_image = true;   /* faux pendant les images sautées de l'avance rapide */
+static bool images_skipped = false; /* des images ont été sautées depuis la dernière montrée */
+static bool last_skipped = false; /* la dernière image dessinée par le cœur a été sautée */
+static unsigned skipped_w = 0, skipped_h = 0;
+
 /* Le contexte n'est actif que pendant un appel au cœur : les appels peuvent venir de fils différents. */
 static void gl_bind(void) {
     if (egl_ctx != EGL_NO_CONTEXT && eglGetCurrentContext() != egl_ctx)
@@ -284,6 +301,11 @@ static void hw_setup_framebuffer(unsigned w, unsigned h) {
     gl_bind();
     hw_w = w ? w : 640;
     hw_h = h ? h : 480;
+    GLint major = 0; /* reste à 0 en OpenGL ES 2, qui ne connaît pas cette question */
+    glGetIntegerv(GL_MAJOR_VERSION, &major);
+    while (glGetError() != GL_NO_ERROR) {}
+    pack_on = analog_dpad && major >= 3;
+    if (pack_on) for (int i = 0; i < READ_SLOTS; i++) glGenBuffers(1, &pack_slots[i].pbo);
     glGenTextures(1, &hw_tex);
     glBindTexture(GL_TEXTURE_2D, hw_tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)hw_w, (GLsizei)hw_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
@@ -325,6 +347,10 @@ static void hw_teardown(void) {
         if (hw_fbo) glDeleteFramebuffers(1, &hw_fbo);
         if (hw_tex) glDeleteTextures(1, &hw_tex);
         if (hw_depth) glDeleteRenderbuffers(1, &hw_depth);
+        for (int i = 0; pack_on && i < READ_SLOTS; i++) {
+            if (pack_slots[i].done) glDeleteSync(pack_slots[i].done);
+            glDeleteBuffers(1, &pack_slots[i].pbo);
+        }
         gl_unbind();
         eglDestroySurface(egl_dpy, egl_surf);
         eglDestroyContext(egl_dpy, egl_ctx);
@@ -332,6 +358,10 @@ static void hw_teardown(void) {
     egl_ctx = EGL_NO_CONTEXT;
     egl_surf = EGL_NO_SURFACE;
     hw_fbo = hw_tex = hw_depth = 0;
+    memset(pack_slots, 0, sizeof(pack_slots));
+    memset(pack_unread, 0, sizeof(pack_unread));
+    pack_next = pack_calm = 0;
+    pack_on = pack_queued = images_skipped = last_skipped = false;
     hw_enabled = false;
     vk_requested = false;
     reboy_vk_teardown();
@@ -360,11 +390,64 @@ static bool ensure_frame(unsigned width, unsigned height) {
     return true;
 }
 
-/* Relit l'image dessinée par le cœur en OpenGL (RGBA, souvent la tête en bas) et la convertit en ARGB. */
+/* Copie l'image de la carte graphique dans [dst] (ARGB, haut de l'image en premier). Boucles vectorisables. */
+static void convert_image(const GpuImage *img, uint32_t *dst_base) {
+    const unsigned w = img->w, h = img->h;
+    for (unsigned y = 0; y < h; y++) {
+        const uint32_t *restrict src = img->pixels + (size_t)(img->flip_y ? h - 1 - y : y) * w;
+        uint32_t *restrict dst = dst_base + (size_t)y * w;
+        if (img->is_bgra) {
+            for (unsigned x = 0; x < w; x++) dst[x] = 0xFF000000u | src[x];
+        } else {
+            for (unsigned x = 0; x < w; x++) {
+                uint32_t px = src[x];
+                dst[x] = 0xFF000000u | ((px & 0x000000FFu) << 16) | (px & 0x0000FF00u) | ((px >> 16) & 0x000000FFu);
+            }
+        }
+    }
+}
+
+static bool pack_ready(int i) {
+    PackSlot *s = &pack_slots[i];
+    if (!s->done) return true;
+    GLenum r = glClientWaitSync(s->done, 0, 0);
+    if (r == GL_TIMEOUT_EXPIRED) return false;
+    glDeleteSync(s->done);
+    s->done = NULL;
+    return true;
+}
+
+/* Demande la copie de l'image du cœur, sans l'attendre. */
+static void pack_queue(unsigned width, unsigned height) {
+    PackSlot *s = &pack_slots[pack_next];
+    if (s->done) { glDeleteSync(s->done); s->done = NULL; }
+    size_t need = (size_t)width * height * 4;
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, s->pbo);
+    if (s->size != need) {
+        glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)need, NULL, GL_STREAM_READ);
+        s->size = need;
+    }
+    glReadPixels(0, 0, (GLsizei)width, (GLsizei)height, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    s->done = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    glFlush();
+    s->w = width;
+    s->h = height;
+    pack_unread[pack_next] = pack_queued = true;
+    pack_next = (pack_next + 1) % READ_SLOTS;
+}
+
+/* Image dessinée par le cœur en OpenGL (RGBA, souvent la tête en bas). */
 static void video_refresh_hw(unsigned width, unsigned height) {
     if (!hw_fbo || width == 0 || height == 0) return;
     if (width > hw_w) width = hw_w;
     if (height > hw_h) height = hw_h;
+    glBindFramebuffer(GL_FRAMEBUFFER, hw_fbo);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    if (pack_on) {
+        pack_queue(width, height);
+        return;
+    }
     size_t need = (size_t)width * height * 4;
     if (need > hw_pixels_cap) {
         uint8_t *bigger = realloc(hw_pixels, need);
@@ -373,34 +456,55 @@ static void video_refresh_hw(unsigned width, unsigned height) {
         hw_pixels_cap = need;
     }
     if (!ensure_frame(width, height)) return;
-    glBindFramebuffer(GL_FRAMEBUFFER, hw_fbo);
-    glPixelStorei(GL_PACK_ALIGNMENT, 4);
     glReadPixels(0, 0, (GLsizei)width, (GLsizei)height, GL_RGBA, GL_UNSIGNED_BYTE, hw_pixels);
-    const uint32_t *src_base = (const uint32_t *)hw_pixels;
-    if (!hw.bottom_left_origin) {
-        size_t total = (size_t)width * height;
-        for (size_t i = 0; i < total; i++) {
-            uint32_t px = src_base[i];
-            frame[i] = 0xFF000000u | ((px & 0x000000FFu) << 16) | (px & 0x0000FF00u) | ((px >> 16) & 0x000000FFu);
-        }
-    } else {
-        for (unsigned y = 0; y < height; y++) {
-            const uint32_t *src = src_base + (size_t)(height - 1 - y) * width;
-            uint32_t *dst = frame + (size_t)y * width;
-            for (unsigned x = 0; x < width; x++) {
-                uint32_t px = src[x];
-                dst[x] = 0xFF000000u | ((px & 0x000000FFu) << 16) | (px & 0x0000FF00u) | ((px >> 16) & 0x000000FFu);
+    convert_image(&(GpuImage){(const uint32_t *)hw_pixels, width, height, false, hw.bottom_left_origin}, frame);
+}
+
+/* Écrit dans [frame] la dernière image finie par la carte graphique (contexte OpenGL actif). */
+static void hw_collect(void) {
+    GpuImage img;
+    if (reboy_vk_is_active()) {
+        if (reboy_vk_next_image(images_skipped, &img) && ensure_frame(img.w, img.h)) convert_image(&img, frame);
+    } else if (pack_on) {
+        int i = ring_pick(pack_next, pack_unread, pack_queued, images_skipped, &pack_calm, pack_ready);
+        pack_queued = false;
+        if (i >= 0) {
+            PackSlot *s = &pack_slots[i];
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, s->pbo);
+            /* Attend la copie si elle n'est pas finie. */
+            const void *px = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)s->size, GL_MAP_READ_BIT);
+            if (px && ensure_frame(s->w, s->h)) {
+                img = (GpuImage){px, s->w, s->h, false, hw.bottom_left_origin};
+                convert_image(&img, frame);
             }
+            if (px) glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
         }
     }
+    images_skipped = false;
 }
 
 static void video_refresh(const void *data, unsigned width, unsigned height, size_t pitch) {
-    if (!data) return; /* image identique à la précédente */
+    if (!data) { /* image identique à la précédente */
+        if (want_image && last_skipped) {
+            /* … mais la précédente, sautée, n'a jamais été montrée : elle est toujours sur la carte graphique. */
+            data = RETRO_HW_FRAME_BUFFER_VALID;
+            width = skipped_w;
+            height = skipped_h;
+        } else {
+            if (reboy_vk_is_active()) reboy_vk_end_frame(width, height, false, false);
+            return;
+        }
+    }
+    if (data == RETRO_HW_FRAME_BUFFER_VALID) {
+        last_skipped = !want_image;
+        skipped_w = width;
+        skipped_h = height;
+    }
     if (data == RETRO_HW_FRAME_BUFFER_VALID) {
         if (reboy_vk_is_active()) {
-            reboy_vk_readback(width, height, hw.bottom_left_origin, &frame, &frame_w, &frame_h, &frame_cap);
-        } else if (hw_enabled) {
+            reboy_vk_end_frame(width, height, hw.bottom_left_origin, want_image);
+        } else if (hw_enabled && want_image) {
             video_refresh_hw(width, height);
         }
         return;
@@ -482,6 +586,16 @@ static volatile uint32_t buttons = 0; /* bits RETRO_DEVICE_ID_JOYPAD_* */
 static volatile int16_t analog_lx = 0, analog_ly = 0; /* stick analogique gauche (Circle Pad 3DS) */
 static volatile int touch_x = 0, touch_y = 0, touch_down = 0;
 
+/*
+ * Capteurs de mouvement du téléphone, dans le repère du joueur qui regarde l'écran
+ * (x+ vers la droite, y+ vers le haut, z+ vers le joueur), écrits par Kotlin (MotionSensors).
+ * Accéléromètre en g (posé à plat : 0, 0, 1), gyroscope en radians par seconde.
+ */
+static volatile float accel[3] = {0, 0, 1}, gyro[3] = {0, 0, 0};
+static volatile bool has_accel = false, has_gyro = false;
+static volatile bool motion_read = false; /* le jeu a lu un capteur depuis nativeTakeMotionUse */
+static bool motion_3ds = false;           /* Azahar : repère de la 3DS, voir get_sensor_input */
+
 /* Clavier (utilisé par mkxp-z / RPG Maker pour les champs de saisie de nom/texte). */
 #define KB_QUEUE_CAP 64
 typedef struct {
@@ -540,6 +654,39 @@ static void kb_clear(void) {
     memset(key_pending_up, 0, sizeof(key_pending_up));
     kb_cb = NULL;
     pthread_mutex_unlock(&kb_mutex);
+}
+
+static bool set_sensor_state(unsigned port, enum retro_sensor_action action, unsigned rate) {
+    (void)rate;
+    if (port != 0) return false;
+    switch (action) {
+    case RETRO_SENSOR_ACCELEROMETER_ENABLE: return has_accel;
+    case RETRO_SENSOR_GYROSCOPE_ENABLE: return has_gyro;
+    case RETRO_SENSOR_ACCELEROMETER_DISABLE:
+    case RETRO_SENSOR_GYROSCOPE_DISABLE: return true;
+    default: return false;
+    }
+}
+
+static float get_sensor_input(unsigned port, unsigned id) {
+    if (port != 0 || id > RETRO_SENSOR_GYROSCOPE_Z) return 0;
+    motion_read = true;
+    if (motion_3ds) {
+        /*
+         * Azahar recopie les valeurs telles quelles dans le repère de la 3DS au lieu de convertir
+         * celui de libretro : x+ vers la gauche, y+ sort de l'écran, z+ vers le haut, et son
+         * accéléromètre donne la direction de la gravité (posée à plat : 0, -1, 0).
+         */
+        switch (id) {
+        case RETRO_SENSOR_ACCELEROMETER_X: return accel[0];
+        case RETRO_SENSOR_ACCELEROMETER_Y: return -accel[2];
+        case RETRO_SENSOR_ACCELEROMETER_Z: return -accel[1];
+        case RETRO_SENSOR_GYROSCOPE_X: return -gyro[0];
+        case RETRO_SENSOR_GYROSCOPE_Y: return gyro[2];
+        default: return gyro[1];
+        }
+    }
+    return id <= RETRO_SENSOR_ACCELEROMETER_Z ? accel[id] : gyro[id - RETRO_SENSOR_GYROSCOPE_X];
 }
 
 static void input_poll(void) {}
@@ -689,6 +836,12 @@ static bool environment(unsigned cmd, void *data) {
     case RETRO_ENVIRONMENT_GET_LANGUAGE:
         *(unsigned *)data = RETRO_LANGUAGE_ENGLISH;
         return true;
+    case RETRO_ENVIRONMENT_GET_SENSOR_INTERFACE: {
+        struct retro_sensor_interface *sensors = data;
+        sensors->set_sensor_state = set_sensor_state;
+        sensors->get_sensor_input = get_sensor_input;
+        return true;
+    }
     case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK: {
         const struct retro_keyboard_callback *k = data;
         pthread_mutex_lock(&kb_mutex);
@@ -774,8 +927,9 @@ static bool open_core(const char *path) {
 
 static void shutdown_core(void) {
     if (!vk_requested) gl_bind();
-    if (game_loaded) { core.unload_game(); game_loaded = false; }
+    /* Dans cet ordre : Azahar plante en OpenGL si on lui retire la carte graphique après avoir fermé le jeu. */
     if (hw_enabled && hw.context_destroy) hw.context_destroy();
+    if (game_loaded) { core.unload_game(); game_loaded = false; }
     if (core_initialized) { core.deinit(); core_initialized = false; }
     hw_teardown();
     clear_options();
@@ -784,6 +938,10 @@ static void shutdown_core(void) {
     buttons = 0;
     analog_lx = analog_ly = 0;
     touch_down = 0;
+    accel[0] = accel[1] = 0;
+    accel[2] = 1;
+    gyro[0] = gyro[1] = gyro[2] = 0;
+    motion_read = false;
     kb_clear();
     frame_w = frame_h = 0;
 }
@@ -827,6 +985,7 @@ JNIEXPORT jboolean JNICALL JNI(nativeInit)(JNIEnv *env, jclass cls, jstring jpat
     shutdown_core();
     hw_allowed = strstr(path, "mkxp") != NULL || strstr(path, "azahar") != NULL || strstr(path, "citra") != NULL;
     analog_dpad = strstr(path, "azahar") != NULL || strstr(path, "citra") != NULL;
+    motion_3ds = analog_dpad;
     if (!open_core(path)) return JNI_FALSE;
     if (core.api_version() != RETRO_API_VERSION) { LOGE("Version d'API libretro inattendue"); return JNI_FALSE; }
     pixel_format = RETRO_PIXEL_FORMAT_0RGB1555;
@@ -949,7 +1108,10 @@ JNIEXPORT void JNICALL JNI(nativeRunFrame)(JNIEnv *env, jclass cls, jintArray jp
     if (!game_loaded) return;
     kb_flush();
     if (!vk_requested) gl_bind();
+    want_image = copy;
     core.run();
+    if (copy) hw_collect();
+    else images_skipped = true;
     if (!vk_requested) gl_unbind();
     if (!copy || !frame || frame_w == 0) return;
     jint *dst = (*env)->GetPrimitiveArrayCritical(env, jpixels, NULL);
@@ -1020,6 +1182,33 @@ JNIEXPORT void JNICALL JNI(nativeSetAnalog)(JNIEnv *env, jclass cls, jint x, jin
     if (y < -32767) y = -32767; else if (y > 32767) y = 32767;
     analog_lx = (int16_t)x;
     analog_ly = (int16_t)y;
+}
+
+/** Capteurs présents dans le téléphone. À donner avant nativeInit : les cœurs le demandent une seule fois. */
+JNIEXPORT void JNICALL JNI(nativeSetMotionAvailable)(JNIEnv *env, jclass cls, jboolean jaccel, jboolean jgyro) {
+    (void)env; (void)cls;
+    has_accel = jaccel == JNI_TRUE;
+    has_gyro = jgyro == JNI_TRUE;
+}
+
+/** Accélération en g, dans le repère du joueur qui regarde l'écran. */
+JNIEXPORT void JNICALL JNI(nativeSetAccelerometer)(JNIEnv *env, jclass cls, jfloat x, jfloat y, jfloat z) {
+    (void)env; (void)cls;
+    accel[0] = x; accel[1] = y; accel[2] = z;
+}
+
+/** Vitesse de rotation en radians par seconde, dans le même repère. */
+JNIEXPORT void JNICALL JNI(nativeSetGyroscope)(JNIEnv *env, jclass cls, jfloat x, jfloat y, jfloat z) {
+    (void)env; (void)cls;
+    gyro[0] = x; gyro[1] = y; gyro[2] = z;
+}
+
+/** Vrai si le jeu a lu un capteur depuis le dernier appel. */
+JNIEXPORT jboolean JNICALL JNI(nativeTakeMotionUse)(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    bool used = motion_read;
+    motion_read = false;
+    return used ? JNI_TRUE : JNI_FALSE;
 }
 
 /** Position du stylet, en pixels de l'image complète du cœur (NDS : 256 × 384, écran du bas en dessous). */

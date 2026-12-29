@@ -12,6 +12,8 @@ class EmulationLoop(
     private val core: EmulatorCore,
     private val frame: FrameBuffer,
     private val audio: AudioOutput?,
+    /** Consoles lourdes (3DS) : demande à Android un processeur assez rapide pour tenir la cadence. */
+    private val cpuHint: CpuHint? = null,
     /** Appelé à chaque nouvelle image (sur le fil d'émulation). */
     private val onFrame: (IntArray, Int, Int) -> Unit,
 ) {
@@ -59,6 +61,15 @@ class EmulationLoop(
     }
 
     private fun loop() {
+        cpuHint?.open()
+        try {
+            frames()
+        } finally {
+            cpuHint?.close()
+        }
+    }
+
+    private fun frames() {
         var next = System.nanoTime()
         var secondStart = next
         var frames = 0
@@ -69,6 +80,7 @@ class EmulationLoop(
                 continue
             }
             val ff = fastForward
+            val started = System.nanoTime()
             if (ff) repeat(fastForwardSpeed.coerceIn(2, 10) - 1) { core.runFrameNoCopy(frame) }
             synchronized(frame) {
                 val dw = desiredWidth
@@ -79,6 +91,7 @@ class EmulationLoop(
                 core.runFrame(frame)
                 onFrame(frame.pixels, frame.width, frame.height)
             }
+            cpuHint?.report(System.nanoTime() - started, (1_000_000_000.0 / core.fps.coerceIn(20.0, 120.0)).toLong())
             val samples = core.drainAudio()
             if (!ff && samples != null) onAudio?.invoke(samples)
             if (!ff && samples != null && audio != null) audio.writePaced(samples)

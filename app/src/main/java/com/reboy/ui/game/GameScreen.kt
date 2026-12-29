@@ -88,6 +88,7 @@ import com.reboy.data.GeneralSettings
 import com.reboy.data.PadPlacement
 import com.reboy.emulator.AudioOutput
 import com.reboy.emulator.CoreRegistry
+import com.reboy.emulator.CpuHint
 import com.reboy.emulator.EmulationLoop
 import com.reboy.emulator.RpgMakerFiles
 import com.reboy.emulator.FrameBuffer
@@ -188,12 +189,12 @@ private fun GameSession(
     val castBottom = remember(game.id) { if (casting && platform.isDualScreen) IntArray(baseW * baseHalfH) else null }
     val castVersion = remember(game.id) { java.util.concurrent.atomic.AtomicLong() }
     val loop = remember(game.id) {
-        EmulationLoop(core, frame, audio) { pixels, fw, fh ->
+        EmulationLoop(core, frame, audio, if (platform == com.reboy.core.Platform.N3DS) CpuHint(context) else null) { pixels, fw, fh ->
             renderer.submit(pixels, fw, fh, core.fps.coerceIn(20.0, 120.0))
             val curScale = (fw / baseW).coerceAtLeast(1)
             if (curScale == 1) {
                 remote.submitFrame(pixels)
-            } else {
+            } else if (remote.connected) {
                 downsample(pixels, fw, 0, scaledTop, remote.width, remote.height, curScale)
                 remote.submitFrame(scaledTop)
             }

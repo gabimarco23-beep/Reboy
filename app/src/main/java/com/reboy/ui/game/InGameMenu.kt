@@ -241,7 +241,6 @@ private fun QuickSettings(general: GeneralSettings) {
         if (general.vibration) ChoiceRow(stringResource(R.string.vibration_strength), VibrationStrength.entries, general.vibrationStrength, { stringResource(it.label()) }) { v ->
             scope.launch { app.settings.updateGeneral { it.copy(vibrationStrength = v) } }
         }
-        FluidityRow(general.fluidity) { f -> scope.launch { app.settings.updateGeneral { it.copy(fluidity = f) } } }
         ToggleRow(stringResource(R.string.show_fps), general.showFps) { s -> scope.launch { app.settings.updateGeneral { it.copy(showFps = s) } } }
     }
 }

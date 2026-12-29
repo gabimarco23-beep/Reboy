@@ -1,13 +1,8 @@
 package com.reboy.ui.game
 
-import android.app.ActivityManager
-import android.content.Context
 import android.content.res.Configuration
 import android.opengl.GLSurfaceView
-import android.os.Build
 import android.view.KeyEvent
-import android.view.Surface
-import android.view.SurfaceHolder
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -85,7 +80,9 @@ import com.reboy.data.ConsoleSettings
 import com.reboy.data.EffectiveSettings
 import com.reboy.data.GameOverrides
 import com.reboy.data.GeneralSettings
+import com.reboy.data.NdsLayout
 import com.reboy.data.PadPlacement
+import com.reboy.data.ScaleMode
 import com.reboy.emulator.AudioOutput
 import com.reboy.emulator.CoreRegistry
 import com.reboy.emulator.CpuHint
@@ -176,7 +173,7 @@ private fun GameSession(
     // Le moteur de la N64 garde jusqu'à la fin la définition du lancement
     val resScale = if (platform == com.reboy.core.Platform.N64) initialResScale else effective.resolutionFactor
     val frame = remember(game.id) { FrameBuffer(platform.frameWidth * initialResScale, platform.frameHeight * initialResScale) }
-    val renderer = remember(game.id) { GameRenderer(platform) }
+    val renderer = remember(game.id) { GameRenderer(frame.width, frame.height) }
     val audio = remember(game.id) { runCatching { AudioOutput() }.getOrNull() }
     // Mode ReBoy Remote : l'image et le son partent aussi vers le PC ; le clavier du PC joue ici
     val remote = remember(game.id) { RemoteSession(platform, game.title, core::setAnalog) { b, p -> core.setButton(b, p) } }
@@ -189,8 +186,8 @@ private fun GameSession(
     val castBottom = remember(game.id) { if (casting && platform.isDualScreen) IntArray(baseW * baseHalfH) else null }
     val castVersion = remember(game.id) { java.util.concurrent.atomic.AtomicLong() }
     val loop = remember(game.id) {
-        EmulationLoop(core, frame, audio, if (platform == com.reboy.core.Platform.N3DS || platform == com.reboy.core.Platform.N64) CpuHint(context) else null) { pixels, fw, fh, fps ->
-            renderer.submit(pixels, fw, fh, fps)
+        EmulationLoop(core, frame, audio, if (platform == com.reboy.core.Platform.N3DS || platform == com.reboy.core.Platform.N64) CpuHint(context) else null) { pixels, fw, fh ->
+            renderer.submit(pixels, fw, fh)
             val curScale = (fw / baseW).coerceAtLeast(1)
             if (curScale == 1) {
                 remote.submitFrame(pixels)
@@ -225,8 +222,6 @@ private fun GameSession(
     var loaded by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var fps by remember { mutableIntStateOf(0) }
-    var drawnFps by remember { mutableIntStateOf(0) }
-    var fluidityOpen by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var keyboardOpen by remember { mutableStateOf(false) }
     var lifecyclePaused by remember { mutableStateOf(false) }
@@ -292,45 +287,7 @@ private fun GameSession(
     LaunchedEffect(core, paused) { if (!paused) MotionSensors(context, core).run() }
     LaunchedEffect(fastForward) { loop.fastForward = fastForward }
     LaunchedEffect(general.showFps) {
-        while (general.showFps) { fps = loop.fps; drawnFps = renderer.drawnFps; delay(500) }
-    }
-
-    // ---- Mode fluidité : images intercalées et écran du téléphone à la bonne fréquence ----
-    // Inutile quand l'image part vers le PC (qui reçoit celles du jeu) ou en avance rapide
-    val fluidFps = if (casting || remoteOn) 0 else general.fluidity.fps
-    val smoothing = fluidFps > 0 && !fastForward && !paused
-    val pacer = remember(game.id) { FramePacer(renderer::onVsync) }
-    DisposableEffect(pacer) { onDispose { pacer.release() } }
-    LaunchedEffect(fluidFps, smoothing) {
-        renderer.fluidTarget = if (smoothing) fluidFps else 0
-        pacer.setTarget(if (smoothing) fluidFps else 0)
-        glView?.requestRender()
-    }
-    DisposableEffect(fluidFps, glView) {
-        val gl = glView
-        val window = context.findActivity()?.window
-        if (fluidFps == 0 || gl == null || window == null) return@DisposableEffect onDispose { }
-        fun ask(modeId: Int) { window.attributes = window.attributes.apply { preferredDisplayModeId = modeId } }
-        view.display?.let { ask(it.modeFor(fluidFps).modeId) }
-        // Android 15 bride les jeux à 60 Hz tant qu'ils ne demandent pas plus pour leur surface d'affichage.
-        // La surface est recréée à chaque retour dans l'appli : la demande est refaite à chaque fois.
-        fun askSurface(rate: Float) {
-            if (Build.VERSION.SDK_INT >= 30) runCatching {
-                gl.holder.surface.takeIf { it.isValid }?.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
-            }
-        }
-        val callback = object : SurfaceHolder.Callback {
-            override fun surfaceCreated(holder: SurfaceHolder) = askSurface(fluidFps.toFloat())
-            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
-            override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
-        }
-        gl.holder.addCallback(callback)
-        askSurface(fluidFps.toFloat())
-        onDispose {
-            gl.holder.removeCallback(callback)
-            askSurface(0f)
-            ask(0)
-        }
+        while (general.showFps) { fps = loop.fps; delay(500) }
     }
 
     // ---- Plein écran, écran allumé, pause quand l'appli passe en arrière-plan ----
@@ -467,21 +424,25 @@ private fun GameSession(
     // En portrait, l'image du jeu se place entre les gâchettes et la manette tactile
     // au lieu d'être recouverte par les boutons (et l'écran tactile NDS reste accessible).
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
-    val reservePadSpace = (showPad || editingPad) && portrait && !console.padOverlay
+    val padShown = showPad || editingPad
+    val ndsLayout = effective.ndsLayout(portrait)
+    // 3DS debout : les deux écrans collés en pleine largeur, comme Azahar, et la manette posée dessous
+    val stacked = platform == com.reboy.core.Platform.N3DS && portrait && ndsLayout == NdsLayout.VERTICAL &&
+        effective.scale != ScaleMode.INTEGER && !remoteOn && !casting
+    val reservePadSpace = padShown && portrait && !console.padOverlay && !stacked
 
     // ---- Affichage ----
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         var area by remember { mutableStateOf(IntSize.Zero) }
-        val ndsLayout = effective.ndsLayout(portrait)
         val frameW = baseW * resScale
         val frameH = platform.frameHeight * resScale
-        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens, remoteOn, casting, frameW, frameH) {
+        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens, remoteOn, casting, frameW, frameH, stacked, padShown) {
             val size = Size(area.width.toFloat(), area.height.toFloat())
             when {
                 area == IntSize.Zero -> emptyList()
                 remoteOn -> computeRemoteLayout(platform, size, effective.scale, frameW, frameH)
                 casting && platform.isDualScreen -> computeCastLayout(platform, size, effective.scale, frameW, frameH)
-                else -> computeLayout(platform, size, effective.scale, ndsLayout, console.ndsSwapScreens, frameW, frameH)
+                else -> computeLayout(platform, size, effective.scale, ndsLayout, console.ndsSwapScreens, frameW, frameH, stacked, alignTop = padShown)
             }
         }
         SideEffect {
@@ -499,7 +460,7 @@ private fun GameSession(
                             top = virtualPadTopHeight(platform, console.padSize),
                             bottom = virtualPadBottomHeight(platform, console.padSize),
                         )
-                    } else Modifier,
+                    } else if (stacked) Modifier.safeDrawingPadding() else Modifier,
                 )
                 .onSizeChanged { area = it },
         ) {
@@ -507,9 +468,7 @@ private fun GameSession(
         AndroidView(
             factory = { ctx ->
                 GLSurfaceView(ctx).apply {
-                    val gles = (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).deviceConfigurationInfo.reqGlEsVersion
-                    renderer.glVersion = if (gles >= 0x30000) 3 else 2
-                    setEGLContextClientVersion(renderer.glVersion)
+                    setEGLContextClientVersion(2)
                     setRenderer(renderer)
                     renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
                     renderer.view = this
@@ -558,6 +517,7 @@ private fun GameSession(
             VirtualGamepad(
                 layout = padDraft ?: console.padLayout,
                 portrait = portrait,
+                stacked = stacked,
                 editing = editingPad,
                 onLayoutChange = { padDraft = it },
                 onEditDone = {
@@ -568,7 +528,7 @@ private fun GameSession(
                 platform = platform,
                 opacity = console.padOpacity / 100f,
                 sizePercent = console.padSize,
-                vibration = general.vibration,
+                haptics = rememberPadHaptics(general.vibration, general.vibrationStrength),
                 fastForward = fastForward,
                 skin = console.padSkin,
                 onButton = { b, p -> core.setButton(b, p) },
@@ -580,8 +540,10 @@ private fun GameSession(
         }
 
         if (!menuOpen && !editingPad && !casting) { // en diffusion, le menu s'ouvre depuis le téléphone
-            Column(Modifier.align(Alignment.TopCenter).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
+                // 3DS debout : tout en bas, pour ne rien poser sur l'écran du haut
+                if (stacked && showPad) Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 8.dp)
+                else Modifier.align(Alignment.TopCenter).safeDrawingPadding(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -598,12 +560,6 @@ private fun GameSession(
                         ),
                     ) { Icon(Icons.Filled.Keyboard, stringResource(R.string.rpgm_keyboard), tint = Color.White) }
                 }
-                if (!remoteOn) FluidityButton(general.fluidity, fluidityOpen) { fluidityOpen = !fluidityOpen }
-            }
-            if (fluidityOpen && !remoteOn) FluidityPicker(general.fluidity) { f ->
-                fluidityOpen = false
-                scope.launch { app.settings.updateGeneral { it.copy(fluidity = f) } }
-            }
             }
         }
 
@@ -631,11 +587,7 @@ private fun GameSession(
         }
 
         if (general.showFps) {
-            Text(
-                if (smoothing) stringResource(R.string.fluidity_counter, drawnFps, fps) else "$fps FPS",
-                color = Color.White,
-                modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(start = 90.dp, top = 8.dp),
-            )
+            Text("$fps FPS", color = Color.White, modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(start = 90.dp, top = 8.dp))
         }
 
         if (core.info.isPlaceholder && !menuOpen) {

@@ -79,9 +79,6 @@ enum class N3dsRightAnalog(val coreValue: String) {
     TOUCH("touchscreen_pointer"),
 }
 
-/** Images par seconde affichées en jeu ; [OFF] = celles du jeu, sans rien ajouter. */
-enum class Fluidity(val fps: Int) { OFF(0), FPS_30(30), FPS_60(60), FPS_90(90), FPS_120(120) }
-
 enum class StartInterface { SIMPLE, REBOY }
 enum class BiosMode { BUILT_IN, CUSTOM }
 enum class BackgroundStyle { CUBES, GRID, STARS, CUSTOM_IMAGE, NONE }
@@ -95,8 +92,6 @@ data class GeneralSettings(
     val vibration: Boolean = true,
     val vibrationStrength: VibrationStrength = VibrationStrength.MEDIUM,
     val showFps: Boolean = false,
-    /** Mode fluidité, pour tous les jeux. */
-    val fluidity: Fluidity = Fluidity.OFF,
     val startInterface: StartInterface = StartInterface.SIMPLE,
     val background: BackgroundStyle = BackgroundStyle.CUBES,
     val customBackgroundUri: String? = null,
@@ -114,7 +109,6 @@ data class GeneralSettings(
     fun toJson(): String = JSONObject().apply {
         put("masterVolume", masterVolume); put("muted", muted); put("uiSounds", uiSounds)
         put("playInBackground", playInBackground); put("vibration", vibration); put("vibrationStrength", vibrationStrength.name); put("showFps", showFps)
-        put("fluidity", fluidity.name)
         put("startInterface", startInterface.name); put("background", background.name)
         put("customBackgroundUri", customBackgroundUri ?: JSONObject.NULL)
         put("autoVirtualPad", autoVirtualPad); put("autoSaveOnExit", autoSaveOnExit)
@@ -137,7 +131,6 @@ data class GeneralSettings(
                     vibration = o.optBoolean("vibration", d.vibration),
                     vibrationStrength = enumOr(o.optString("vibrationStrength"), d.vibrationStrength),
                     showFps = o.optBoolean("showFps", d.showFps),
-                    fluidity = enumOr(o.optString("fluidity"), d.fluidity),
                     startInterface = enumOr(o.optString("startInterface"), d.startInterface),
                     background = enumOr(o.optString("background"), d.background),
                     customBackgroundUri = o.optStringOrNull("customBackgroundUri"),

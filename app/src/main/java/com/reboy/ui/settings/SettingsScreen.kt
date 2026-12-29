@@ -85,7 +85,6 @@ import com.reboy.ui.components.ToggleRow
 import com.reboy.ui.components.label
 import com.reboy.ui.components.rememberGameFolderPicker
 import com.reboy.ui.components.reboyFocus
-import com.reboy.ui.game.FluidityRow
 import com.reboy.ui.navigation.rememberApp
 import com.reboy.ui.theme.ReBoyColors
 import com.reboy.util.AppLanguage
@@ -221,7 +220,6 @@ private fun GeneralSection() {
         else update { it.copy(background = v) }
     }
     ActionRow(stringResource(R.string.background_choose_image), icon = Icons.Filled.Wallpaper) { imagePicker.launch(arrayOf("image/*", "video/*")) }
-    FluidityRow(g.fluidity) { f -> update { it.copy(fluidity = f) } }
     ToggleRow(stringResource(R.string.show_fps), g.showFps) { v -> update { it.copy(showFps = v) } }
 
     SectionHeader(stringResource(R.string.section_controllers))

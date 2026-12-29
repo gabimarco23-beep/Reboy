@@ -235,6 +235,7 @@ private fun QuickSettings(general: GeneralSettings) {
         }
         ToggleRow(stringResource(R.string.mute), general.muted) { m -> scope.launch { app.settings.updateGeneral { it.copy(muted = m) } } }
         ToggleRow(stringResource(R.string.vibration), general.vibration) { v -> scope.launch { app.settings.updateGeneral { it.copy(vibration = v) } } }
+        FluidityRow(general.fluidity) { f -> scope.launch { app.settings.updateGeneral { it.copy(fluidity = f) } } }
         ToggleRow(stringResource(R.string.show_fps), general.showFps) { s -> scope.launch { app.settings.updateGeneral { it.copy(showFps = s) } } }
     }
 }

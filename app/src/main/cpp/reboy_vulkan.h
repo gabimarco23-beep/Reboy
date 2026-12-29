@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "libretro.h"
+#include "reboy_ring.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,9 +37,14 @@ bool reboy_vk_init(void);
 /* true si le contexte Vulkan est actif et prêt. */
 bool reboy_vk_is_active(void);
 
-/* Relit la dernière image envoyée par set_image() dans *out_argb (ARGB 8888, top-left). */
-bool reboy_vk_readback(unsigned width, unsigned height, bool flip_y,
-                       uint32_t **out_argb, unsigned *out_w, unsigned *out_h, size_t *out_cap);
+/*
+ * Fin d'une image du cœur. [copy] : demande à la carte graphique de copier l'image donnée par
+ * set_image(), sans l'attendre ; elle sera rendue plus tard par reboy_vk_next_image.
+ */
+void reboy_vk_end_frame(unsigned width, unsigned height, bool flip_y, bool copy);
+
+/* Prochaine image à montrer, valable jusqu'à la suivante ; false s'il n'y a rien de nouveau. [latest] : voir ring_pick. */
+bool reboy_vk_next_image(bool latest, GpuImage *out);
 
 /* Libère les ressources Vulkan de la session courante. */
 void reboy_vk_teardown(void);

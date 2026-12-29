@@ -167,6 +167,9 @@ class RemoteSession(
 
     // ---- Appelé par la boucle d'émulation ----
 
+    /** Un PC est connecté : sinon, inutile de préparer des images pour lui. */
+    val connected get() = connection != null
+
     /** Nouvelle image complète de la console (ARGB). On ne garde que la dernière. */
     fun submitFrame(argb: IntArray) = submit(Format(kind, width, height, gameTitle)) {
         System.arraycopy(argb, 0, it, 0, width * height) // NDS : l'écran du haut = première moitié

@@ -153,6 +153,15 @@
     <string name="settings_language">Langue</string>
     <string name="settings_start_interface">Interface au démarrage</string>
     <string name="show_fps">Afficher les FPS</string>
+    <string name="fluidity">Fluidité</string>
+    <string name="fluidity_hint">Ajoute des images entre celles du jeu pour des mouvements plus doux, sans l\'accélérer. Consomme plus de batterie.</string>
+    <string name="fluidity_off">Normal</string>
+    <string name="fluidity_30">30 FPS</string>
+    <string name="fluidity_60">60 FPS</string>
+    <string name="fluidity_90">90 FPS</string>
+    <string name="fluidity_120">120 FPS</string>
+    <string name="fluidity_screen_max">Ton écran s\'arrête à %1$d Hz.</string>
+    <string name="fluidity_counter">%1$d FPS (jeu : %2$d)</string>
     <string name="slot_empty">Vide</string>
     <string name="slot_n">Emplacement %1$d</string>
     <string name="sort">Tri</string>

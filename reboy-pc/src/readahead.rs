@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 
-/// Mémoire laissée aux autres programmes.
-const MARGIN: u64 = 2 << 30;
+/// Mémoire laissée libre. Ce qui est lu d'avance reste disponible : Windows le jette dès qu'un programme en a besoin.
+const MARGIN: u64 = 1 << 30;
 const BLOCK: usize = 1 << 20;
 
 /// Lecture en cours ; s'arrête avec la partie.
@@ -29,25 +29,23 @@ impl Drop for ReadAhead {
     }
 }
 
-/// Octets lus. Un jeu trop gros pour la mémoire libre n'est pas lu : il en chasserait le reste.
+/// Octets lus : tout le jeu, ou son début s'il ne tient pas en mémoire (la suite chasserait ce début).
 fn run(path: &PathBuf, stop: &AtomicBool, free: u64) -> u64 {
     let Ok(mut file) = std::fs::File::open(path) else { return 0 };
     let size = file.metadata().map_or(0, |m| m.len());
-    if size + MARGIN > free {
-        return 0;
-    }
+    let wanted = size.min(free.saturating_sub(MARGIN));
     yield_disk();
     let started = std::time::Instant::now();
     let mut block = vec![0; BLOCK];
     let mut done = 0;
-    while !stop.load(Relaxed) {
+    while done < wanted && !stop.load(Relaxed) {
         match file.read(&mut block) {
             Ok(n) if n > 0 => done += n as u64,
             _ => break,
         }
     }
     if crate::bench::on() {
-        eprintln!("[lecture] {} Mo sur {} en {:.1} s", done >> 20, size >> 20, started.elapsed().as_secs_f32());
+        eprintln!("[lecture] {} Mo sur {} en {:.1} s, mémoire libre {} Mo", done >> 20, size >> 20, started.elapsed().as_secs_f32(), free >> 20);
     }
     done
 }
@@ -90,11 +88,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_the_whole_game_when_it_fits() {
+    fn reads_what_fits_in_memory() {
         let path = std::env::temp_dir().join(format!("reboy-lecture-{}", std::process::id()));
         std::fs::write(&path, vec![1; BLOCK * 2 + 7]).unwrap();
         let go = AtomicBool::new(false);
         assert_eq!(run(&path, &go, 4 << 30), BLOCK as u64 * 2 + 7);
+        assert_eq!(run(&path, &go, (1 << 30) + 1), BLOCK as u64);
         assert_eq!(run(&path, &go, 1 << 30), 0);
         assert_eq!(run(&path, &AtomicBool::new(true), 4 << 30), 0);
         assert!(free_memory() > 0);

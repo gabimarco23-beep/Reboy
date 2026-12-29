@@ -46,6 +46,8 @@
     <string name="export_save">Export save</string>
     <string name="export_save_hint">To a file or Google Drive</string>
     <string name="extensions_hint">%1$s files</string>
+    <string name="game_speed">Game speed</string>
+    <string name="game_speed_hint" formatted="false">100 % = normal speed. Sound follows without changing pitch. Above that, the device must be fast enough.</string>
     <string name="fast_forward_speed">Fast forward speed</string>
     <string name="filter">Filter</string>
     <string name="filter_lcd">LCD screen</string>

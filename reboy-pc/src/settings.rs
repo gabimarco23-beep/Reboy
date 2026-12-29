@@ -155,6 +155,8 @@ pub struct ConsoleSettings {
     /// NDS : écrans inversés. Wii U : GamePad de l'autre côté.
     pub swap_screens: bool,
     pub wiiu_screen: WiiUScreen,
+    /// Vitesse du jeu en %, son compris ; à part de l'avance rapide. Sans effet sur la Wii U, que Cemu cadence lui-même.
+    pub speed: u32,
 }
 
 impl Default for ConsoleSettings {
@@ -169,6 +171,7 @@ impl Default for ConsoleSettings {
             layout: NdsLayout::default(),
             swap_screens: false,
             wiiu_screen: WiiUScreen::default(),
+            speed: 100,
         }
     }
 }

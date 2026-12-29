@@ -291,6 +291,15 @@ pub fn stacked_toggle(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
     old != *value
 }
 
+/// Comme [`slider`], par paliers de `step`.
+pub fn steps(ui: &mut Ui, label: &str, value: &mut u32, range: std::ops::RangeInclusive<u32>, step: u32, unit: &str) -> bool {
+    let mut changed = false;
+    row(ui, label, |ui| {
+        changed = ui.add(egui::Slider::new(value, range).step_by(step as f64).suffix(unit)).changed();
+    });
+    changed
+}
+
 pub fn slider(ui: &mut Ui, label: &str, value: &mut u32, range: std::ops::RangeInclusive<u32>, unit: &str) -> bool {
     let mut changed = false;
     row(ui, label, |ui| {

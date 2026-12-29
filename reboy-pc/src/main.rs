@@ -11,6 +11,7 @@
 mod app;
 mod audio;
 mod background;
+mod bench;
 #[cfg(windows)]
 mod bluetooth;
 mod cast;
@@ -26,6 +27,7 @@ mod rpgsave;
 mod saves;
 mod session;
 mod settings;
+mod stretch;
 mod sync;
 mod ui;
 mod video;

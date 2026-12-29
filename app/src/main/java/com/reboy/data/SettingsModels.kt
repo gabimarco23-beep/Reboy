@@ -181,6 +181,8 @@ data class ConsoleSettings(
     /** En portrait : la manette tactile se pose par-dessus l'image au lieu de réserver sa place (image plus grande). */
     val padOverlay: Boolean = false,
     val fastForwardSpeed: Int = 3,
+    /** Vitesse du jeu en %, son compris ; à part de l'avance rapide. */
+    val gameSpeed: Int = 100,
     val frameSkip: Int = 0,
     val volume: Int = 100,
     val biosMode: BiosMode = BiosMode.BUILT_IN,
@@ -223,7 +225,7 @@ data class ConsoleSettings(
         put("scale", scale.name); put("filter", filter.name); put("colorCorrection", colorCorrection)
         put("frameBlending", frameBlending); put("ndsLanguage", ndsLanguage.name)
         put("ndsLayout", ndsLayout.name); put("ndsLayoutLandscape", ndsLayoutLandscape.name)
-        put("ndsSwapScreens", ndsSwapScreens); put("padOverlay", padOverlay); put("fastForwardSpeed", fastForwardSpeed); put("frameSkip", frameSkip)
+        put("ndsSwapScreens", ndsSwapScreens); put("padOverlay", padOverlay); put("fastForwardSpeed", fastForwardSpeed); put("gameSpeed", gameSpeed); put("frameSkip", frameSkip)
         put("volume", volume); put("biosMode", biosMode.name)
         put("customBiosName", customBiosName ?: JSONObject.NULL)
         put("keyMap", keyMapToJson(keyMap)); put("padOpacity", padOpacity); put("padSize", padSize); put("padSkin", padSkin.name)
@@ -273,6 +275,7 @@ data class ConsoleSettings(
                     ndsSwapScreens = o.optBoolean("ndsSwapScreens", d.ndsSwapScreens),
                     padOverlay = o.optBoolean("padOverlay", d.padOverlay),
                     fastForwardSpeed = o.optInt("fastForwardSpeed", d.fastForwardSpeed),
+                    gameSpeed = o.optInt("gameSpeed", d.gameSpeed).coerceIn(50, 200),
                     frameSkip = o.optInt("frameSkip", d.frameSkip),
                     volume = o.optInt("volume", d.volume),
                     biosMode = enumOr(o.optString("biosMode"), d.biosMode),
@@ -319,6 +322,7 @@ data class GameOverrides(
     val filter: VideoFilter? = null,
     val ndsLayout: NdsLayout? = null,
     val volume: Int? = null,
+    val gameSpeed: Int? = null,
     val keyMap: Map<EmuButton, Int>? = null,
     val n3dsGraphicsApi: N3dsGraphicsApi? = null,
     val n3dsResolutionFactor: Int? = null,
@@ -331,6 +335,7 @@ data class GameOverrides(
         filter?.let { put("filter", it.name) }
         ndsLayout?.let { put("ndsLayout", it.name) }
         volume?.let { put("volume", it) }
+        gameSpeed?.let { put("gameSpeed", it) }
         keyMap?.let { put("keyMap", keyMapToJson(it)) }
         n3dsGraphicsApi?.let { put("n3dsGraphicsApi", it.name) }
         n3dsResolutionFactor?.let { put("n3dsResolutionFactor", it) }
@@ -347,6 +352,7 @@ data class GameOverrides(
                     filter = o.optStringOrNull("filter")?.let { enumOrNull<VideoFilter>(it) },
                     ndsLayout = o.optStringOrNull("ndsLayout")?.let { enumOrNull<NdsLayout>(it) },
                     volume = if (o.has("volume")) o.getInt("volume") else null,
+                    gameSpeed = if (o.has("gameSpeed")) o.getInt("gameSpeed").coerceIn(50, 200) else null,
                     keyMap = o.optJSONObject("keyMap")?.let(::keyMapFromJson),
                     n3dsGraphicsApi = o.optStringOrNull("n3dsGraphicsApi")?.let { enumOrNull<N3dsGraphicsApi>(it) },
                     n3dsResolutionFactor = if (o.has("n3dsResolutionFactor")) o.getInt("n3dsResolutionFactor").coerceIn(1, 4) else null,
@@ -367,6 +373,7 @@ data class EffectiveSettings(
     val scale get() = game.scale ?: console.scale
     val filter get() = game.filter ?: console.filter
     fun ndsLayout(portrait: Boolean) = game.ndsLayout ?: if (portrait) console.ndsLayout else console.ndsLayoutLandscape
+    val gameSpeed get() = (game.gameSpeed ?: console.gameSpeed).coerceIn(50, 200)
     val keyMap get() = game.keyMap ?: console.keyMap
     val n3dsGraphicsApi get() = game.n3dsGraphicsApi ?: console.n3dsGraphicsApi
     val n3dsResolutionFactor get() = (game.n3dsResolutionFactor ?: console.n3dsResolutionFactor).coerceIn(1, 4)

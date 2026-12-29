@@ -49,6 +49,10 @@ fun main() {
     check("jeu 30 FPS, écran 60 Hz", gba / 60, 0.15, 42.0, simulate(gba, { it % 2 == 1 }, 60, 60, 2.0))
     check("RPG Maker 40 FPS, écran 120 Hz", 40.0 / 120, 0.08, 34.0, simulate(40.0, { false }, 120, 120, 2.0))
     check("moteur ralenti à 45 FPS, écran 120 Hz", 45.0 / 120, 0.1, 30.0, simulate(60.0, { false }, 120, 120, 2.0, 60.0 / 45))
+    // Vitesse du jeu : la cadence annoncée la comprend
+    check("jeu 60 FPS à 150 %, écran 120 Hz", gba * 1.5 / 120, 0.12, 24.0, simulate(gba * 1.5, { false }, 120, 120, 2.0))
+    check("jeu 30 FPS à 200 %, écran 120 Hz", gba * 2 / 120, 0.15, 24.0, simulate(gba * 2, { it % 2 == 1 }, 120, 120, 2.0))
+    check("jeu 60 FPS à 50 %, écran 120 Hz", gba * 0.5 / 120, 0.1, 42.0, simulate(gba * 0.5, { false }, 120, 120, 2.0))
     // Rien à intercaler : l'image du jeu tout de suite, sans retard ajouté
     check("jeu 60 FPS, écran 60 Hz", gba / 60, 1.01, 20.0, simulate(gba, { false }, 60, 60, 2.0))
     if (failed) exitProcess(1)

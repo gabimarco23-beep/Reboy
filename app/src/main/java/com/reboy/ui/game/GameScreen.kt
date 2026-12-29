@@ -190,8 +190,8 @@ private fun GameSession(
     val castBottom = remember(game.id) { if (casting && platform.isDualScreen) IntArray(baseW * baseHalfH) else null }
     val castVersion = remember(game.id) { java.util.concurrent.atomic.AtomicLong() }
     val loop = remember(game.id) {
-        EmulationLoop(core, frame, audio, if (platform == com.reboy.core.Platform.N3DS) CpuHint(context) else null) { pixels, fw, fh ->
-            renderer.submit(pixels, fw, fh, core.fps.coerceIn(20.0, 120.0))
+        EmulationLoop(core, frame, audio, if (platform == com.reboy.core.Platform.N3DS) CpuHint(context) else null) { pixels, fw, fh, fps ->
+            renderer.submit(pixels, fw, fh, fps)
             val curScale = (fw / baseW).coerceAtLeast(1)
             if (curScale == 1) {
                 remote.submitFrame(pixels)
@@ -281,6 +281,7 @@ private fun GameSession(
     LaunchedEffect(effective.console.fastForwardSpeed) {
         loop.fastForwardSpeed = effective.console.fastForwardSpeed
     }
+    LaunchedEffect(effective.gameSpeed) { loop.speed = effective.gameSpeed }
     // Mode Remote resté actif à la dernière partie : on se reconnecte tout seul au même PC
     LaunchedEffect(loaded) {
         if (!loaded || casting) return@LaunchedEffect

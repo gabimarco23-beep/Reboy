@@ -17,7 +17,9 @@
 
 Wii U : chaque profil a sa propre console (`saves/wiiu/Profil`), avec les sauvegardes de tous ses jeux. Pas de sauvegarde rapide : Cemu ne sait pas en faire. Mises à jour et DLC : utilise un `.wua` qui les contient. Au clavier : flèches = stick gauche, I J K L = stick droit, T F G H = croix, E / R = ZL / ZR, V / B = clics des sticks.
 
-En jeu : Échap = menu, Tab = avance rapide, F5 / F8 = sauvegarde rapide / chargement, F11 = plein écran, F12 = capture.
+En jeu : Échap = menu, Tab = avance rapide, F5 / F8 = sauvegarde rapide / chargement, F11 = plein écran, F12 = capture. La vitesse du jeu (50 à 200 %, son compris) se règle par console, dans Échap puis Réglages ; pas pour la Wii U, que Cemu cadence lui-même.
+
+Mesurer la fluidité d'un jeu : `REBOY_BENCH=1 reboy --shot <jeu> <image.png> 9000` appuie sur A de temps en temps et écrit, par tranche de 30 secondes, le temps entre deux images et le temps passé dans le moteur.
 
 ## Code
 

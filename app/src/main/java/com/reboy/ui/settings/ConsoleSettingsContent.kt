@@ -132,6 +132,7 @@ fun ConsoleSettingsContent(platform: Platform) {
             ChoiceRow(stringResource(R.string.nds_language), NdsLanguage.entries, s.ndsLanguage, { stringResource(it.label()) }) { v -> update { it.copy(ndsLanguage = v) } }
         }
         StepperRow(stringResource(R.string.frame_skip), s.frameSkip, 0..3) { v -> update { it.copy(frameSkip = v) } }
+        StepperRow(stringResource(R.string.game_speed), s.gameSpeed, 50..200, step = 5, format = { "$it %" }, subtitle = stringResource(R.string.game_speed_hint)) { v -> update { it.copy(gameSpeed = v) } }
         StepperRow(stringResource(R.string.fast_forward_speed), s.fastForwardSpeed, 2..8, format = { "×$it" }) { v -> update { it.copy(fastForwardSpeed = v) } }
 
         SectionHeader(stringResource(R.string.section_sound))
@@ -294,6 +295,14 @@ fun GameSettingsContent(game: Game) {
                 { it?.let { c -> "$c %" } ?: inherit },
             ) { v -> update { it.copy(n3dsCpuClock = v) } }
         }
+
+        ChoiceRow(
+            stringResource(R.string.game_speed),
+            listOf<Int?>(null, 50, 75, 90, 100, 110, 125, 150, 175, 200),
+            o.gameSpeed,
+            { it?.let { v -> "$v %" } ?: inherit },
+            subtitle = stringResource(R.string.game_speed_hint),
+        ) { v -> update { it.copy(gameSpeed = v) } }
 
         SectionHeader(stringResource(R.string.section_sound))
         StepperRow(stringResource(R.string.game_volume), o.volume ?: 100, 0..100, step = 10, format = { "$it %" }) { v -> update { it.copy(volume = v) } }

@@ -176,6 +176,11 @@
     <string name="test_engine_banner">Moteur de test : %1$s sera branché plus tard</string>
     <string name="ui_sounds">Sons d\'interface</string>
     <string name="vibration">Vibration</string>
+    <string name="vibration_hint">Petit choc sous le doigt à chaque touche tactile</string>
+    <string name="vibration_strength">Force de la vibration</string>
+    <string name="vibration_light">Légère</string>
+    <string name="vibration_medium">Moyenne</string>
+    <string name="vibration_strong">Forte</string>
     <string name="volume">Volume général</string>
     <string name="filter_hq">Lissage HQ (contours adoucis)</string>
     <string name="filter_crt">Télé cathodique (CRT)</string>
@@ -413,7 +418,7 @@ Le bouton menu en haut ouvre le menu du jeu.</string>
     <string name="n3ds_motion_sensitivity">Sensibilité des mouvements</string>
     <string name="filter_anime4k">Anime4K</string>
     <string name="pad_skin">Style des boutons</string>
-    <string name="pad_skin_azahar">Azahar 3D</string>
+    <string name="pad_skin_azahar">Azahar</string>
     <string name="pad_skin_glass">Verre dépoli</string>
     <string name="pad_skin_retro">Rétro classique</string>
     <string name="pad_skin_neon">Néon</string>

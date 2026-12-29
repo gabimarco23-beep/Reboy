@@ -32,7 +32,7 @@ class SettingsRepository(context: Context) {
         store.data.map { GeneralSettings.fromJson(it[generalKey]) }.distinctUntilChanged()
 
     fun console(platform: Platform): Flow<ConsoleSettings> =
-        store.data.map { ConsoleSettings.fromJson(it[consoleKey(platform)]) }.distinctUntilChanged()
+        store.data.map { ConsoleSettings.fromJson(it[consoleKey(platform)], platform) }.distinctUntilChanged()
 
     fun game(gameId: String): Flow<GameOverrides> =
         store.data.map { GameOverrides.fromJson(it[gameKey(gameId)]) }.distinctUntilChanged()
@@ -45,7 +45,7 @@ class SettingsRepository(context: Context) {
 
     suspend fun updateConsole(platform: Platform, transform: (ConsoleSettings) -> ConsoleSettings) {
         val key = consoleKey(platform)
-        store.edit { it[key] = transform(ConsoleSettings.fromJson(it[key])).toJson() }
+        store.edit { it[key] = transform(ConsoleSettings.fromJson(it[key], platform)).toJson() }
     }
 
     suspend fun resetConsole(platform: Platform) {

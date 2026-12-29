@@ -72,6 +72,7 @@ import com.reboy.core.Profile
 import com.reboy.data.BackgroundStyle
 import com.reboy.data.GeneralSettings
 import com.reboy.data.StartInterface
+import com.reboy.data.VibrationStrength
 import com.reboy.ui.components.ActionRow
 import com.reboy.ui.cast.CastSetupContent
 import androidx.compose.material.icons.filled.Cast
@@ -224,7 +225,8 @@ private fun GeneralSection() {
     ToggleRow(stringResource(R.string.show_fps), g.showFps) { v -> update { it.copy(showFps = v) } }
 
     SectionHeader(stringResource(R.string.section_controllers))
-    ToggleRow(stringResource(R.string.vibration), g.vibration) { v -> update { it.copy(vibration = v) } }
+    ToggleRow(stringResource(R.string.vibration), g.vibration, stringResource(R.string.vibration_hint)) { v -> update { it.copy(vibration = v) } }
+    if (g.vibration) ChoiceRow(stringResource(R.string.vibration_strength), VibrationStrength.entries, g.vibrationStrength, { stringResource(it.label()) }) { v -> update { it.copy(vibrationStrength = v) } }
     ToggleRow(stringResource(R.string.auto_virtual_pad), g.autoVirtualPad, stringResource(R.string.auto_virtual_pad_hint)) { v -> update { it.copy(autoVirtualPad = v) } }
 }
 

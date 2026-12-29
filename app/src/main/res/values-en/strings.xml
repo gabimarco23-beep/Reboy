@@ -175,6 +175,11 @@
     <string name="test_engine_banner">Test engine: %1$s will be added later</string>
     <string name="ui_sounds">Interface sounds</string>
     <string name="vibration">Vibration</string>
+    <string name="vibration_hint">A small tap under your finger on every touch button</string>
+    <string name="vibration_strength">Vibration strength</string>
+    <string name="vibration_light">Light</string>
+    <string name="vibration_medium">Medium</string>
+    <string name="vibration_strong">Strong</string>
     <string name="volume">Master volume</string>
     <string name="filter_hq">HQ smoothing (soft edges)</string>
     <string name="filter_crt">CRT TV</string>
@@ -412,7 +417,7 @@ The menu button at the top opens the game menu.</string>
     <string name="n3ds_motion_sensitivity">Motion sensitivity</string>
     <string name="filter_anime4k">Anime4K</string>
     <string name="pad_skin">Button skin</string>
-    <string name="pad_skin_azahar">Azahar 3D</string>
+    <string name="pad_skin_azahar">Azahar</string>
     <string name="pad_skin_glass">Frosted glass</string>
     <string name="pad_skin_retro">Classic retro</string>
     <string name="pad_skin_neon">Neon</string>

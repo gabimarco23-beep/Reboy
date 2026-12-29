@@ -61,12 +61,15 @@ import com.reboy.R
 import com.reboy.core.Game
 import com.reboy.core.Profile
 import com.reboy.data.GeneralSettings
+import com.reboy.data.VibrationStrength
 import com.reboy.remote.RemoteSession
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.reboy.ui.components.ActionRow
+import com.reboy.ui.components.ChoiceRow
 import com.reboy.ui.components.ReBoyLogo
 import com.reboy.ui.components.StepperRow
 import com.reboy.ui.components.ToggleRow
+import com.reboy.ui.components.label
 import com.reboy.ui.components.reboyFocus
 import com.reboy.ui.components.rememberUriImage
 import com.reboy.ui.navigation.rememberApp
@@ -235,6 +238,9 @@ private fun QuickSettings(general: GeneralSettings) {
         }
         ToggleRow(stringResource(R.string.mute), general.muted) { m -> scope.launch { app.settings.updateGeneral { it.copy(muted = m) } } }
         ToggleRow(stringResource(R.string.vibration), general.vibration) { v -> scope.launch { app.settings.updateGeneral { it.copy(vibration = v) } } }
+        if (general.vibration) ChoiceRow(stringResource(R.string.vibration_strength), VibrationStrength.entries, general.vibrationStrength, { stringResource(it.label()) }) { v ->
+            scope.launch { app.settings.updateGeneral { it.copy(vibrationStrength = v) } }
+        }
         FluidityRow(general.fluidity) { f -> scope.launch { app.settings.updateGeneral { it.copy(fluidity = f) } } }
         ToggleRow(stringResource(R.string.show_fps), general.showFps) { s -> scope.launch { app.settings.updateGeneral { it.copy(showFps = s) } } }
     }

@@ -24,6 +24,9 @@ fun computeLayout(
     swap: Boolean = false,
     srcWidth: Int = platform.frameWidth,
     srcHeight: Int = platform.frameHeight,
+    /** 3DS debout : voir [stackedLayout]. [alignTop] = contre le haut, la manette tactile étant dessous. */
+    stacked: Boolean = false,
+    alignTop: Boolean = false,
 ): List<ScreenPart> {
     val w = srcWidth.toFloat()
     val h = srcHeight.toFloat()
@@ -45,6 +48,7 @@ fun computeLayout(
     val second = if (swap) top else bottom
     val firstTouch = swap
     val full = Rect(Offset.Zero, area)
+    if (stacked) return stackedLayout(first, second, firstTouch, area, alignTop)
     return when (layout) {
         NdsLayout.VERTICAL -> {
             val blockW = maxOf(first.width, second.width)
@@ -100,6 +104,22 @@ fun computeLayout(
             )
         }
     }
+}
+
+/** 3DS debout : hauteur des deux écrans collés, chacun prenant toute la largeur, pour une largeur de 1. */
+const val STACKED_SCREENS_RATIO = 240f / 400f + 240f / 320f
+
+/** Comme Azahar : les deux écrans collés, chacun en pleine largeur (celui du bas est donc agrandi davantage). */
+private fun stackedLayout(first: Rect, second: Rect, firstTouch: Boolean, area: Size, alignTop: Boolean): List<ScreenPart> {
+    val width = min(area.width, area.height / STACKED_SCREENS_RATIO)
+    val firstH = first.height * width / first.width
+    val secondH = second.height * width / second.width
+    val left = (area.width - width) / 2f
+    val y = if (alignTop) 0f else (area.height - firstH - secondH) / 2f
+    return listOf(
+        ScreenPart(first, Rect(left, y, left + width, y + firstH), width / first.width, firstTouch),
+        ScreenPart(second, Rect(left, y + firstH, left + width, y + firstH + secondH), width / second.width, !firstTouch),
+    )
 }
 
 /**

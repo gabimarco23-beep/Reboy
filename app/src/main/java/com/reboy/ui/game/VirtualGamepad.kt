@@ -335,11 +335,14 @@ private fun StackedPad(
         if (onRightStick != null) group("cstick", at(w - u * 146f, u * 212f, u * 52f, u * 52f)) {
             CirclePad(u * 52f, skin, haptics, onRightStick, "C")
         }
-        group("select", at(w / 2, u * 166f, u * 36f, u * 36f)) {
-            PadButton("SELECT", EmuButton.SELECT, u * 36f, u * 36f, CircleShape, skin, haptics, onButton)
+        // Ronds chez Azahar ; les autres habillages écrivent plus gros, il leur faut une pastille
+        val smallW = if (azahar) u * 36f else u * 60f
+        val smallH = if (azahar) u * 36f else u * 30f
+        group("select", at(w / 2, u * 166f, smallW, smallH)) {
+            PadButton("SELECT", EmuButton.SELECT, smallW, smallH, RoundedCornerShape(50), skin, haptics, onButton)
         }
-        group("start", at(w / 2, u * 112f, u * 36f, u * 36f)) {
-            PadButton("START", EmuButton.START, u * 36f, u * 36f, CircleShape, skin, haptics, onButton)
+        group("start", at(w / 2, u * 112f, smallW, smallH)) {
+            PadButton("START", EmuButton.START, smallW, smallH, RoundedCornerShape(50), skin, haptics, onButton)
         }
         // Losange plus aéré que des touches collées : 94 entre deux centres opposés, touches de 46
         group("actions", at(w - u * 78f, u * 140f, u * 140f, u * 140f)) {

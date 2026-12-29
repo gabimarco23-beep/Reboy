@@ -102,7 +102,7 @@ fun AzaharFace(label: String, width: Dp, height: Dp, shape: Shape, pressed: Bool
         contentAlignment = Alignment.Center,
     ) {
         // Taille tirée de la touche, pas de la taille du texte d'Android : SELECT doit tenir dans son rond
-        val fontSize = with(LocalDensity.current) { minOf(height * 0.56f, width * 0.96f / (0.64f * label.length.coerceAtLeast(1))).toSp() }
+        val fontSize = with(LocalDensity.current) { minOf(height * 0.56f, width * 0.9f / (0.64f * label.length.coerceAtLeast(1))).toSp() }
         Text(label, color = Ink.copy(alpha = 0.92f), fontSize = fontSize, lineHeight = fontSize, maxLines = 1, softWrap = false)
     }
 }
@@ -151,7 +151,7 @@ fun AzaharDpad(size: Dp, haptics: PadHaptics, onButton: (EmuButton, Boolean) -> 
         drawPath(cross, faceBrush(alpha, false, null, s))
         clipPath(cross) {
             held.forEach { d ->
-                val (from, box) = armOf(d, near, arm, s)
+                val (from, box) = armOf(d, near, arm)
                 drawRect(Color.White.copy(alpha = 0.4f), from, box)
             }
         }
@@ -169,7 +169,7 @@ fun AzaharDpad(size: Dp, haptics: PadHaptics, onButton: (EmuButton, Boolean) -> 
     }
 }
 
-private fun armOf(d: EmuButton, near: Float, arm: Float, s: Float): Pair<Offset, Size> = when (d) {
+private fun armOf(d: EmuButton, near: Float, arm: Float): Pair<Offset, Size> = when (d) {
     EmuButton.UP -> Offset(near, 0f) to Size(arm, near)
     EmuButton.DOWN -> Offset(near, near + arm) to Size(arm, near)
     EmuButton.LEFT -> Offset(0f, near) to Size(near, arm)

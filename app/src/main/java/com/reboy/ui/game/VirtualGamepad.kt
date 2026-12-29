@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -196,10 +197,10 @@ fun VirtualGamepad(
             }
         }
 
-        // Stick C, au-dessus de X comme sur la console
+        // Stick C, à gauche de X et au-dessus de Y comme sur la New 3DS
         if (onRightStick != null && platform == Platform.N3DS) {
-            group("cstick", Modifier.align(Alignment.BottomEnd).padding(bottom = clusterLift + action * 3f + 6.dp)) {
-                CirclePad(unit * 1.15f, skin, vibration, onRightStick)
+            group("cstick", Modifier.align(Alignment.BottomEnd).padding(bottom = clusterLift + action * 2f + 4.dp, end = action * 2f + 4.dp)) {
+                CirclePad(unit * 1.1f, skin, vibration, onRightStick, "C")
             }
         }
 
@@ -609,6 +610,8 @@ private fun CirclePad(
     val palette = skinPalette(skin)
     val knobSize = size * 0.48f
     val maxTravelPx = with(density) { ((size - knobSize) / 2f).toPx() }.coerceAtLeast(1f)
+    // Un menu qui s'ouvre pendant qu'on pousse le stick ne doit pas le laisser poussé
+    DisposableEffect(Unit) { onDispose { currentCallback(0f, 0f) } }
 
     Box(
         Modifier

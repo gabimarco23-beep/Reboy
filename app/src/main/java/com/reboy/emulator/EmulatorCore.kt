@@ -78,6 +78,9 @@ interface EmulatorCore {
     /** Stick analogique / Circle Pad 3DS : composantes normalisées entre -1 et 1. */
     fun setAnalog(x: Float, y: Float) {}
 
+    /** Stick C de la New 3DS, mêmes valeurs. */
+    fun setRightStick(x: Float, y: Float) {}
+
     /** Vrai si le jeu a lu un capteur de mouvement depuis le dernier appel. */
     fun takeMotionUse(): Boolean = false
 

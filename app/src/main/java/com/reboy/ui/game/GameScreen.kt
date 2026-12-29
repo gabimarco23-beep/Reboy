@@ -165,6 +165,8 @@ private fun GameSession(
     val console by app.settings.console(platform).collectAsStateWithLifecycle(initialConsole)
     val overrides by app.settings.game(game.id).collectAsStateWithLifecycle(initialOverrides)
     val effective = EffectiveSettings(platform, general, console, overrides)
+    // Seule la New 3DS a un stick C
+    val hasCStick = platform == com.reboy.core.Platform.N3DS && console.n3dsNew3ds
     val settingsState = rememberUpdatedState(effective)
 
     // ---- Moteur ----
@@ -442,6 +444,7 @@ private fun GameSession(
                         },
                         toggleFastForward = { fastForward = !fastForward },
                         setAnalog = { x, y -> core.setAnalog(x, y) },
+                        setRightStick = if (hasCStick) core::setRightStick else null,
                         bottomScreen = castBottom,
                         bottomVersion = castVersion,
                     ),
@@ -564,6 +567,7 @@ private fun GameSession(
                 onButton = { b, p -> core.setButton(b, p) },
                 onFastForward = { fastForward = !fastForward },
                 onAnalog = { x, y -> core.setAnalog(x, y) },
+                onRightStick = if (hasCStick) core::setRightStick else null,
                 onKey = { code, down -> core.sendKey(code, code, down) },
             )
         }

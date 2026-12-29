@@ -32,6 +32,7 @@ internal object LibretroBridge {
     @JvmStatic external fun nativeFps(): Double
     @JvmStatic external fun nativeSetButtons(mask: Int)
     @JvmStatic external fun nativeSetAnalog(x: Int, y: Int)
+    @JvmStatic external fun nativeSetRightAnalog(x: Int, y: Int)
     @JvmStatic external fun nativeSetMotionAvailable(accelerometer: Boolean, gyroscope: Boolean)
     @JvmStatic external fun nativeSetAccelerometer(x: Float, y: Float, z: Float)
     @JvmStatic external fun nativeSetGyroscope(x: Float, y: Float, z: Float)

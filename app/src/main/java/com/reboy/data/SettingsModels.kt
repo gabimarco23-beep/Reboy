@@ -216,7 +216,7 @@ data class ConsoleSettings(
     val n3dsRegion: N3dsRegion = N3dsRegion.AUTO,
     val n3dsVirtualSd: Boolean = true,
     val n3dsAudioEmulation: N3dsAudioEmulation = N3dsAudioEmulation.HLE,
-    val n3dsRightAnalog: N3dsRightAnalog = N3dsRightAnalog.C_STICK_AND_TOUCH,
+    val n3dsRightAnalog: N3dsRightAnalog = N3dsRightAnalog.C_STICK,
     val n3dsAnalogDeadzone: Int = 15,
     val n3dsMotion: Boolean = true,
     val n3dsMotionSensitivity: Int = 100,
@@ -250,7 +250,8 @@ data class ConsoleSettings(
         put("n3dsRegion", n3dsRegion.name)
         put("n3dsVirtualSd", n3dsVirtualSd)
         put("n3dsAudioEmulation", n3dsAudioEmulation.name)
-        put("n3dsRightAnalog", n3dsRightAnalog.name)
+        // « n3dsRightAnalog » avant que le stick C existe : son ancienne valeur ferait apparaître un curseur tactile
+        put("n3dsCStick", n3dsRightAnalog.name)
         put("n3dsAnalogDeadzone", n3dsAnalogDeadzone)
         put("n3dsMotion", n3dsMotion)
         put("n3dsMotionSensitivity", n3dsMotionSensitivity)
@@ -306,7 +307,7 @@ data class ConsoleSettings(
                     n3dsRegion = enumOr(o.optString("n3dsRegion"), d.n3dsRegion),
                     n3dsVirtualSd = o.optBoolean("n3dsVirtualSd", d.n3dsVirtualSd),
                     n3dsAudioEmulation = enumOr(o.optString("n3dsAudioEmulation"), d.n3dsAudioEmulation),
-                    n3dsRightAnalog = enumOr(o.optString("n3dsRightAnalog"), d.n3dsRightAnalog),
+                    n3dsRightAnalog = enumOr(o.optString("n3dsCStick"), d.n3dsRightAnalog),
                     n3dsAnalogDeadzone = o.optInt("n3dsAnalogDeadzone", d.n3dsAnalogDeadzone).coerceIn(0, 35),
                     n3dsMotion = o.optBoolean("n3dsMotion", d.n3dsMotion),
                     n3dsMotionSensitivity = o.optInt("n3dsMotionSensitivity", d.n3dsMotionSensitivity).coerceIn(10, 200),

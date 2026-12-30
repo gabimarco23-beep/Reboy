@@ -28,8 +28,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -42,10 +40,13 @@ import kotlin.math.hypot
 /*
  * Habillage Azahar : touches gris clair translucides à lettres noires (le jeu reste visible dessous),
  * croix d'une seule pièce et stick à cuvette sombre et chapeau bombé. Redessiné ici, sans image.
+ * Sous le doigt tout s'inverse, comme dans Azahar : touche noire, lettre blanche.
  */
 
 private val Face = Color(0xFFDEDEDE)
 private val Ink = Color(0xFF111111)
+private val PressedFace = Color(0xFF151515)
+private val PressedInk = Color(0xFFEAEAEA)
 
 /** Transparence des faces : 0,5 comme Azahar au réglage d'origine (60 %), plus pleines au-delà. */
 val LocalAzaharFace = compositionLocalOf { 0.5f }
@@ -56,8 +57,11 @@ fun azaharFaceAlpha(opacity: Float) = 0.5f + ((opacity - 0.6f) / 0.4f).coerceIn(
 fun azaharLayerAlpha(opacity: Float) = (opacity / 0.6f).coerceIn(0f, 1f)
 
 private fun faceBrush(alpha: Float, pressed: Boolean, tint: Color?, height: Float): Brush {
-    val base = if (tint == null) Face else lerp(Face, tint, 0.55f)
-    val a = if (pressed) (alpha + 0.3f).coerceAtMost(0.95f) else alpha
+    val normal = if (tint == null) Face else lerp(Face, tint, 0.55f)
+    val base = if (pressed) lerp(PressedFace, normal, if (tint == null) 0f else 0.12f) else normal
+    // Une touche noire se verrait mal sur une image sombre : un peu plus pleine
+    val a = if (pressed) (alpha + 0.25f).coerceAtMost(0.95f) else alpha
+    if (pressed) return Brush.verticalGradient(listOf(base.copy(alpha = a), base.copy(alpha = a)), endY = height)
     return Brush.verticalGradient(
         0f to lerp(base, Color.White, 0.35f).copy(alpha = a),
         0.5f to base.copy(alpha = a),
@@ -86,10 +90,6 @@ fun AzaharFace(label: String, width: Dp, height: Dp, shape: Shape, pressed: Bool
     Box(
         modifier
             .size(width, height)
-            .graphicsLayer {
-                scaleX = if (pressed) 0.94f else 1f
-                scaleY = if (pressed) 0.94f else 1f
-            }
             .drawWithCache {
                 val outline = shape.createOutline(size, layoutDirection, this)
                 val face = faceBrush(alpha, pressed, tint, size.height)
@@ -103,7 +103,7 @@ fun AzaharFace(label: String, width: Dp, height: Dp, shape: Shape, pressed: Bool
     ) {
         // Taille tirée de la touche, pas de la taille du texte d'Android : SELECT doit tenir dans son rond
         val fontSize = with(LocalDensity.current) { minOf(height * 0.56f, width * 0.9f / (0.64f * label.length.coerceAtLeast(1))).toSp() }
-        Text(label, color = Ink.copy(alpha = 0.92f), fontSize = fontSize, lineHeight = fontSize, maxLines = 1, softWrap = false)
+        Text(label, color = (if (pressed) PressedInk else Ink).copy(alpha = 0.92f), fontSize = fontSize, lineHeight = fontSize, maxLines = 1, softWrap = false)
     }
 }
 
@@ -148,32 +148,24 @@ fun AzaharDpad(size: Dp, haptics: PadHaptics, onButton: (EmuButton, Boolean) -> 
             Path().apply { addRoundRect(RoundRect(Rect(near, 0f, near + arm, s), round)) },
             Path().apply { addRoundRect(RoundRect(Rect(0f, near, s, near + arm), round)) },
         )
-        drawPath(cross, faceBrush(alpha, false, null, s))
-        clipPath(cross) {
-            held.forEach { d ->
-                val (from, box) = armOf(d, near, arm)
-                drawRect(Color.White.copy(alpha = 0.4f), from, box)
-            }
-        }
+        // Poussée, la croix entière devient noire et seuls les traits des directions tenues s'allument
+        val pushed = held.isNotEmpty()
+        drawPath(cross, faceBrush(alpha, pushed, null, s))
         drawPath(cross, rimBrush(s), style = Stroke(1.dp.toPx()))
         // Un trait gravé au milieu de chaque branche
         val long = s * 0.13f
         val thin = s * 0.045f
         val mid = s / 2f
         val far = near / 2f + s * 0.015f
-        fun mark(cx: Float, cy: Float, w: Float, h: Float) = drawRect(Ink.copy(alpha = 0.92f), Offset(cx - w / 2, cy - h / 2), Size(w, h))
-        mark(mid, far, thin, long)
-        mark(mid, s - far, thin, long)
-        mark(far, mid, long, thin)
-        mark(s - far, mid, long, thin)
+        fun mark(d: EmuButton, cx: Float, cy: Float, w: Float, h: Float) {
+            val color = if (!pushed) Ink.copy(alpha = 0.92f) else PressedInk.copy(alpha = if (d in held) 0.92f else 0.35f)
+            drawRect(color, Offset(cx - w / 2, cy - h / 2), Size(w, h))
+        }
+        mark(EmuButton.UP, mid, far, thin, long)
+        mark(EmuButton.DOWN, mid, s - far, thin, long)
+        mark(EmuButton.LEFT, far, mid, long, thin)
+        mark(EmuButton.RIGHT, s - far, mid, long, thin)
     }
-}
-
-private fun armOf(d: EmuButton, near: Float, arm: Float): Pair<Offset, Size> = when (d) {
-    EmuButton.UP -> Offset(near, 0f) to Size(arm, near)
-    EmuButton.DOWN -> Offset(near, near + arm) to Size(arm, near)
-    EmuButton.LEFT -> Offset(0f, near) to Size(near, arm)
-    else -> Offset(near + arm, near) to Size(near, arm)
 }
 
 /** Diamètre du chapeau du stick, par rapport à la cuvette. */
@@ -192,15 +184,19 @@ fun DrawScope.drawAzaharStickBase() {
     drawCircle(Brush.verticalGradient(listOf(Color(0xFF242424), Color(0xFF585858))), r * 0.975f, style = Stroke(r * 0.05f))
 }
 
-/** Chapeau bombé : bord biseauté éclairé d'en haut, dessus en léger creux. */
+/** Chapeau bombé : bord biseauté éclairé d'en haut, dessus en léger creux. Sous le doigt : noir, cerclé de clair. */
 fun DrawScope.drawAzaharStickKnob(active: Boolean) {
     val r = size.minDimension / 2f
     drawCircle(Brush.radialGradient(0.8f to Color.Black.copy(alpha = 0.55f), 1f to Color.Transparent, center = center, radius = r * 1.15f), r * 1.15f)
+    if (active) {
+        drawCircle(Color(0xFF060606), r, alpha = 0.95f)
+        drawCircle(PressedInk, r * 0.81f, alpha = 0.85f, style = Stroke(r * 0.07f))
+        return
+    }
     drawCircle(Brush.verticalGradient(listOf(Color(0xFF757575), Color(0xFF545454), Color(0xFF353333))), r)
-    val lift = if (active) 0.18f else 0f
     drawCircle(
         Brush.linearGradient(
-            listOf(lerp(Color(0xFF4E4E4E), Color.White, lift), lerp(Color(0xFF6A6A6A), Color.White, lift)),
+            listOf(Color(0xFF4E4E4E), Color(0xFF6A6A6A)),
             start = Offset(size.width * 0.2f, size.height * 0.1f), end = Offset(size.width * 0.7f, size.height * 0.95f),
         ),
         r * 0.85f,

@@ -9,7 +9,9 @@ import com.reboy.core.Platform
 import com.reboy.data.BiosChoice
 import com.reboy.data.EffectiveSettings
 import com.reboy.data.GpuDriverManager
+import com.reboy.data.MAX_N3DS_RESOLUTION
 import com.reboy.data.N3dsGraphicsApi
+import com.reboy.data.SaveManager
 import java.io.File
 import java.io.RandomAccessFile
 
@@ -65,6 +67,7 @@ class LibretroCore(
             // Azahar stocke ses sauvegardes dans <saveDir>/Azahar/sdmc/Nintendo 3DS/.../title/00040000/<id>/data/00000001/main
             saveDir = (request.saveDirOverride ?: request.saveFile.parentFile!!).apply { mkdirs() }
             rom = copyRom(context, request.rom, request.saveFile)
+            hasTexturePacks = File(saveDir, "${SaveManager.N3DS_LOAD_REL}/textures").walkTopDown().any { it.isFile }
         } else {
             saveDir = (request.saveDirOverride ?: request.saveFile.parentFile!!).apply { mkdirs() }
             rom = copyRom(context, request.rom, request.saveFile)
@@ -88,6 +91,7 @@ class LibretroCore(
                 driverLib = driver?.libraryName.orEmpty(),
                 preferVulkan = wantVulkan,
             )
+            LibretroBridge.nativeSetDirect(platform == Platform.N3DS && request.settings?.console?.n3dsDirectDisplay != false)
             check(LibretroBridge.nativeInit(corePath.path, systemDir.path, saveDir.path)) { "impossible d'ouvrir ${spec.displayName}" }
             val sys = LibretroBridge.nativeSystemInfo()
             info = info.copy(license = spec.license, name = sys[0].ifBlank { spec.displayName }, version = sys[1])
@@ -146,6 +150,8 @@ class LibretroCore(
         else -> "1.0"
     }
 
+    private var hasTexturePacks = false
+
     private fun n3dsRules(settings: EffectiveSettings?, liveOnly: Boolean): List<Rule> {
         val c = settings?.console
         return buildList {
@@ -166,13 +172,14 @@ class LibretroCore(
                 add(Rule("^citra_use_virtual_sd$", flag(c?.n3dsVirtualSd ?: true)))
                 add(Rule("^citra_audio_emulation$", Regex.escape(c?.n3dsAudioEmulation?.coreValue ?: "hle"), "hle"))
             }
-            val res = (settings?.n3dsResolutionFactor ?: 1).coerceIn(1, 4)
+            val res = (settings?.n3dsResolutionFactor ?: 1).coerceIn(1, MAX_N3DS_RESOLUTION)
             add(Rule("^citra_resolution_factor$", "^$res$", "^${res}x"))
             add(Rule("^citra_shaders_accurate_mul$", flag(c?.n3dsAccurateMul ?: true)))
             val texFilter = c?.n3dsTextureFilter?.coreValue ?: "none"
             add(Rule("^citra_texture_filter$", Regex.escape(texFilter), if (texFilter == "xBRZ") "xBRZ.*" else Regex.escape(texFilter), "none"))
             add(Rule("^citra_texture_sampling$", Regex.escape(c?.n3dsTextureSampling?.coreValue ?: "GameControlled"), "GameControlled"))
-            add(Rule("^citra_custom_textures$", flag(c?.n3dsCustomTextures ?: false)))
+            // Sans aucun pack, le moteur chercherait chaque texture pour rien
+            add(Rule("^citra_custom_textures$", flag(hasTexturePacks && c?.n3dsCustomTextures == true)))
             add(Rule("^citra_dump_textures$", flag(c?.n3dsDumpTextures ?: false)))
             add(Rule("^citra_render_3d$", Regex.escape(c?.n3dsRender3d?.coreValue ?: "off"), "off"))
             val depth = ((c?.n3dsFactor3d ?: 0).coerceIn(0, 100) / 10) * 10
@@ -267,6 +274,17 @@ class LibretroCore(
     }
 
     override fun runFrameNoCopy(frame: FrameBuffer) = runFrame(frame, copy = false)
+
+    override val canRunDirect: Boolean get() = loaded && LibretroBridge.nativeDirectReady()
+
+    override fun runFrameDirect(): Boolean = synchronized(LibretroBridge.lock) { loaded && LibretroBridge.nativeRunDirect() != 0L }
+
+    override fun readDirect(frame: FrameBuffer): Boolean = synchronized(LibretroBridge.lock) {
+        val size = if (loaded) LibretroBridge.nativeDirectSize() else 0L
+        if (size == 0L) return false
+        frame.resize((size ushr 32).toInt(), size.toInt())
+        LibretroBridge.nativeDirectRead(frame.pixels)
+    }
 
     override fun drainAudio(): ShortArray? = synchronized(LibretroBridge.lock) {
         if (loaded) LibretroBridge.nativeDrainAudio() else null

@@ -30,6 +30,9 @@ enum class NdsLanguage(vararg val coreValues: String) {
 /** Disposition des deux écrans NDS. [LARGE_SMALL] = grand écran + petit écran à droite (façon DraStic). */
 enum class NdsLayout { VERTICAL, SIDE_BY_SIDE, LARGE_SMALL, TOP_FOCUS, BOTTOM_FOCUS }
 
+/** Au-delà de 6× (2400 × 2880), aucun écran de téléphone ne montre la différence. */
+const val MAX_N3DS_RESOLUTION = 6
+
 /** API graphique Azahar (3DS). Vulkan prend en charge les pilotes Mesa Turnip via libadrenotools. */
 enum class N3dsGraphicsApi(val coreValue: String) {
     OPENGL("OpenGL"),
@@ -199,6 +202,8 @@ data class ConsoleSettings(
     /** Identifiant du pilote Turnip importé (null = pilote Vulkan système Android). */
     val n3dsCustomDriverId: String? = null,
     val n3dsResolutionFactor: Int = 1,
+    /** L'image va droit à l'écran sans repasser par le processeur ; à couper si l'image s'affiche mal. */
+    val n3dsDirectDisplay: Boolean = true,
     val n3dsHwShader: Boolean = true,
     val n3dsShaderJit: Boolean = true,
     val n3dsAccurateMul: Boolean = false,
@@ -234,6 +239,7 @@ data class ConsoleSettings(
         put("n3dsGraphicsApi", n3dsGraphicsApi.name)
         put("n3dsCustomDriverId", n3dsCustomDriverId ?: JSONObject.NULL)
         put("n3dsResolutionFactor", n3dsResolutionFactor)
+        put("n3dsDirectDisplay", n3dsDirectDisplay)
         put("n3dsHwShader", n3dsHwShader)
         put("n3dsShaderJit", n3dsShaderJit)
         put("n3dsAccurateMul", n3dsAccurateMul)
@@ -298,7 +304,8 @@ data class ConsoleSettings(
                     n64ResolutionFactor = o.optInt("n64ResolutionFactor", d.n64ResolutionFactor).coerceIn(1, 4),
                     n3dsGraphicsApi = enumOr(o.optString("n3dsGraphicsApi"), d.n3dsGraphicsApi),
                     n3dsCustomDriverId = o.optStringOrNull("n3dsCustomDriverId"),
-                    n3dsResolutionFactor = o.optInt("n3dsResolutionFactor", d.n3dsResolutionFactor).coerceIn(1, 4),
+                    n3dsResolutionFactor = o.optInt("n3dsResolutionFactor", d.n3dsResolutionFactor).coerceIn(1, MAX_N3DS_RESOLUTION),
+                    n3dsDirectDisplay = o.optBoolean("n3dsDirectDisplay", d.n3dsDirectDisplay),
                     n3dsHwShader = o.optBoolean("n3dsHwShader", d.n3dsHwShader),
                     n3dsShaderJit = o.optBoolean("n3dsShaderJit", d.n3dsShaderJit),
                     n3dsAccurateMul = o.optBoolean("n3dsAccurateMul", d.n3dsAccurateMul),
@@ -365,7 +372,7 @@ data class GameOverrides(
                     gameSpeed = if (o.has("gameSpeed")) o.getInt("gameSpeed").coerceIn(50, 200) else null,
                     keyMap = o.optJSONObject("keyMap")?.let(::keyMapFromJson),
                     n3dsGraphicsApi = o.optStringOrNull("n3dsGraphicsApi")?.let { enumOrNull<N3dsGraphicsApi>(it) },
-                    n3dsResolutionFactor = if (o.has("n3dsResolutionFactor")) o.getInt("n3dsResolutionFactor").coerceIn(1, 4) else null,
+                    n3dsResolutionFactor = if (o.has("n3dsResolutionFactor")) o.getInt("n3dsResolutionFactor").coerceIn(1, MAX_N3DS_RESOLUTION) else null,
                     n3dsCpuClock = if (o.has("n3dsCpuClock")) o.getInt("n3dsCpuClock").coerceIn(25, 400) else null,
                 )
             }.getOrDefault(GameOverrides())
@@ -386,7 +393,7 @@ data class EffectiveSettings(
     val gameSpeed get() = (game.gameSpeed ?: console.gameSpeed).coerceIn(50, 200)
     val keyMap get() = game.keyMap ?: console.keyMap
     val n3dsGraphicsApi get() = game.n3dsGraphicsApi ?: console.n3dsGraphicsApi
-    val n3dsResolutionFactor get() = (game.n3dsResolutionFactor ?: console.n3dsResolutionFactor).coerceIn(1, 4)
+    val n3dsResolutionFactor get() = (game.n3dsResolutionFactor ?: console.n3dsResolutionFactor).coerceIn(1, MAX_N3DS_RESOLUTION)
     /** Définition de l'image, en multiple de celle de la console. */
     val resolutionFactor get() = when (platform) {
         Platform.N3DS -> n3dsResolutionFactor

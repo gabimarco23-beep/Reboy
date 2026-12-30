@@ -46,6 +46,15 @@ void reboy_vk_end_frame(unsigned width, unsigned height, bool flip_y, bool copy)
 /* Prochaine image à montrer, valable jusqu'à la suivante ; false s'il n'y a rien de nouveau. [latest] : voir ring_pick. */
 bool reboy_vk_next_image(bool latest, GpuImage *out);
 
+/*
+ * Affichage direct (voir reboy_direct.h) : l'image du cœur est copiée par la carte graphique dans un
+ * AHardwareBuffer que l'écran lit en OpenGL. [set_direct] avant reboy_vk_init ; [direct_ready] après.
+ * direct_frame s'appelle avant reboy_vk_end_frame ; false : cette carte ne sait pas faire.
+ */
+void reboy_vk_set_direct(bool on);
+bool reboy_vk_direct_ready(void);
+bool reboy_vk_direct_frame(unsigned width, unsigned height, bool flip_y);
+
 /* Libère les ressources Vulkan de la session courante. */
 void reboy_vk_teardown(void);
 

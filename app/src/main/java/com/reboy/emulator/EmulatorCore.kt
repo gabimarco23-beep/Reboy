@@ -70,6 +70,15 @@ interface EmulatorCore {
     /** Comme [runFrame], sans recopier l'image (avance rapide : images jamais affichées). */
     fun runFrameNoCopy(frame: FrameBuffer) = runFrame(frame)
 
+    /** Vrai si l'image peut aller à l'écran sans passer par la mémoire du processeur (3DS, N64). */
+    val canRunDirect: Boolean get() = false
+
+    /** Avance d'une image, envoyée droit à l'écran. Vrai s'il y a une nouvelle image à montrer. */
+    fun runFrameDirect(): Boolean = false
+
+    /** Relit dans [frame] la dernière image envoyée par [runFrameDirect] (captures). */
+    fun readDirect(frame: FrameBuffer): Boolean = false
+
     /** Son produit depuis le dernier appel (stéréo 16 bits, 48 kHz), ou null si aucun. */
     fun drainAudio(): ShortArray? = null
 

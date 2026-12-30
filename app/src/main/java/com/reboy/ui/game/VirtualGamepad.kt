@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
@@ -775,12 +776,14 @@ private fun CirclePad(
     val haptic by rememberUpdatedState(haptics)
     val currentCallback by rememberUpdatedState(onAnalog)
     var knob by remember { mutableStateOf(Offset.Zero) }
+    // Azahar : le stick entier vient se centrer sous le doigt, et retourne à sa place une fois lâché
+    var shift by remember { mutableStateOf(Offset.Zero) }
     val currentClick by rememberUpdatedState(onClick)
     var active by remember { mutableStateOf(false) }
     val palette = skinPalette(skin)
     val azahar = skin == PadSkin.AZAHAR
     val knobSize = size * if (azahar) AZAHAR_KNOB else 0.48f
-    val maxTravelPx = with(density) { (if (azahar) size * 0.26f else (size - knobSize) / 2f).toPx() }.coerceAtLeast(1f)
+    val maxTravelPx = with(density) { (if (azahar) size / 2f else (size - knobSize) / 2f).toPx() }.coerceAtLeast(1f)
     // Un menu qui s'ouvre pendant qu'on pousse le stick ne doit pas le laisser poussé
     DisposableEffect(Unit) { onDispose { currentCallback(0f, 0f) } }
 
@@ -788,7 +791,7 @@ private fun CirclePad(
         Modifier
             .size(size)
             .then(
-                if (azahar) Modifier.drawBehind { drawAzaharStickBase() }
+                if (azahar) Modifier.drawBehind { translate(shift.x, shift.y) { drawAzaharStickBase() } }
                 else Modifier
                     .then(if (palette.useShadow) Modifier.shadow(6.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
                     .background(
@@ -801,7 +804,7 @@ private fun CirclePad(
                         shape = CircleShape,
                     )
             )
-            .pointerInput(Unit) {
+            .pointerInput(azahar, maxTravelPx) {
                 var lastTap = Long.MIN_VALUE / 2
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -811,7 +814,9 @@ private fun CirclePad(
                     if (clicked) currentClick?.invoke(true)
                     active = true
                     haptic.press()
-                    val center = Offset(this.size.width / 2f, this.size.height / 2f)
+                    val middle = Offset(this.size.width / 2f, this.size.height / 2f)
+                    val center = if (azahar) down.position else middle
+                    shift = center - middle
                     fun update(pos: Offset) {
                         val dx = pos.x - center.x
                         val dy = pos.y - center.y
@@ -833,6 +838,7 @@ private fun CirclePad(
                     } while (change.pressed)
                     active = false
                     knob = Offset.Zero
+                    shift = Offset.Zero
                     currentCallback(0f, 0f)
                     if (clicked) currentClick?.invoke(false)
                     lastTap = if (still && !clicked && end - down.uptimeMillis < 220) end else Long.MIN_VALUE / 2
@@ -854,8 +860,8 @@ private fun CirclePad(
         Box(
             Modifier
                 .offset(
-                    x = with(density) { knob.x.toDp() },
-                    y = with(density) { knob.y.toDp() },
+                    x = with(density) { (shift.x + knob.x).toDp() },
+                    y = with(density) { (shift.y + knob.y).toDp() },
                 )
                 .size(knobSize)
                 .then(
@@ -875,7 +881,7 @@ private fun CirclePad(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            if (label != null) Text(label, color = if (azahar) Color.Black.copy(alpha = 0.75f) else palette.glyph.copy(alpha = 0.8f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            if (label != null) Text(label, color = if (azahar) (if (active) Color.White else Color.Black).copy(alpha = 0.75f) else palette.glyph.copy(alpha = 0.8f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
             if (skin != PadSkin.MINIMAL && !azahar) {
                 Canvas(Modifier.fillMaxSize()) {
                     val r = this.size.minDimension / 2f

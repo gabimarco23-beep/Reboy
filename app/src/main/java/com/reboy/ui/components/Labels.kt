@@ -11,6 +11,7 @@ import com.reboy.data.BackgroundStyle
 import com.reboy.data.BiosMode
 import com.reboy.data.N3dsAudioEmulation
 import com.reboy.data.N3dsGraphicsApi
+import com.reboy.data.N3dsPreset
 import com.reboy.data.N3dsRegion
 import com.reboy.data.N3dsRightAnalog
 import com.reboy.data.N3dsStereoMode
@@ -75,6 +76,13 @@ import com.reboy.data.VideoFilter
     N3dsGraphicsApi.OPENGL -> R.string.n3ds_api_opengl
     N3dsGraphicsApi.VULKAN -> R.string.n3ds_api_vulkan
     N3dsGraphicsApi.SOFTWARE -> R.string.n3ds_api_software
+}
+
+@StringRes fun N3dsPreset.label() = when (this) {
+    N3dsPreset.SMOOTH -> R.string.n3ds_preset_smooth
+    N3dsPreset.BALANCED -> R.string.n3ds_preset_balanced
+    N3dsPreset.BEAUTIFUL -> R.string.n3ds_preset_beautiful
+    N3dsPreset.MAXIMUM -> R.string.n3ds_preset_maximum
 }
 
 @StringRes fun N3dsTextureFilter.label() = when (this) {

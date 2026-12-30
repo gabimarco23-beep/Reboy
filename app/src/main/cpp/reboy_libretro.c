@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "libretro.h"
+#include "reboy_direct.h"
 #include "reboy_vulkan.h"
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
@@ -194,6 +195,12 @@ static int pack_next = 0, pack_calm = 0;
 static bool pack_on = false;
 static bool want_image = true;   /* faux pendant les images sautées de l'avance rapide */
 static bool images_skipped = false; /* des images ont été sautées depuis la dernière montrée */
+static bool direct_wanted = true;  /* réglage du joueur */
+static bool direct_on = false;     /* le moteur sait montrer ses images sans les relire : voir reboy_direct.h */
+static bool direct_frame = false;  /* l'image en cours part directement à l'écran */
+static bool direct_shared = false; /* le contexte OpenGL du moteur partage ses textures avec l'écran */
+static unsigned direct_w = 0, direct_h = 0;
+static bool size_known = false;    /* 3DS : l'image hors écran suit la taille exacte de l'image */
 static bool last_skipped = false; /* la dernière image dessinée par le cœur a été sautée */
 static unsigned skipped_w = 0, skipped_h = 0;
 
@@ -236,7 +243,12 @@ static bool egl_create(int version) {
     EGLint n = 0;
     if (!eglChooseConfig(egl_dpy, cfg_attr, &cfg, 1, &n) || n < 1) return false;
     const EGLint ctx_attr[] = {EGL_CONTEXT_CLIENT_VERSION, version, EGL_NONE};
-    egl_ctx = eglCreateContext(egl_dpy, cfg, EGL_NO_CONTEXT, ctx_attr);
+    direct_shared = false;
+    if (async_read && direct_wanted && version >= 3 && direct_root() != EGL_NO_CONTEXT) {
+        egl_ctx = eglCreateContext(egl_dpy, cfg, direct_root(), ctx_attr);
+        direct_shared = egl_ctx != EGL_NO_CONTEXT;
+    }
+    if (egl_ctx == EGL_NO_CONTEXT) egl_ctx = eglCreateContext(egl_dpy, cfg, EGL_NO_CONTEXT, ctx_attr);
     if (egl_ctx == EGL_NO_CONTEXT) return false;
     const EGLint pb_attr[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
     egl_surf = eglCreatePbufferSurface(egl_dpy, cfg, pb_attr);
@@ -261,6 +273,10 @@ static bool hw_set(struct retro_hw_render_callback *cb) {
     }
     int version;
     switch (cb->context_type) {
+#ifndef __ANDROID__
+    case RETRO_HW_CONTEXT_OPENGL:
+    case RETRO_HW_CONTEXT_OPENGL_CORE: version = 3; break; /* essais sur ordinateur : voir scripts/3ds-test */
+#endif
     case RETRO_HW_CONTEXT_OPENGLES2: version = 2; break;
     case RETRO_HW_CONTEXT_OPENGLES3: version = 3; break;
     case RETRO_HW_CONTEXT_OPENGLES_VERSION: version = cb->version_major >= 3 ? 3 : 2; break;
@@ -287,7 +303,11 @@ static bool hw_set(struct retro_hw_render_callback *cb) {
     return true;
 }
 
-/* Image hors écran à la taille maximale annoncée par le cœur, puis context_reset. */
+/*
+ * Image hors écran, puis context_reset. Azahar annonce 8000 × 4800 au plus : à cette taille l'image
+ * prend 300 Mo et la carte graphique la parcourt à chaque image. On lui donne donc la taille
+ * vraiment utilisée, que hw_grow ajuste quand la définition change.
+ */
 static void hw_setup_framebuffer(unsigned w, unsigned h) {
     if (!hw_enabled) return;
     if (vk_requested) {
@@ -296,6 +316,7 @@ static void hw_setup_framebuffer(unsigned w, unsigned h) {
             hw_enabled = false;
             return;
         }
+        direct_on = reboy_vk_direct_ready();
         if (hw.context_reset) hw.context_reset();
         return;
     }
@@ -306,6 +327,7 @@ static void hw_setup_framebuffer(unsigned w, unsigned h) {
     glGetIntegerv(GL_MAJOR_VERSION, &major);
     while (glGetError() != GL_NO_ERROR) {}
     pack_on = async_read && major >= 3;
+    direct_on = pack_on && direct_shared;
     if (pack_on) for (int i = 0; i < READ_SLOTS; i++) glGenBuffers(1, &pack_slots[i].pbo);
     glGenTextures(1, &hw_tex);
     glBindTexture(GL_TEXTURE_2D, hw_tex);
@@ -330,21 +352,28 @@ static void hw_setup_framebuffer(unsigned w, unsigned h) {
 
 /* Le jeu a changé la taille de son écran (Graphics.resize_screen) : on agrandit l'image hors écran. */
 static void hw_grow(unsigned w, unsigned h) {
-    if (vk_requested || !hw_fbo || (w <= hw_w && h <= hw_h)) return;
-    if (w > hw_w) hw_w = w;
-    if (h > hw_h) hw_h = h;
+    if (vk_requested || !hw_fbo || w == 0 || h == 0) return;
+    if (size_known ? (w == hw_w && h == hw_h) : (w <= hw_w && h <= hw_h)) return;
+    if (size_known || w > hw_w) hw_w = w;
+    if (size_known || h > hw_h) hw_h = h;
+    GLint old_tex = 0, old_rb = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &old_tex);
+    glGetIntegerv(GL_RENDERBUFFER_BINDING, &old_rb);
     glBindTexture(GL_TEXTURE_2D, hw_tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)hw_w, (GLsizei)hw_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     if (hw_depth) {
         glBindRenderbuffer(GL_RENDERBUFFER, hw_depth);
         glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, (GLsizei)hw_w, (GLsizei)hw_h);
     }
-    LOGI("Image hors écran agrandie : %ux%u", hw_w, hw_h);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)old_tex);
+    glBindRenderbuffer(GL_RENDERBUFFER, (GLuint)old_rb);
+    LOGI("Image hors écran : %ux%u", hw_w, hw_h);
 }
 
 static void hw_teardown(void) {
     if (egl_ctx != EGL_NO_CONTEXT) {
         gl_bind();
+        if (direct_shared) direct_clear();
         if (hw_fbo) glDeleteFramebuffers(1, &hw_fbo);
         if (hw_tex) glDeleteTextures(1, &hw_tex);
         if (hw_depth) glDeleteRenderbuffers(1, &hw_depth);
@@ -363,6 +392,8 @@ static void hw_teardown(void) {
     memset(pack_unread, 0, sizeof(pack_unread));
     pack_next = pack_calm = 0;
     pack_on = pack_queued = images_skipped = last_skipped = false;
+    direct_on = direct_frame = direct_shared = false;
+    direct_w = direct_h = 0;
     hw_enabled = false;
     vk_requested = false;
     reboy_vk_teardown();
@@ -375,6 +406,7 @@ static void hw_teardown(void) {
 /* ------------------------------------------------------------------ */
 
 static uint32_t *frame = NULL; /* ARGB 8888 */
+static unsigned touch_w = 0, touch_h = 0; /* image du moteur, pour situer le stylet même sans relecture */
 static unsigned frame_w = 0, frame_h = 0;
 static size_t frame_cap = 0;
 
@@ -386,8 +418,8 @@ static bool ensure_frame(unsigned width, unsigned height) {
         frame = bigger;
         frame_cap = need;
     }
-    frame_w = width;
-    frame_h = height;
+    frame_w = touch_w = width;
+    frame_h = touch_h = height;
     return true;
 }
 
@@ -443,6 +475,16 @@ static void video_refresh_hw(unsigned width, unsigned height) {
     if (!hw_fbo || width == 0 || height == 0) return;
     if (width > hw_w) width = hw_w;
     if (height > hw_h) height = hw_h;
+    if (direct_frame) {
+        if (direct_blit(hw_fbo, width, height, hw.bottom_left_origin)) {
+            direct_w = width;
+            direct_h = height;
+        } else {
+            LOGE("Affichage direct impossible : retour à la relecture des images");
+            direct_on = false;
+        }
+        return;
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, hw_fbo);
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
     if (pack_on) {
@@ -503,8 +545,23 @@ static void video_refresh(const void *data, unsigned width, unsigned height, siz
         skipped_h = height;
     }
     if (data == RETRO_HW_FRAME_BUFFER_VALID) {
+        if (width && height) {
+            touch_w = width;
+            touch_h = height;
+        }
         if (reboy_vk_is_active()) {
-            reboy_vk_end_frame(width, height, hw.bottom_left_origin, want_image);
+            bool copy = want_image;
+            if (want_image && direct_frame) {
+                copy = false;
+                if (reboy_vk_direct_frame(width, height, hw.bottom_left_origin)) {
+                    direct_w = width;
+                    direct_h = height;
+                } else {
+                    LOGE("Affichage direct impossible : retour à la relecture des images");
+                    direct_on = false;
+                }
+            }
+            reboy_vk_end_frame(width, height, hw.bottom_left_origin, copy);
         } else if (hw_enabled && want_image) {
             video_refresh_hw(width, height);
         }
@@ -729,9 +786,9 @@ static int16_t input_state(unsigned port, unsigned device, unsigned index, unsig
         case RETRO_DEVICE_ID_POINTER_PRESSED: return touch_down;
         case RETRO_DEVICE_ID_POINTER_COUNT: return touch_down ? 1 : 0;
         case RETRO_DEVICE_ID_POINTER_X:
-            return frame_w ? (int16_t)((touch_x * 2 + 1) * 0x7FFF / (int)frame_w - 0x7FFF) : 0;
+            return touch_w ? (int16_t)((touch_x * 2 + 1) * 0x7FFF / (int)touch_w - 0x7FFF) : 0;
         case RETRO_DEVICE_ID_POINTER_Y:
-            return frame_h ? (int16_t)((touch_y * 2 + 1) * 0x7FFF / (int)frame_h - 0x7FFF) : 0;
+            return touch_h ? (int16_t)((touch_y * 2 + 1) * 0x7FFF / (int)touch_h - 0x7FFF) : 0;
         }
         return 0;
     case RETRO_DEVICE_MOUSE:
@@ -815,12 +872,14 @@ static bool environment(unsigned cmd, void *data) {
         return true;
     case RETRO_ENVIRONMENT_SET_GEOMETRY: {
         const struct retro_game_geometry *g = data;
-        hw_grow(g->max_width, g->max_height);
+        if (size_known) hw_grow(g->base_width, g->base_height);
+        else hw_grow(g->max_width, g->max_height);
         return true;
     }
     case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
         const struct retro_system_av_info *av = data;
-        hw_grow(av->geometry.max_width, av->geometry.max_height);
+        if (size_known) hw_grow(av->geometry.base_width, av->geometry.base_height);
+        else hw_grow(av->geometry.max_width, av->geometry.max_height);
         if (av->timing.fps > 0) current_fps = av->timing.fps;
         if (av->timing.sample_rate > 0 && av->timing.sample_rate != audio_rate) {
             audio_rate = av->timing.sample_rate;
@@ -948,7 +1007,7 @@ static void shutdown_core(void) {
     gyro[0] = gyro[1] = gyro[2] = 0;
     motion_read = false;
     kb_clear();
-    frame_w = frame_h = 0;
+    frame_w = frame_h = touch_w = touch_h = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -995,6 +1054,7 @@ JNIEXPORT jboolean JNICALL JNI(nativeInit)(JNIEnv *env, jclass cls, jstring jpat
     async_read = analog_dpad || strstr(name, "mupen64plus") != NULL;
     hw_allowed = async_read || strstr(name, "mkxp") != NULL;
     motion_3ds = analog_dpad;
+    size_known = analog_dpad;
     if (!open_core(path)) return JNI_FALSE;
     if (core.api_version() != RETRO_API_VERSION) { LOGE("Version d'API libretro inattendue"); return JNI_FALSE; }
     pixel_format = RETRO_PIXEL_FORMAT_0RGB1555;
@@ -1097,7 +1157,8 @@ JNIEXPORT jdoubleArray JNICALL JNI(nativeLoadGame)(JNIEnv *env, jclass cls, jstr
     struct retro_system_av_info av;
     memset(&av, 0, sizeof(av));
     core.get_system_av_info(&av);
-    hw_setup_framebuffer(av.geometry.max_width, av.geometry.max_height);
+    if (size_known) hw_setup_framebuffer(av.geometry.base_width, av.geometry.base_height);
+    else hw_setup_framebuffer(av.geometry.max_width, av.geometry.max_height);
     if (!vk_requested) gl_unbind();
     if (vk_requested && !reboy_vk_is_active()) return NULL;
     audio_rate = av.timing.sample_rate > 0 ? av.timing.sample_rate : 32768.0;
@@ -1141,6 +1202,87 @@ JNIEXPORT void JNICALL JNI(nativeRunFrame)(JNIEnv *env, jclass cls, jintArray jp
         for (unsigned y = 0; y < frame_h; y++) memcpy(dst + off + (size_t)y * uw, frame + (size_t)y * frame_w, frame_w * sizeof(uint32_t));
     }
     (*env)->ReleasePrimitiveArrayCritical(env, jpixels, dst, 0);
+}
+
+/* ---- Affichage direct : voir reboy_direct.h ---- */
+
+/** Autorise l'affichage direct ; à donner avant nativeInit. */
+JNIEXPORT void JNICALL JNI(nativeSetDirect)(JNIEnv *env, jclass cls, jboolean on) {
+    (void)env; (void)cls;
+    direct_wanted = on == JNI_TRUE;
+    reboy_vk_set_direct(direct_wanted);
+}
+
+/** Vrai si le moteur peut montrer ses images sans les relire. */
+JNIEXPORT jboolean JNICALL JNI(nativeDirectReady)(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return game_loaded && direct_on ? JNI_TRUE : JNI_FALSE;
+}
+
+/** Fait avancer le jeu d'une image, envoyée droit à l'écran. Renvoie largeur << 32 | hauteur, 0 si rien de nouveau. */
+JNIEXPORT jlong JNICALL JNI(nativeRunDirect)(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    if (!game_loaded || !direct_on) return 0;
+    kb_flush();
+    if (!vk_requested) gl_bind();
+    want_image = direct_frame = true;
+    direct_w = direct_h = 0;
+    core.run();
+    direct_frame = false;
+    /* Si la relecture reprend, elle doit partir de la dernière image demandée. */
+    images_skipped = true;
+    if (!vk_requested) gl_unbind();
+    return ((jlong)direct_w << 32) | direct_h;
+}
+
+/** Taille (largeur << 32 | hauteur) de la dernière image envoyée à l'écran, 0 s'il n'y en a pas. */
+JNIEXPORT jlong JNICALL JNI(nativeDirectSize)(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    unsigned w = 0, h = 0;
+    return direct_read(NULL, &w, &h) ? ((jlong)w << 32) | h : 0;
+}
+
+/** Relit cette image (ARGB) pour une capture ; [pixels] doit avoir exactement sa taille. */
+JNIEXPORT jboolean JNICALL JNI(nativeDirectRead)(JNIEnv *env, jclass cls, jintArray jpixels) {
+    (void)cls;
+    unsigned w = 0, h = 0;
+    if (!direct_read(NULL, &w, &h) || (size_t)(*env)->GetArrayLength(env, jpixels) != (size_t)w * h) return JNI_FALSE;
+    uint32_t *px = malloc((size_t)w * h * 4);
+    if (!px) return JNI_FALSE;
+    bool ok = direct_read(px, &w, &h);
+    if (ok) {
+        for (size_t i = 0; i < (size_t)w * h; i++)
+            px[i] = 0xFF000000u | ((px[i] & 0xFFu) << 16) | (px[i] & 0xFF00u) | ((px[i] >> 16) & 0xFFu);
+        (*env)->SetIntArrayRegion(env, jpixels, 0, (jsize)(w * h), (const jint *)px);
+    }
+    free(px);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+/** Rend actif sur ce fil le contexte dont celui de l'écran doit partager les textures. */
+JNIEXPORT jboolean JNICALL JNI(nativeShareBegin)(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return direct_root_enter() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL JNI(nativeShareEnd)(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    direct_root_leave();
+}
+
+/** Fil de l'écran : texture à dessiner, avec sa taille dans [size] ; 0 s'il n'y en a pas. */
+JNIEXPORT jint JNICALL JNI(nativeDirectAcquire)(JNIEnv *env, jclass cls, jintArray size) {
+    (void)cls;
+    unsigned w = 0, h = 0;
+    GLuint tex = direct_acquire(&w, &h);
+    if (tex) (*env)->SetIntArrayRegion(env, size, 0, 2, (const jint[]){(jint)w, (jint)h});
+    return (jint)tex;
+}
+
+/** Fil de l'écran : le dessin de cette texture vient d'être demandé. */
+JNIEXPORT void JNICALL JNI(nativeDirectDrawn)(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    direct_drawn();
 }
 
 /** Son produit depuis le dernier appel, converti en stéréo 48 kHz. */

@@ -4,11 +4,15 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.util.Log
 import com.reboy.data.VideoFilter
+import com.reboy.emulator.LibretroBridge
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.IntBuffer
+import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.egl.EGLContext
+import javax.microedition.khronos.egl.EGLDisplay
 import javax.microedition.khronos.opengles.GL10
 
 /**
@@ -27,6 +31,13 @@ class GameRenderer(initialWidth: Int, initialHeight: Int) : GLSurfaceView.Render
     @Volatile var parts: List<ScreenPart> = emptyList()
     @Volatile var filter: VideoFilter = VideoFilter.SHARP
     var view: GLSurfaceView? = null
+
+    /** Vrai si cet écran partage ses textures avec le moteur (affichage direct). */
+    @Volatile var shared = false
+        private set
+    /** L'image à montrer est sur la carte graphique, et non dans [pixels]. */
+    @Volatile private var direct = false
+    private val directSize = IntArray(2)
 
     private val lock = Any()
     @Volatile private var texWidth = initialWidth
@@ -58,7 +69,40 @@ class GameRenderer(initialWidth: Int, initialHeight: Int) : GLSurfaceView.Render
             pixels.position(0)
             dirty = true
         }
+        direct = false
         view?.requestRender()
+    }
+
+    /** Nouvelle image déjà sur la carte graphique, appelé par le fil d'émulation. */
+    fun submitDirect() {
+        direct = true
+        view?.requestRender()
+    }
+
+    /** À poser sur la vue avant son moteur de rendu : son contexte partagera ses textures avec celui du moteur. */
+    val contextFactory = object : GLSurfaceView.EGLContextFactory {
+        override fun createContext(egl: EGL10, display: EGLDisplay, config: EGLConfig): EGLContext {
+            val attrs = intArrayOf(0x3098 /* EGL_CONTEXT_CLIENT_VERSION */, 3, EGL10.EGL_NONE)
+            shared = false
+            if (LibretroBridge.available && LibretroBridge.nativeShareBegin()) {
+                val context = try {
+                    egl.eglCreateContext(display, config, egl.eglGetCurrentContext(), attrs)
+                } finally {
+                    LibretroBridge.nativeShareEnd()
+                }
+                if (context != null && context != EGL10.EGL_NO_CONTEXT) {
+                    shared = true
+                    return context
+                }
+                Log.w(TAG, "Pas de partage des textures : l'image sera relue")
+            }
+            return egl.eglCreateContext(display, config, EGL10.EGL_NO_CONTEXT, attrs)
+        }
+
+        override fun destroyContext(egl: EGL10, display: EGLDisplay, context: EGLContext) {
+            shared = false
+            egl.eglDestroyContext(display, context)
+        }
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -87,10 +131,15 @@ class GameRenderer(initialWidth: Int, initialHeight: Int) : GLSurfaceView.Render
     override fun onDrawFrame(gl: GL10?) {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
-        val tw: Int
-        val th: Int
-        synchronized(lock) {
+        val directTexture = if (direct && shared) LibretroBridge.nativeDirectAcquire(directSize) else 0
+        if (direct && directTexture == 0) return
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, if (directTexture != 0) directTexture else texture)
+        var tw: Int
+        var th: Int
+        if (directTexture != 0) {
+            tw = directSize[0]
+            th = directSize[1]
+        } else synchronized(lock) {
             tw = texWidth
             th = texHeight
             if (dirty) {
@@ -109,6 +158,7 @@ class GameRenderer(initialWidth: Int, initialHeight: Int) : GLSurfaceView.Render
             ?: return
         GLES20.glUseProgram(program.id)
         GLES20.glUniform1i(program.uTex, 0)
+        GLES20.glUniform1f(program.uRgba, if (directTexture != 0) 1f else 0f)
         GLES20.glUniform2f(program.uTexSize, tw.toFloat(), th.toFloat())
 
         for (p in parts) {
@@ -137,6 +187,7 @@ class GameRenderer(initialWidth: Int, initialHeight: Int) : GLSurfaceView.Render
             GLES20.glUniform4f(program.uBounds, p.src.left, p.src.top, p.src.right, p.src.bottom)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         }
+        if (directTexture != 0) LibretroBridge.nativeDirectDrawn()
     }
 
     private class Program(fragment: String) {
@@ -144,6 +195,7 @@ class GameRenderer(initialWidth: Int, initialHeight: Int) : GLSurfaceView.Render
         val aPos = GLES20.glGetAttribLocation(id, "aPos")
         val aUv = GLES20.glGetAttribLocation(id, "aUv")
         val uTex = GLES20.glGetUniformLocation(id, "uTex")
+        val uRgba = GLES20.glGetUniformLocation(id, "uRgba")
         val uTexSize = GLES20.glGetUniformLocation(id, "uTexSize")
         val uScale = GLES20.glGetUniformLocation(id, "uScale")
         val uBounds = GLES20.glGetUniformLocation(id, "uBounds")
@@ -164,7 +216,7 @@ void main() {
 
         /**
          * Commun à tous les filtres. La texture contient des entiers ARGB envoyés tels quels :
-         * en mémoire c'est B, G, R, A, d'où le « .bgr ».
+         * en mémoire c'est B, G, R, A, d'où le « .bgr ». Les images directes sont déjà en R, G, B ([uRgba] = 1).
          * [uBounds] = écran affiché (en pixels de la console) : on ne lit jamais l'autre écran de la NDS.
          */
         private const val HEADER = """
@@ -176,11 +228,13 @@ precision mediump float;
 uniform sampler2D uTex;
 uniform vec2 uTexSize;
 uniform float uScale;
+uniform float uRgba;
 uniform vec4 uBounds;
 varying vec2 vUv;
 vec3 at(vec2 texel) {
     texel = clamp(texel, uBounds.xy + 0.5, uBounds.zw - 0.5);
-    return texture2D(uTex, texel / uTexSize).bgr;
+    vec3 c = texture2D(uTex, texel / uTexSize).rgb;
+    return mix(c.bgr, c, uRgba);
 }
 vec3 pixelAt(vec2 cell) { return at(cell + 0.5); }
 """

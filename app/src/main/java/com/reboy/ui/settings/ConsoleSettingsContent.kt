@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.RestartAlt
@@ -21,12 +22,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.reboy.R
 import com.reboy.core.Game
 import com.reboy.core.Platform
+import com.reboy.data.AzaharImport
 import com.reboy.data.BiosMode
 import com.reboy.data.ConsoleSettings
 import com.reboy.data.GameOverrides
 import com.reboy.data.GpuDriverManager
+import com.reboy.data.MAX_N3DS_RESOLUTION
 import com.reboy.data.N3dsAudioEmulation
 import com.reboy.data.N3dsGraphicsApi
+import com.reboy.data.N3dsPreset
 import com.reboy.data.N3dsRegion
 import com.reboy.data.N3dsRightAnalog
 import com.reboy.data.N3dsStereoMode
@@ -49,6 +53,8 @@ import com.reboy.ui.components.label
 import com.reboy.ui.components.rememberAnyFolderPicker
 import com.reboy.ui.components.rememberZipFilePicker
 import com.reboy.ui.navigation.rememberApp
+import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,6 +95,33 @@ fun ConsoleSettingsContent(platform: Platform) {
             if (count >= 0) Toast.makeText(context, importSdmcOk.format(count), Toast.LENGTH_SHORT).show()
             else Toast.makeText(context, importSdmcFailed, Toast.LENGTH_LONG).show()
         }
+    }
+
+    // ---- Reprise des graphismes d'Azahar ----
+    var azaharProgress by remember { mutableStateOf<Int?>(null) }
+    val importAzahar: (File) -> Unit = { dir ->
+        scope.launch {
+            azaharProgress = 0
+            val message = try {
+                val r = AzaharImport.import(context, dir, app.saves, app.settings, app.library.games.value) { azaharProgress = it }
+                gpuDrivers = GpuDriverManager.list(context)
+                if (r.isEmpty) context.getString(R.string.n3ds_azahar_nothing)
+                else context.getString(R.string.n3ds_azahar_ok, r.textureFiles, r.modFiles, r.drivers, r.games)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: AzaharImport.NoSpace) {
+                context.getString(R.string.n3ds_no_space)
+            } catch (e: Exception) {
+                context.getString(R.string.n3ds_driver_import_failed, e.message ?: "?")
+            } finally {
+                azaharProgress = null
+            }
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
+    }
+    val pickAzaharFolder = rememberAnyFolderPicker(stringResource(R.string.n3ds_azahar_pick)) { dir ->
+        if (AzaharImport.isAzaharFolder(dir)) importAzahar(dir)
+        else Toast.makeText(context, R.string.n3ds_azahar_nothing, Toast.LENGTH_LONG).show()
     }
 
     val biosPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -150,6 +183,24 @@ fun ConsoleSettingsContent(platform: Platform) {
 
         if (platform == Platform.N3DS) {
             SectionHeader(stringResource(R.string.n3ds_section_graphics))
+            val customPreset = stringResource(R.string.n3ds_preset_custom)
+            ChoiceRow(
+                stringResource(R.string.n3ds_preset),
+                N3dsPreset.of(s).let { if (it == null) listOf<N3dsPreset?>(null) + N3dsPreset.entries else N3dsPreset.entries },
+                N3dsPreset.of(s),
+                { it?.let { p -> stringResource(p.label()) } ?: customPreset },
+                subtitle = stringResource(R.string.n3ds_preset_hint),
+            ) { p -> if (p != null) update { p.applyTo(it) } }
+            ActionRow(
+                stringResource(R.string.n3ds_azahar_import),
+                subtitle = azaharProgress?.let { stringResource(R.string.n3ds_azahar_progress, it) }
+                    ?: stringResource(R.string.n3ds_azahar_import_hint),
+                icon = Icons.Filled.Download,
+            ) {
+                if (azaharProgress == null) scope.launch {
+                    AzaharImport.find(app.saves)?.let(importAzahar) ?: pickAzaharFolder()
+                }
+            }
             ChoiceRow(
                 stringResource(R.string.n3ds_graphics_api),
                 N3dsGraphicsApi.entries,
@@ -190,9 +241,10 @@ fun ConsoleSettingsContent(platform: Platform) {
             StepperRow(
                 stringResource(R.string.n3ds_resolution),
                 s.n3dsResolutionFactor,
-                1..4,
+                1..MAX_N3DS_RESOLUTION,
                 format = { "${it}× (${400 * it}×${240 * it})" },
             ) { v -> update { it.copy(n3dsResolutionFactor = v) } }
+            ToggleRow(stringResource(R.string.n3ds_direct_display), s.n3dsDirectDisplay, subtitle = stringResource(R.string.n3ds_direct_display_hint)) { v -> update { it.copy(n3dsDirectDisplay = v) } }
             ToggleRow(stringResource(R.string.n3ds_hw_shader), s.n3dsHwShader, subtitle = stringResource(R.string.n3ds_restart_hint)) { v -> update { it.copy(n3dsHwShader = v) } }
             ToggleRow(stringResource(R.string.n3ds_shader_jit), s.n3dsShaderJit, subtitle = stringResource(R.string.n3ds_restart_hint)) { v -> update { it.copy(n3dsShaderJit = v) } }
             ToggleRow(stringResource(R.string.n3ds_accurate_mul), s.n3dsAccurateMul, subtitle = stringResource(R.string.n3ds_accurate_mul_hint)) { v -> update { it.copy(n3dsAccurateMul = v) } }
@@ -269,6 +321,7 @@ fun ConsoleSettingsContent(platform: Platform) {
 @Composable
 fun GameSettingsContent(game: Game) {
     val app = rememberApp()
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val o by app.settings.game(game.id).collectAsStateWithLifecycle(GameOverrides())
     val console by app.settings.console(game.platform).collectAsStateWithLifecycle(ConsoleSettings())
@@ -292,7 +345,7 @@ fun GameSettingsContent(game: Game) {
             ) { v -> update { it.copy(n3dsGraphicsApi = v) } }
             ChoiceRow(
                 stringResource(R.string.n3ds_resolution),
-                listOf<Int?>(null, 1, 2, 3, 4),
+                listOf<Int?>(null) + (1..MAX_N3DS_RESOLUTION),
                 o.n3dsResolutionFactor,
                 { it?.let { r -> "${r}× (${400 * r}×${240 * r})" } ?: inherit },
                 subtitle = stringResource(R.string.n3ds_restart_hint),
@@ -303,6 +356,33 @@ fun GameSettingsContent(game: Game) {
                 o.n3dsCpuClock,
                 { it?.let { c -> "$c %" } ?: inherit },
             ) { v -> update { it.copy(n3dsCpuClock = v) } }
+            var installing by remember { mutableStateOf(false) }
+            val pickPack = rememberZipFilePicker(stringResource(R.string.n3ds_pack_install)) { uri ->
+                scope.launch {
+                    installing = true
+                    val message = try {
+                        when (val n = AzaharImport.installPack(context, uri, game, app.saves)) {
+                            -1 -> context.getString(R.string.n3ds_pack_no_id)
+                            0 -> context.getString(R.string.n3ds_pack_empty)
+                            else -> context.getString(R.string.n3ds_pack_ok, n)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: AzaharImport.NoSpace) {
+                        context.getString(R.string.n3ds_no_space)
+                    } catch (e: Exception) {
+                        context.getString(R.string.n3ds_driver_import_failed, e.message ?: "?")
+                    } finally {
+                        installing = false
+                    }
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                }
+            }
+            ActionRow(
+                stringResource(R.string.n3ds_pack_install),
+                subtitle = stringResource(if (installing) R.string.n3ds_pack_installing else R.string.n3ds_pack_hint),
+                icon = Icons.Filled.Download,
+            ) { if (!installing) pickPack() }
         }
 
         ChoiceRow(

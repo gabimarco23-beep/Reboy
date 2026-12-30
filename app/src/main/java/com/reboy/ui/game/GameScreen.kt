@@ -214,6 +214,11 @@ private fun GameSession(
                 castVersion.incrementAndGet()
             }
         }
+            .also {
+                // Le PC (Remote, diffusion) a besoin des pixels : sinon l'image reste sur la carte graphique
+                it.directWanted = { renderer.shared && !casting && !remote.connected }
+                it.onDirectFrame = renderer::submitDirect
+            }
             .also { it.onAudio = if (casting) ReBoyCast.session::submitAudio else remote::submitAudio }
     }
     val remoteState by remote.state.collectAsStateWithLifecycle()
@@ -468,7 +473,10 @@ private fun GameSession(
         AndroidView(
             factory = { ctx ->
                 GLSurfaceView(ctx).apply {
-                    setEGLContextClientVersion(2)
+                    if (platform == com.reboy.core.Platform.N3DS) {
+                        setEGLContextClientVersion(3)
+                        setEGLContextFactory(renderer.contextFactory)
+                    } else setEGLContextClientVersion(2)
                     setRenderer(renderer)
                     renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
                     renderer.view = this

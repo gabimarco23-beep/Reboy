@@ -5,8 +5,12 @@
  * vkGetInstanceProcAddr obtenu depuis adrenotools_open_libvulkan (pilote Turnip)
  * ou depuis libvulkan.so (pilote système).
  */
+#ifdef __ANDROID__
+#define VK_USE_PLATFORM_ANDROID_KHR
+#endif
 #include "reboy_vulkan.h"
 #include "libretro_vulkan.h"
+#include "reboy_direct.h"
 
 #include <dlfcn.h>
 #include <pthread.h>
@@ -19,6 +23,10 @@
 #endif
 
 #ifdef __ANDROID__
+#define EGL_EGLEXT_PROTOTYPES
+#include <EGL/eglext.h>
+#include <GLES2/gl2ext.h>
+#include <android/hardware_buffer.h>
 #include <android/log.h>
 #define VLOGI(...) __android_log_print(ANDROID_LOG_INFO, "ReBoyCore", __VA_ARGS__)
 #define VLOGE(...) __android_log_print(ANDROID_LOG_ERROR, "ReBoyCore", __VA_ARGS__)
@@ -117,6 +125,11 @@ static PFN_vkMapMemory p_vkMapMemory = NULL;
 static PFN_vkUnmapMemory p_vkUnmapMemory = NULL;
 static PFN_vkCmdPipelineBarrier p_vkCmdPipelineBarrier = NULL;
 static PFN_vkCmdCopyImageToBuffer p_vkCmdCopyImageToBuffer = NULL;
+
+static bool direct_wanted = true;
+static void direct_vk_open(void);
+static void direct_vk_close(void);
+static uint32_t direct_vk_extensions(const char *out[2]);
 
 /* ------------------------------------------------------------------ */
 /* Callbacks retro_hw_render_interface_vulkan                          */
@@ -417,11 +430,21 @@ bool reboy_vk_init(void) {
           loaded_driver_lib[0] ? loaded_driver_lib : "système");
 
     bool negotiated = false;
+    uint32_t direct_ext_count = 0;
     if (vk_neg && vk_neg->create_device) {
         struct retro_vulkan_context ctx;
         memset(&ctx, 0, sizeof(ctx));
-        if (vk_neg->create_device(&ctx, vk_instance, vk_gpu, VK_NULL_HANDLE,
-                                  p_vkGetInstanceProcAddr, NULL, 0, NULL, 0, NULL)) {
+        const char *exts[2];
+        direct_ext_count = direct_vk_extensions(exts);
+        bool made = vk_neg->create_device(&ctx, vk_instance, vk_gpu, VK_NULL_HANDLE,
+                                          p_vkGetInstanceProcAddr, exts, direct_ext_count, NULL, 0, NULL);
+        if (!made && direct_ext_count) {
+            direct_ext_count = 0;
+            memset(&ctx, 0, sizeof(ctx));
+            made = vk_neg->create_device(&ctx, vk_instance, vk_gpu, VK_NULL_HANDLE,
+                                         p_vkGetInstanceProcAddr, NULL, 0, NULL, 0, NULL);
+        }
+        if (made) {
             vk_gpu = ctx.gpu;
             vk_device = ctx.device;
             vk_queue = ctx.queue;
@@ -520,6 +543,7 @@ bool reboy_vk_init(void) {
     vk_cur_image = VK_NULL_HANDLE;
     vk_num_wait_sems = 0;
     vk_active = true;
+    if (negotiated && direct_ext_count == 2) direct_vk_open();
     return true;
 }
 
@@ -572,6 +596,24 @@ static bool ensure_slot_staging(StagingSlot *s, size_t need) {
     return true;
 }
 
+/* Prépare l'image du cœur à être copiée ([begin]), puis la lui rend dans l'état où il l'a donnée. */
+static void core_image_barrier(VkCommandBuffer cmd, bool begin) {
+    VkImageMemoryBarrier b = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask = begin ? VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_MEMORY_WRITE_BIT : VK_ACCESS_TRANSFER_READ_BIT,
+        .dstAccessMask = begin ? VK_ACCESS_TRANSFER_READ_BIT : VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+        .oldLayout = begin ? vk_cur_layout : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        .newLayout = begin ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : vk_cur_layout,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = vk_cur_image,
+        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
+    };
+    p_vkCmdPipelineBarrier(cmd, begin ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           begin ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                           0, 0, NULL, 0, NULL, 1, &b);
+}
+
 /* Enregistre dans [cur] la copie de l'image du cœur vers la mémoire lisible par le processeur. */
 static bool record_copy(StagingSlot *cur, unsigned width, unsigned height) {
     if (!vk_cur_image || width == 0 || height == 0) return false;
@@ -584,20 +626,7 @@ static bool record_copy(StagingSlot *cur, unsigned width, unsigned height) {
     };
     if (p_vkBeginCommandBuffer(cur->cmd, &bi) != VK_SUCCESS) return false;
 
-    VkImageLayout orig_layout = vk_cur_layout;
-    VkImageMemoryBarrier to_src = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-        .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
-        .oldLayout = orig_layout,
-        .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .image = vk_cur_image,
-        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
-    };
-    p_vkCmdPipelineBarrier(cur->cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                           0, 0, NULL, 0, NULL, 1, &to_src);
+    core_image_barrier(cur->cmd, true);
 
     VkBufferImageCopy region = {
         .bufferOffset = 0,
@@ -610,19 +639,7 @@ static bool record_copy(StagingSlot *cur, unsigned width, unsigned height) {
     p_vkCmdCopyImageToBuffer(cur->cmd, vk_cur_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                              cur->buf, 1, &region);
 
-    VkImageMemoryBarrier back = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-        .srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
-        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-        .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-        .newLayout = orig_layout,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .image = vk_cur_image,
-        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
-    };
-    p_vkCmdPipelineBarrier(cur->cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                           0, 0, NULL, 0, NULL, 1, &back);
+    core_image_barrier(cur->cmd, false);
 
     return p_vkEndCommandBuffer(cur->cmd) == VK_SUCCESS;
 }
@@ -675,11 +692,445 @@ bool reboy_vk_next_image(bool latest, GpuImage *out) {
     return true;
 }
 
+/* ------------------------------------------------------------------ */
+/* Affichage direct : AHardwareBuffer partagé entre Vulkan et OpenGL   */
+/* ------------------------------------------------------------------ */
+
+void reboy_vk_set_direct(bool on) { direct_wanted = on; }
+
+#ifndef __ANDROID__
+
+static uint32_t direct_vk_extensions(const char *out[2]) { (void)out; return 0; }
+static void direct_vk_open(void) {}
+static void direct_vk_close(void) {}
+bool reboy_vk_direct_ready(void) { return false; }
+bool reboy_vk_direct_frame(unsigned width, unsigned height, bool flip_y) {
+    (void)width; (void)height; (void)flip_y;
+    return false;
+}
+
+#else
+
+typedef struct {
+    AHardwareBuffer *ahb;
+    EGLImageKHR egl;
+    VkImage image;
+    VkDeviceMemory mem;
+    VkCommandBuffer cmd;
+    VkFence fence;
+    bool pending; /* la carte graphique dessine peut-être encore dedans */
+    unsigned w, h;
+} SharedImage;
+
+static SharedImage shared[DIRECT_SLOTS];
+static bool direct_ready = false;
+
+static PFN_vkCreateImage p_vkCreateImage = NULL;
+static PFN_vkDestroyImage p_vkDestroyImage = NULL;
+static PFN_vkBindImageMemory p_vkBindImageMemory = NULL;
+static PFN_vkCmdBlitImage p_vkCmdBlitImage = NULL;
+static PFN_vkCmdClearColorImage p_vkCmdClearColorImage = NULL;
+static PFN_vkCmdCopyBufferToImage p_vkCmdCopyBufferToImage = NULL;
+static PFN_vkGetAndroidHardwareBufferPropertiesANDROID p_vkGetAndroidHardwareBufferPropertiesANDROID = NULL;
+static PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC p_eglGetNativeClientBufferANDROID = NULL;
+static PFNEGLCREATEIMAGEKHRPROC p_eglCreateImageKHR = NULL;
+static PFNEGLDESTROYIMAGEKHRPROC p_eglDestroyImageKHR = NULL;
+static PFNGLEGLIMAGETARGETTEXTURE2DOESPROC p_glEGLImageTargetTexture2DOES = NULL;
+
+/* Extensions à demander pour partager des images : les deux, ou aucune si la carte ne les a pas. */
+static uint32_t direct_vk_extensions(const char *out[2]) {
+    static const char *const wanted[2] = {
+        VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME,
+        VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME,
+    };
+    if (!direct_wanted || direct_root() == EGL_NO_CONTEXT) return 0;
+    PFN_vkEnumerateDeviceExtensionProperties list = (PFN_vkEnumerateDeviceExtensionProperties)
+        p_vkGetInstanceProcAddr(vk_instance, "vkEnumerateDeviceExtensionProperties");
+    uint32_t n = 0, found = 0;
+    if (!list || list(vk_gpu, NULL, &n, NULL) != VK_SUCCESS || !n) return 0;
+    VkExtensionProperties *props = calloc(n, sizeof(*props));
+    if (!props) return 0;
+    list(vk_gpu, NULL, &n, props);
+    for (int k = 0; k < 2; k++)
+        for (uint32_t i = 0; i < n; i++)
+            if (strcmp(props[i].extensionName, wanted[k]) == 0) { out[found++] = wanted[k]; break; }
+    free(props);
+    return found == 2 ? 2 : 0;
+}
+
+/* La carte accepte-t-elle de copier dans une image partagée de ce format ? */
+static bool direct_format_ok(void) {
+    PFN_vkGetPhysicalDeviceImageFormatProperties2 query = (PFN_vkGetPhysicalDeviceImageFormatProperties2)
+        p_vkGetInstanceProcAddr(vk_instance, "vkGetPhysicalDeviceImageFormatProperties2");
+    if (!query) return false;
+    VkPhysicalDeviceExternalImageFormatInfo ext = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO,
+        .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID,
+    };
+    VkPhysicalDeviceImageFormatInfo2 info = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
+        .pNext = &ext,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .type = VK_IMAGE_TYPE_2D,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+    };
+    VkExternalImageFormatProperties ext_props = { .sType = VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES };
+    VkImageFormatProperties2 props = { .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2, .pNext = &ext_props };
+    return query(vk_gpu, &info, &props) == VK_SUCCESS &&
+           (ext_props.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT);
+}
+
+#define LOAD_DIRECT(fn) do { \
+    p_##fn = (PFN_##fn)p_vkGetDeviceProcAddr(vk_device, #fn); \
+    if (!p_##fn) { VLOGE("Affichage direct impossible : " #fn " manque"); return; } \
+} while (0)
+
+static void direct_vk_open(void) {
+    LOAD_DIRECT(vkCreateImage);
+    LOAD_DIRECT(vkDestroyImage);
+    LOAD_DIRECT(vkBindImageMemory);
+    LOAD_DIRECT(vkCmdBlitImage);
+    LOAD_DIRECT(vkCmdClearColorImage);
+    LOAD_DIRECT(vkCmdCopyBufferToImage);
+    LOAD_DIRECT(vkGetAndroidHardwareBufferPropertiesANDROID);
+    p_eglGetNativeClientBufferANDROID = (PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC)eglGetProcAddress("eglGetNativeClientBufferANDROID");
+    p_eglCreateImageKHR = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
+    p_eglDestroyImageKHR = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+    p_glEGLImageTargetTexture2DOES = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
+    if (!p_eglGetNativeClientBufferANDROID || !p_eglCreateImageKHR || !p_eglDestroyImageKHR || !p_glEGLImageTargetTexture2DOES) return;
+    if (!direct_format_ok()) { VLOGI("Affichage direct impossible : format refusé"); return; }
+    direct_ready = true;
+}
+
+bool reboy_vk_direct_ready(void) { return vk_active && direct_ready; }
+
+static bool shared_wait(int i) {
+    SharedImage *s = &shared[i];
+    return p_vkWaitForFences(vk_device, 1, &s->fence, VK_TRUE, 200000000ull) == VK_SUCCESS;
+}
+
+/* Contexte racine actif. */
+static void shared_free(int i) {
+    SharedImage *s = &shared[i];
+    GLuint tex = direct_texture(i);
+    if (tex) glDeleteTextures(1, &tex);
+    direct_set_texture(i, 0);
+    if (s->egl != EGL_NO_IMAGE_KHR) p_eglDestroyImageKHR(direct_display(), s->egl);
+    if (s->image) p_vkDestroyImage(vk_device, s->image, NULL);
+    if (s->mem) p_vkFreeMemory(vk_device, s->mem, NULL);
+    if (s->ahb) AHardwareBuffer_release(s->ahb);
+    s->egl = EGL_NO_IMAGE_KHR;
+    s->image = VK_NULL_HANDLE;
+    s->mem = VK_NULL_HANDLE;
+    s->ahb = NULL;
+    s->w = s->h = 0;
+}
+
+static bool shared_submit(SharedImage *s) {
+    VkPipelineStageFlags stages[MAX_WAIT_SEMS];
+    for (uint32_t i = 0; i < vk_num_wait_sems; i++) stages[i] = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    VkSubmitInfo si = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .waitSemaphoreCount = vk_num_wait_sems,
+        .pWaitSemaphores = vk_num_wait_sems ? vk_wait_sems : NULL,
+        .pWaitDstStageMask = vk_num_wait_sems ? stages : NULL,
+        .commandBufferCount = 1,
+        .pCommandBuffers = &s->cmd,
+    };
+    p_vkResetFences(vk_device, 1, &s->fence);
+    pthread_mutex_lock(&vk_queue_mutex);
+    VkResult res = p_vkQueueSubmit(vk_queue, 1, &si, s->fence);
+    pthread_mutex_unlock(&vk_queue_mutex);
+    if (res != VK_SUCCESS) return false;
+    vk_num_wait_sems = 0;
+    s->pending = true;
+    return true;
+}
+
+static bool shared_begin(SharedImage *s) {
+    p_vkResetCommandBuffer(s->cmd, 0);
+    VkCommandBufferBeginInfo bi = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+    };
+    return p_vkBeginCommandBuffer(s->cmd, &bi) == VK_SUCCESS;
+}
+
+/* Prend l'image partagée pour y écrire (son ancien contenu est oublié), ou la passe à OpenGL. */
+static void shared_barrier(SharedImage *s, bool take) {
+    VkImageMemoryBarrier b = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask = take ? 0 : VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = take ? VK_ACCESS_TRANSFER_WRITE_BIT : 0,
+        .oldLayout = take ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        .newLayout = take ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL,
+        .srcQueueFamilyIndex = take ? VK_QUEUE_FAMILY_IGNORED : vk_queue_family,
+        .dstQueueFamilyIndex = take ? VK_QUEUE_FAMILY_IGNORED : VK_QUEUE_FAMILY_FOREIGN_EXT,
+        .image = s->image,
+        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
+    };
+    p_vkCmdPipelineBarrier(s->cmd, take ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           take ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                           0, 0, NULL, 0, NULL, 1, &b);
+}
+
+/*
+ * Certains pilotes (Turnip surtout) acceptent l'image partagée mais n'en rangent pas les pixels comme
+ * OpenGL les lit : l'écran montrerait de la bouillie. On écrit donc un motif en Vulkan, à cinq endroits,
+ * et on le relit en OpenGL avant de s'en servir. Contexte racine actif.
+ */
+#define PATTERN 64
+static bool shared_check(int i) {
+    SharedImage *s = &shared[i];
+    if (s->w < PATTERN || s->h < PATTERN) return false;
+    StagingSlot pat;
+    memset(&pat, 0, sizeof(pat));
+    /* Tampon déclaré comme source : ensure_slot_staging ne crée que des destinations. */
+    VkBufferCreateInfo bci = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size = PATTERN * PATTERN * 4,
+        .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    };
+    bool ok = p_vkCreateBuffer(vk_device, &bci, NULL, &pat.buf) == VK_SUCCESS;
+    if (ok) {
+        VkMemoryRequirements req;
+        p_vkGetBufferMemoryRequirements(vk_device, pat.buf, &req);
+        VkMemoryAllocateInfo mai = {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+            .allocationSize = req.size,
+            .memoryTypeIndex = find_mem_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0),
+        };
+        ok = mai.memoryTypeIndex != UINT32_MAX && p_vkAllocateMemory(vk_device, &mai, NULL, &pat.mem) == VK_SUCCESS &&
+             p_vkBindBufferMemory(vk_device, pat.buf, pat.mem, 0) == VK_SUCCESS &&
+             p_vkMapMemory(vk_device, pat.mem, 0, bci.size, 0, &pat.ptr) == VK_SUCCESS;
+    }
+    const int32_t right = (int32_t)(s->w - PATTERN), bottom = (int32_t)(s->h - PATTERN);
+    const int32_t at[5][2] = {{0, 0}, {right, 0}, {0, bottom}, {right, bottom}, {right / 2, bottom / 2}};
+    if (ok) {
+        uint8_t *px = pat.ptr;
+        for (int y = 0; y < PATTERN; y++)
+            for (int x = 0; x < PATTERN; x++, px += 4) {
+                px[0] = (uint8_t)(x * 4);
+                px[1] = (uint8_t)(y * 4);
+                px[2] = (uint8_t)((x ^ y) * 4);
+                px[3] = 255;
+            }
+        ok = shared_begin(s);
+    }
+    if (ok) {
+        shared_barrier(s, true);
+        VkClearColorValue grey = { .float32 = {0.5f, 0.5f, 0.5f, 1.0f} };
+        VkImageSubresourceRange all = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+        p_vkCmdClearColorImage(s->cmd, s->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &grey, 1, &all);
+        VkImageMemoryBarrier again = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = s->image,
+            .subresourceRange = all,
+        };
+        p_vkCmdPipelineBarrier(s->cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &again);
+        VkBufferImageCopy regions[5];
+        for (int k = 0; k < 5; k++)
+            regions[k] = (VkBufferImageCopy){
+                .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                .imageOffset = { at[k][0], at[k][1], 0 },
+                .imageExtent = { PATTERN, PATTERN, 1 },
+            };
+        p_vkCmdCopyBufferToImage(s->cmd, pat.buf, s->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 5, regions);
+        shared_barrier(s, false);
+        ok = p_vkEndCommandBuffer(s->cmd) == VK_SUCCESS && shared_submit(s);
+        if (ok) {
+            /* Sans limite : les objets ci-dessous ne peuvent pas être détruits pendant que la carte s'en sert. */
+            p_vkWaitForFences(vk_device, 1, &s->fence, VK_TRUE, UINT64_MAX);
+            s->pending = false;
+        }
+    }
+    if (ok) {
+        static uint8_t got[PATTERN * PATTERN * 4];
+        GLuint fbo;
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, direct_texture(i), 0);
+        ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        glPixelStorei(GL_PACK_ALIGNMENT, 4);
+        for (int k = 0; ok && k < 5; k++) {
+            glReadPixels(at[k][0], at[k][1], PATTERN, PATTERN, GL_RGBA, GL_UNSIGNED_BYTE, got);
+            ok = glGetError() == GL_NO_ERROR && memcmp(got, pat.ptr, sizeof(got)) == 0;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffers(1, &fbo);
+    }
+    destroy_slot_staging(&pat);
+    if (!ok) VLOGE("Affichage direct : OpenGL ne relit pas ce que Vulkan écrit, on s'en passe");
+    return ok;
+}
+
+/* Contexte racine actif. */
+static bool shared_create(int i, unsigned w, unsigned h) {
+    SharedImage *s = &shared[i];
+    AHardwareBuffer_Desc desc = {
+        .width = w, .height = h, .layers = 1,
+        .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
+        .usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT,
+    };
+    if (AHardwareBuffer_allocate(&desc, &s->ahb) != 0) { s->ahb = NULL; return false; }
+
+    VkAndroidHardwareBufferPropertiesANDROID props = { .sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID };
+    if (p_vkGetAndroidHardwareBufferPropertiesANDROID(vk_device, s->ahb, &props) != VK_SUCCESS) return false;
+    VkExternalMemoryImageCreateInfo ext = {
+        .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
+        .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID,
+    };
+    VkImageCreateInfo ici = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .pNext = &ext,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .extent = { w, h, 1 },
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+    if (p_vkCreateImage(vk_device, &ici, NULL, &s->image) != VK_SUCCESS) { s->image = VK_NULL_HANDLE; return false; }
+    VkImportAndroidHardwareBufferInfoANDROID import = {
+        .sType = VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID,
+        .buffer = s->ahb,
+    };
+    VkMemoryDedicatedAllocateInfo dedicated = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
+        .pNext = &import,
+        .image = s->image,
+    };
+    VkMemoryAllocateInfo mai = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .pNext = &dedicated,
+        .allocationSize = props.allocationSize,
+        .memoryTypeIndex = find_mem_type(props.memoryTypeBits, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
+    };
+    if (mai.memoryTypeIndex == UINT32_MAX) return false;
+    if (p_vkAllocateMemory(vk_device, &mai, NULL, &s->mem) != VK_SUCCESS) { s->mem = VK_NULL_HANDLE; return false; }
+    if (p_vkBindImageMemory(vk_device, s->image, s->mem, 0) != VK_SUCCESS) return false;
+
+    const EGLint attr[] = {EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE};
+    s->egl = p_eglCreateImageKHR(direct_display(), EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID,
+                                 p_eglGetNativeClientBufferANDROID(s->ahb), attr);
+    if (s->egl == EGL_NO_IMAGE_KHR) return false;
+    while (glGetError() != GL_NO_ERROR) {}
+    GLuint tex;
+    glGenTextures(1, &tex);
+    direct_set_texture(i, tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    p_glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, s->egl);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (glGetError() != GL_NO_ERROR) return false;
+
+    if (!s->cmd) {
+        VkCommandBufferAllocateInfo cbai = {
+            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+            .commandPool = vk_cmd_pool,
+            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+            .commandBufferCount = 1,
+        };
+        if (p_vkAllocateCommandBuffers(vk_device, &cbai, &s->cmd) != VK_SUCCESS) { s->cmd = VK_NULL_HANDLE; return false; }
+    }
+    if (!s->fence) {
+        VkFenceCreateInfo fci = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+        if (p_vkCreateFence(vk_device, &fci, NULL, &s->fence) != VK_SUCCESS) { s->fence = VK_NULL_HANDLE; return false; }
+    }
+    s->w = w;
+    s->h = h;
+    return shared_check(i);
+}
+
+bool reboy_vk_direct_frame(unsigned width, unsigned height, bool flip_y) {
+    if (!reboy_vk_direct_ready() || !vk_cur_image || !width || !height) return false;
+    int i = direct_take();
+    if (i < 0) return true; /* l'écran a de l'avance à rattraper : cette image est sautée */
+    SharedImage *s = &shared[i];
+    if (s->pending) {
+        p_vkWaitForFences(vk_device, 1, &s->fence, VK_TRUE, UINT64_MAX);
+        s->pending = false;
+    }
+    if (s->w != width || s->h != height) {
+        bool ok = false;
+        if (direct_root_enter()) {
+            shared_free(i);
+            ok = shared_create(i, width, height);
+            if (!ok) shared_free(i);
+            glFlush();
+            direct_root_leave();
+        }
+        if (!ok) {
+            direct_ready = false;
+            direct_cancel(i);
+            return false;
+        }
+    }
+    bool ok = shared_begin(s);
+    if (ok) {
+        core_image_barrier(s->cmd, true);
+        shared_barrier(s, true);
+        const int32_t w = (int32_t)width, h = (int32_t)height;
+        VkImageBlit region = {
+            .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+            .srcOffsets = { { 0, flip_y ? h : 0, 0 }, { w, flip_y ? 0 : h, 1 } },
+            .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+            .dstOffsets = { { 0, 0, 0 }, { w, h, 1 } },
+        };
+        p_vkCmdBlitImage(s->cmd, vk_cur_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         s->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_NEAREST);
+        core_image_barrier(s->cmd, false);
+        shared_barrier(s, false);
+        ok = p_vkEndCommandBuffer(s->cmd) == VK_SUCCESS && shared_submit(s);
+    }
+    if (!ok) {
+        direct_ready = false;
+        direct_cancel(i);
+        return false;
+    }
+    direct_publish(i, width, height, NULL, shared_wait);
+    return true;
+}
+
+/* La carte graphique est au repos. */
+static void direct_vk_close(void) {
+    direct_ready = false;
+    if (!p_vkCreateImage) return;
+    if (direct_root_enter()) {
+        /* L'écran d'abord : direct_clear attend qu'il ait lâché ses images. */
+        direct_clear();
+        for (int i = 0; i < DIRECT_SLOTS; i++) shared_free(i);
+        direct_root_leave();
+    }
+    for (int i = 0; i < DIRECT_SLOTS; i++)
+        if (shared[i].fence) p_vkDestroyFence(vk_device, shared[i].fence, NULL);
+    memset(shared, 0, sizeof(shared));
+    p_vkCreateImage = NULL;
+}
+
+#endif
+
+
 void reboy_vk_teardown(void) {
     if (vk_device) {
         pthread_mutex_lock(&vk_queue_mutex);
         if (p_vkDeviceWaitIdle) p_vkDeviceWaitIdle(vk_device);
         pthread_mutex_unlock(&vk_queue_mutex);
+        direct_vk_close();
         for (int i = 0; i < READ_SLOTS; i++) {
             destroy_slot_staging(&vk_slots[i]);
             if (vk_slots[i].fence && p_vkDestroyFence) p_vkDestroyFence(vk_device, vk_slots[i].fence, NULL);

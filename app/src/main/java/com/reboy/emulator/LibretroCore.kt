@@ -9,6 +9,7 @@ import com.reboy.core.Platform
 import com.reboy.data.BiosChoice
 import com.reboy.data.EffectiveSettings
 import com.reboy.data.GpuDriverManager
+import com.reboy.data.MAX_N3DS_RESOLUTION
 import com.reboy.data.N3dsGraphicsApi
 import java.io.File
 import java.io.RandomAccessFile
@@ -88,6 +89,7 @@ class LibretroCore(
                 driverLib = driver?.libraryName.orEmpty(),
                 preferVulkan = wantVulkan,
             )
+            LibretroBridge.nativeSetDirect(platform == Platform.N3DS && request.settings?.console?.n3dsDirectDisplay != false)
             check(LibretroBridge.nativeInit(corePath.path, systemDir.path, saveDir.path)) { "impossible d'ouvrir ${spec.displayName}" }
             val sys = LibretroBridge.nativeSystemInfo()
             info = info.copy(license = spec.license, name = sys[0].ifBlank { spec.displayName }, version = sys[1])
@@ -166,7 +168,7 @@ class LibretroCore(
                 add(Rule("^citra_use_virtual_sd$", flag(c?.n3dsVirtualSd ?: true)))
                 add(Rule("^citra_audio_emulation$", Regex.escape(c?.n3dsAudioEmulation?.coreValue ?: "hle"), "hle"))
             }
-            val res = (settings?.n3dsResolutionFactor ?: 1).coerceIn(1, 4)
+            val res = (settings?.n3dsResolutionFactor ?: 1).coerceIn(1, MAX_N3DS_RESOLUTION)
             add(Rule("^citra_resolution_factor$", "^$res$", "^${res}x"))
             add(Rule("^citra_shaders_accurate_mul$", flag(c?.n3dsAccurateMul ?: true)))
             val texFilter = c?.n3dsTextureFilter?.coreValue ?: "none"
@@ -267,6 +269,17 @@ class LibretroCore(
     }
 
     override fun runFrameNoCopy(frame: FrameBuffer) = runFrame(frame, copy = false)
+
+    override val canRunDirect: Boolean get() = loaded && LibretroBridge.nativeDirectReady()
+
+    override fun runFrameDirect(): Boolean = synchronized(LibretroBridge.lock) { loaded && LibretroBridge.nativeRunDirect() != 0L }
+
+    override fun readDirect(frame: FrameBuffer): Boolean = synchronized(LibretroBridge.lock) {
+        val size = if (loaded) LibretroBridge.nativeDirectSize() else 0L
+        if (size == 0L) return false
+        frame.resize((size ushr 32).toInt(), size.toInt())
+        LibretroBridge.nativeDirectRead(frame.pixels)
+    }
 
     override fun drainAudio(): ShortArray? = synchronized(LibretroBridge.lock) {
         if (loaded) LibretroBridge.nativeDrainAudio() else null

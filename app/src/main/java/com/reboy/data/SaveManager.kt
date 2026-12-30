@@ -322,6 +322,7 @@ class SaveManager(context: Context) {
                 ZipOutputStream(raw.buffered()).use { zip ->
                     listOf("saves", "states").forEach { top ->
                         File(root, top).walkTopDown()
+                            .onEnter { !it.path.endsWith("/$N3DS_LOAD_REL") }
                             .filter { it.isFile && !it.name.endsWith(".tmp") }
                             .forEach { f ->
                                 zip.putNextEntry(ZipEntry(f.relativeTo(root).invariantSeparatorsPath).apply { time = f.lastModified() })
@@ -352,6 +353,8 @@ class SaveManager(context: Context) {
         const val INBOX = "À importer"
         const val PUBLIC_FOLDER = "ReBoy"
         const val N3DS_SDMC_REL = "Azahar/sdmc"
+        /** Textures et mods : jusqu'à plusieurs Go, ils ne partent pas avec les sauvegardes. */
+        const val N3DS_LOAD_REL = "Azahar/load"
         const val N3DS_ID0 = "00000000000000000000000000000000"
 
         /** Une sauvegarde de cartouche DS fait au plus 8 Mo ; au-delà, ce n'est pas une sauvegarde. */

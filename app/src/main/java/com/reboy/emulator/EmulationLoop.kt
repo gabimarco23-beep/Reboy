@@ -38,6 +38,11 @@ class EmulationLoop(
     @Volatile private var running = false
     private var thread: Thread? = null
 
+    /** Vrai quand l'écran sait prendre l'image sur la carte graphique et que personne n'a besoin des pixels. */
+    @Volatile var directWanted: () -> Boolean = { false }
+    @Volatile var onDirectFrame: () -> Unit = {}
+    @Volatile private var lastDirect = false
+
     fun start() {
         if (running) return
         running = true
@@ -62,6 +67,7 @@ class EmulationLoop(
 
     /** Copie de l'image actuelle (captures d'écran, aperçus des sauvegardes rapides). */
     fun snapshot(): Bitmap = synchronized(frame) {
+        if (lastDirect) core.readDirect(frame)
         Bitmap.createBitmap(frame.pixels, frame.width, frame.height, Bitmap.Config.ARGB_8888)
     }
 
@@ -88,6 +94,11 @@ class EmulationLoop(
             val started = System.nanoTime()
             if (ff) repeat(fastForwardSpeed.coerceIn(2, 10) - 1) { core.runFrameNoCopy(frame) }
             synchronized(frame) {
+                lastDirect = core.canRunDirect && directWanted()
+                if (lastDirect) {
+                    if (core.runFrameDirect()) onDirectFrame()
+                    return@synchronized
+                }
                 val dw = desiredWidth
                 val dh = desiredHeight
                 if (dw > 0 && dh > 0 && (dw != frame.width || dh != frame.height)) {

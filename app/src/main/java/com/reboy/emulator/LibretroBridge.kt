@@ -28,6 +28,21 @@ internal object LibretroBridge {
     /** { images par seconde, fréquence du son, largeur, hauteur } ou null si le jeu est refusé. */
     @JvmStatic external fun nativeLoadGame(romPath: String): DoubleArray?
     @JvmStatic external fun nativeRunFrame(pixels: IntArray, width: Int, height: Int, copy: Boolean)
+
+    // Affichage direct : l'image reste sur la carte graphique (voir reboy_direct.h)
+    /** À donner avant [nativeInit]. */
+    @JvmStatic external fun nativeSetDirect(on: Boolean)
+    @JvmStatic external fun nativeDirectReady(): Boolean
+    /** Largeur shl 32 or hauteur de la nouvelle image, 0 s'il n'y en a pas. */
+    @JvmStatic external fun nativeRunDirect(): Long
+    @JvmStatic external fun nativeDirectSize(): Long
+    @JvmStatic external fun nativeDirectRead(pixels: IntArray): Boolean
+    // Ces quatre-là s'appellent depuis le fil de l'écran, sans [lock]
+    @JvmStatic external fun nativeShareBegin(): Boolean
+    @JvmStatic external fun nativeShareEnd()
+    @JvmStatic external fun nativeDirectAcquire(size: IntArray): Int
+    @JvmStatic external fun nativeDirectDrawn()
+
     @JvmStatic external fun nativeDrainAudio(): ShortArray?
     @JvmStatic external fun nativeFps(): Double
     @JvmStatic external fun nativeSetButtons(mask: Int)

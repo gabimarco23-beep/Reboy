@@ -370,7 +370,7 @@ El botón de menú de arriba abre el menú del juego.</string>
     <string name="n3ds_preset_beautiful">Bonito (4×)</string>
     <string name="n3ds_preset_maximum">Máximo (6×, teléfono potente)</string>
     <string name="n3ds_azahar_import">Traer mis gráficos de Azahar</string>
-    <string name="n3ds_azahar_import_hint">Copia ajustes, packs de texturas, mods y controladores. Azahar no se modifica</string>
+    <string name="n3ds_azahar_import_hint">Sustituye los ajustes de 3DS por los de Azahar y copia packs de texturas, mods y controladores. Azahar no se modifica</string>
     <string name="n3ds_azahar_progress">Copiando: %1$d %%. Quédate en esta página</string>
     <string name="n3ds_azahar_pick">Carpeta de Azahar</string>
     <string name="n3ds_azahar_ok">Azahar importado: %1$d texturas, %2$d archivos de mods, %3$d controladores, %4$d juegos con ajustes propios</string>

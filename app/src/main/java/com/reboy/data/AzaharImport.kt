@@ -27,6 +27,11 @@ enum class N3dsPreset(
     fun applyTo(s: ConsoleSettings) = s.copy(
         n3dsResolutionFactor = resolution,
         n3dsTextureFilter = filter,
+        n3dsTextureSampling = N3dsTextureSampling.GAME_CONTROLLED,
+        // La 3D entrelacée ou côte à côte mélange les vues des deux yeux : contours baveux sur un écran normal
+        n3dsRender3d = N3dsStereoMode.OFF,
+        n3dsFactor3d = 0,
+        n3dsCpuClock = 100,
         n3dsAccurateMul = accurate,
         n3dsHwShader = true,
         n3dsShaderJit = true,
@@ -114,25 +119,19 @@ object AzaharImport {
             if (textures.count > 0) imported.copy(n3dsCustomTextures = true) else imported
         }
 
+        // Un ancien réglage par jeu cacherait celui d'Azahar : chaque jeu prend le sien, ou celui de la console
         var gameCount = 0
-        val custom = File(source, "config/custom").listFiles().orEmpty().filter { it.extension.equals("ini", ignoreCase = true) }
-        if (custom.isNotEmpty()) {
-            val byId = games.filter { it.platform == Platform.N3DS }.groupBy { titleId(context, it) }
-            for (file in custom) {
-                val own = byId[file.nameWithoutExtension.uppercase()] ?: continue
-                val values = overrides(parseIni(file.readText()))
-                if (values.isEmpty) continue
-                own.forEach { game ->
-                    settings.updateGame(game.id) {
-                        it.copy(
-                            n3dsGraphicsApi = values.n3dsGraphicsApi ?: it.n3dsGraphicsApi,
-                            n3dsResolutionFactor = values.n3dsResolutionFactor ?: it.n3dsResolutionFactor,
-                            n3dsCpuClock = values.n3dsCpuClock ?: it.n3dsCpuClock,
-                        )
-                    }
-                }
-                gameCount += own.size
+        if (ini != null) for (game in games.filter { it.platform == Platform.N3DS }) {
+            val file = titleId(context, game)?.let { File(source, "config/custom/$it.ini") }?.takeIf { it.isFile }
+            val own = if (file != null) overrides(parseIni(file.readText())) else GameOverrides()
+            settings.updateGame(game.id) {
+                it.copy(
+                    n3dsGraphicsApi = own.n3dsGraphicsApi,
+                    n3dsResolutionFactor = own.n3dsResolutionFactor,
+                    n3dsCpuClock = own.n3dsCpuClock,
+                )
             }
+            if (!own.isEmpty) gameCount++
         }
         Report(ini != null, gameCount, textures.count, mods.count, drivers)
     }
@@ -271,6 +270,9 @@ object AzaharImport {
         n3dsTextureFilter = N3dsTextureFilter.entries.getOrNull(ini.int("texture_filter") ?: 0) ?: N3dsTextureFilter.NONE,
         n3dsTextureSampling = N3dsTextureSampling.entries.getOrNull(ini.int("texture_sampling") ?: 0) ?: N3dsTextureSampling.GAME_CONTROLLED,
         n3dsCustomTextures = ini.flag("custom_textures", false),
+        n3dsDumpTextures = false,
+        n3dsRender3d = N3dsStereoMode.entries.getOrNull(ini.int("render_3d") ?: 0) ?: N3dsStereoMode.OFF,
+        n3dsFactor3d = (ini.int("factor_3d") ?: 0).coerceIn(0, 100),
         n3dsCpuJit = ini.flag("use_cpu_jit", true),
         n3dsCpuClock = (ini.int("cpu_clock_percentage") ?: 100).coerceIn(25, 400),
         n3dsNew3ds = ini.flag("is_new_3ds", true),

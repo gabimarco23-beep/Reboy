@@ -11,6 +11,7 @@ import com.reboy.data.EffectiveSettings
 import com.reboy.data.GpuDriverManager
 import com.reboy.data.MAX_N3DS_RESOLUTION
 import com.reboy.data.N3dsGraphicsApi
+import com.reboy.data.SaveManager
 import java.io.File
 import java.io.RandomAccessFile
 
@@ -66,6 +67,7 @@ class LibretroCore(
             // Azahar stocke ses sauvegardes dans <saveDir>/Azahar/sdmc/Nintendo 3DS/.../title/00040000/<id>/data/00000001/main
             saveDir = (request.saveDirOverride ?: request.saveFile.parentFile!!).apply { mkdirs() }
             rom = copyRom(context, request.rom, request.saveFile)
+            hasTexturePacks = File(saveDir, "${SaveManager.N3DS_LOAD_REL}/textures").walkTopDown().any { it.isFile }
         } else {
             saveDir = (request.saveDirOverride ?: request.saveFile.parentFile!!).apply { mkdirs() }
             rom = copyRom(context, request.rom, request.saveFile)
@@ -148,6 +150,8 @@ class LibretroCore(
         else -> "1.0"
     }
 
+    private var hasTexturePacks = false
+
     private fun n3dsRules(settings: EffectiveSettings?, liveOnly: Boolean): List<Rule> {
         val c = settings?.console
         return buildList {
@@ -174,7 +178,8 @@ class LibretroCore(
             val texFilter = c?.n3dsTextureFilter?.coreValue ?: "none"
             add(Rule("^citra_texture_filter$", Regex.escape(texFilter), if (texFilter == "xBRZ") "xBRZ.*" else Regex.escape(texFilter), "none"))
             add(Rule("^citra_texture_sampling$", Regex.escape(c?.n3dsTextureSampling?.coreValue ?: "GameControlled"), "GameControlled"))
-            add(Rule("^citra_custom_textures$", flag(c?.n3dsCustomTextures ?: false)))
+            // Sans aucun pack, le moteur chercherait chaque texture pour rien
+            add(Rule("^citra_custom_textures$", flag(hasTexturePacks && c?.n3dsCustomTextures == true)))
             add(Rule("^citra_dump_textures$", flag(c?.n3dsDumpTextures ?: false)))
             add(Rule("^citra_render_3d$", Regex.escape(c?.n3dsRender3d?.coreValue ?: "off"), "off"))
             val depth = ((c?.n3dsFactor3d ?: 0).coerceIn(0, 100) / 10) * 10

@@ -87,7 +87,7 @@ fun VirtualGamepad(
     onKey: (Int, Boolean) -> Unit = { _, _ -> },
     layout: Map<String, PadPlacement> = emptyMap(),
     portrait: Boolean = true,
-    /** 3DS debout : écrans collés en pleine largeur, manette posée dessous et sur l'écran du bas (voir [StackedPad]). */
+    /** NDS et 3DS debout : écrans collés en pleine largeur, manette dessous (voir [NdsStackedPad] et [StackedPad]). */
     stacked: Boolean = false,
     editing: Boolean = false,
     onLayoutChange: (Map<String, PadPlacement>) -> Unit = {},
@@ -141,7 +141,9 @@ fun VirtualGamepad(
     val azahar = skin == PadSkin.AZAHAR
     val layer = if (editing) 1f else if (azahar) azaharLayerAlpha(opacity) else opacity
     CompositionLocalProvider(LocalAzaharFace provides azaharFaceAlpha(opacity)) {
-    if (stacked) {
+    if (stacked && platform == Platform.NDS) {
+        NdsStackedPad(modifier.fillMaxSize().safeDrawingPadding().alpha(layer), sizePercent, fastForward, skin, haptics, onButton, onFastForward, group)
+    } else if (stacked) {
         StackedPad(modifier.fillMaxSize().safeDrawingPadding().alpha(layer), sizePercent, fastForward, skin, haptics, onButton, onFastForward, onAnalog, onRightStick, group)
     } else Box(modifier.fillMaxSize().safeDrawingPadding().padding(16.dp).alpha(layer)) {
         // Gâchettes L / R
@@ -306,11 +308,11 @@ private fun StackedPad(
     group: @Composable BoxScope.(String, Modifier, @Composable () -> Unit) -> Unit,
 ) {
     BoxWithConstraints(modifier) {
-        val u = 1.dp * minOf(sizePercent / 100f, maxWidth.value / STACKED_WIDTH)
+        val u = stackedUnit(maxWidth, sizePercent)
         val w = maxWidth
         val h = maxHeight
         // Bord du bas de l'écran tactile, compté depuis le bas du téléphone
-        val seam = h - w * STACKED_SCREENS_RATIO
+        val seam = h - w * stackedScreensRatio(Platform.N3DS)
         val row = seam.coerceIn(u * 297f, u * 380f)
         // Place un groupe par son centre
         val at = { x: Dp, up: Dp, gw: Dp, gh: Dp -> Modifier.align(Alignment.TopStart).offset(x - gw / 2, h - up - gh / 2) }
@@ -359,6 +361,74 @@ private fun StackedPad(
         }
         group("ff", at(w - u * 78f, u * 34f, u * 72f, u * 32f)) {
             ToggleChip("▶▶", u * 72f, u * 32f, fastForward, skin, haptics, onFastForward)
+        }
+    }
+}
+
+private fun stackedUnit(width: Dp, sizePercent: Int): Dp = 1.dp * minOf(sizePercent / 100f, width.value / STACKED_WIDTH)
+
+/** NDS debout : hauteur qu'il faut au moins à la manette sous les écrans. */
+fun ndsPadHeight(width: Dp, sizePercent: Int): Dp = stackedUnit(width, sizePercent) * 196f
+
+/**
+ * NDS debout, rangée comme DraStic : L, Start, Select et R sur une ligne, la croix et les boutons dessous,
+ * le menu tout en bas au milieu. Rien ne recouvre l'écran tactile, sauf sur un téléphone trop court.
+ */
+@Composable
+private fun NdsStackedPad(
+    modifier: Modifier,
+    sizePercent: Int,
+    fastForward: Boolean,
+    skin: PadSkin,
+    haptics: PadHaptics,
+    onButton: (EmuButton, Boolean) -> Unit,
+    onFastForward: () -> Unit,
+    group: @Composable BoxScope.(String, Modifier, @Composable () -> Unit) -> Unit,
+) {
+    BoxWithConstraints(modifier) {
+        val u = stackedUnit(maxWidth, sizePercent)
+        val w = maxWidth
+        val h = maxHeight
+        val azahar = skin == PadSkin.AZAHAR
+        // Hauteur libre sous les écrans ; au-delà, la manette reste à portée de pouce
+        val free = (h - w * stackedScreensRatio(Platform.NDS)).coerceIn(u * 196f, u * 300f)
+        val at = { x: Dp, up: Dp, gw: Dp, gh: Dp -> Modifier.align(Alignment.TopStart).offset(x - gw / 2, h - up - gh / 2) }
+
+        val row = free - u * 25f
+        val shoulderW = u * 96f
+        val shoulderH = u * 36f
+        group("L", at(u * 60f, row, shoulderW, shoulderH)) {
+            PadButton("L", EmuButton.L, shoulderW, shoulderH, if (azahar) azaharShoulder(true, shoulderH) else RoundedCornerShape(topStart = 20.dp, topEnd = 10.dp, bottomStart = 10.dp, bottomEnd = 10.dp), skin, haptics, onButton)
+        }
+        group("R", at(w - u * 60f, row, shoulderW, shoulderH)) {
+            PadButton("R", EmuButton.R, shoulderW, shoulderH, if (azahar) azaharShoulder(false, shoulderH) else RoundedCornerShape(topStart = 10.dp, topEnd = 20.dp, bottomStart = 10.dp, bottomEnd = 10.dp), skin, haptics, onButton)
+        }
+        val pillW = u * 72f
+        val pillH = u * 30f
+        group("start", at(w / 2 - u * 41f, row, pillW, pillH)) {
+            PadButton("START", EmuButton.START, pillW, pillH, RoundedCornerShape(50), skin, haptics, onButton)
+        }
+        group("select", at(w / 2 + u * 41f, row, pillW, pillH)) {
+            PadButton("SELECT", EmuButton.SELECT, pillW, pillH, RoundedCornerShape(50), skin, haptics, onButton)
+        }
+
+        val cluster = (free - u * 60f).coerceIn(u * 132f, u * 150f)
+        val middle = (free - u * 40f) / 2
+        group("dpad", at(u * 12f + cluster / 2, middle, cluster, cluster)) { DpadCluster(cluster / 3, skin, haptics, onButton) }
+        group("actions", at(w - u * 12f - cluster / 2, middle, cluster, cluster)) {
+            Box(Modifier.size(cluster)) {
+                val key: @Composable (String, EmuButton, Alignment) -> Unit = { label, b, side ->
+                    PadButton(label, b, cluster * 0.34f, cluster * 0.34f, CircleShape, skin, haptics, onButton, Modifier.align(side))
+                }
+                key("X", EmuButton.X, Alignment.TopCenter)
+                key("Y", EmuButton.Y, Alignment.CenterStart)
+                key("A", EmuButton.A, Alignment.CenterEnd)
+                key("B", EmuButton.B, Alignment.BottomCenter)
+            }
+        }
+        // Au-dessus du bouton du menu
+        group("ff", at(w / 2, middle + cluster / 2 - u * 24f, u * 58f, u * 30f)) {
+            ToggleChip("▶▶", u * 58f, u * 30f, fastForward, skin, haptics, onFastForward)
         }
     }
 }

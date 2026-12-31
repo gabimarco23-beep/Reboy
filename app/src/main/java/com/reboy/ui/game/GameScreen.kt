@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -431,23 +432,28 @@ private fun GameSession(
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
     val padShown = showPad || editingPad
     val ndsLayout = effective.ndsLayout(portrait)
-    // 3DS debout : les deux écrans collés en pleine largeur, comme Azahar, et la manette posée dessous
-    val stacked = platform == com.reboy.core.Platform.N3DS && portrait && ndsLayout == NdsLayout.VERTICAL &&
+    // NDS et 3DS debout : les deux écrans collés en pleine largeur, comme DraStic et Azahar, et la manette posée dessous
+    val stacked = platform.isDualScreen && portrait && ndsLayout == NdsLayout.VERTICAL &&
         effective.scale != ScaleMode.INTEGER && !remoteOn && !casting
     val reservePadSpace = padShown && portrait && !console.padOverlay && !stacked
+
+    // La manette de la NDS tient sous les écrans ; celle de la 3DS, plus chargée, monte sur l'écran du bas
+    val stackedReserve = if (stacked && padShown && !console.padOverlay && platform == com.reboy.core.Platform.NDS) {
+        with(LocalDensity.current) { ndsPadHeight(LocalConfiguration.current.screenWidthDp.dp, console.padSize).toPx() }
+    } else 0f
 
     // ---- Affichage ----
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         var area by remember { mutableStateOf(IntSize.Zero) }
         val frameW = baseW * resScale
         val frameH = platform.frameHeight * resScale
-        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens, remoteOn, casting, frameW, frameH, stacked, padShown) {
+        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens, remoteOn, casting, frameW, frameH, stacked, padShown, stackedReserve) {
             val size = Size(area.width.toFloat(), area.height.toFloat())
             when {
                 area == IntSize.Zero -> emptyList()
                 remoteOn -> computeRemoteLayout(platform, size, effective.scale, frameW, frameH)
                 casting && platform.isDualScreen -> computeCastLayout(platform, size, effective.scale, frameW, frameH)
-                else -> computeLayout(platform, size, effective.scale, ndsLayout, console.ndsSwapScreens, frameW, frameH, stacked, alignTop = padShown)
+                else -> computeLayout(platform, size, effective.scale, ndsLayout, console.ndsSwapScreens, frameW, frameH, stacked, alignTop = padShown, reserve = stackedReserve)
             }
         }
         SideEffect {
@@ -549,7 +555,7 @@ private fun GameSession(
 
         if (!menuOpen && !editingPad && !casting) { // en diffusion, le menu s'ouvre depuis le téléphone
             Row(
-                // 3DS debout : tout en bas, pour ne rien poser sur l'écran du haut
+                // NDS et 3DS debout : tout en bas, pour ne rien poser sur l'écran du haut
                 if (stacked && showPad) Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 8.dp)
                 else Modifier.align(Alignment.TopCenter).safeDrawingPadding(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

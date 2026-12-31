@@ -24,9 +24,11 @@ fun computeLayout(
     swap: Boolean = false,
     srcWidth: Int = platform.frameWidth,
     srcHeight: Int = platform.frameHeight,
-    /** 3DS debout : voir [stackedLayout]. [alignTop] = contre le haut, la manette tactile étant dessous. */
+    /** NDS et 3DS debout : voir [stackedLayout]. [alignTop] = contre le haut, la manette tactile étant dessous. */
     stacked: Boolean = false,
     alignTop: Boolean = false,
+    /** Hauteur à laisser libre sous les écrans pour la manette, en pixels. */
+    reserve: Float = 0f,
 ): List<ScreenPart> {
     val w = srcWidth.toFloat()
     val h = srcHeight.toFloat()
@@ -48,7 +50,7 @@ fun computeLayout(
     val second = if (swap) top else bottom
     val firstTouch = swap
     val full = Rect(Offset.Zero, area)
-    if (stacked) return stackedLayout(first, second, firstTouch, area, alignTop)
+    if (stacked) return stackedLayout(first, second, firstTouch, area, alignTop, reserve)
     return when (layout) {
         NdsLayout.VERTICAL -> {
             val blockW = maxOf(first.width, second.width)
@@ -106,12 +108,14 @@ fun computeLayout(
     }
 }
 
-/** 3DS debout : hauteur des deux écrans collés, chacun prenant toute la largeur, pour une largeur de 1. */
-const val STACKED_SCREENS_RATIO = 240f / 400f + 240f / 320f
+/** Console debout : hauteur des deux écrans collés, chacun prenant toute la largeur, pour une largeur de 1. */
+fun stackedScreensRatio(platform: Platform) =
+    if (platform == Platform.N3DS) 240f / 400f + 240f / 320f else 2f * 192f / 256f
 
-/** Comme Azahar : les deux écrans collés, chacun en pleine largeur (celui du bas est donc agrandi davantage). */
-private fun stackedLayout(first: Rect, second: Rect, firstTouch: Boolean, area: Size, alignTop: Boolean): List<ScreenPart> {
-    val width = min(area.width, area.height / STACKED_SCREENS_RATIO)
+/** Comme Azahar et DraStic : les deux écrans collés, chacun en pleine largeur (sur 3DS, celui du bas est donc agrandi davantage). */
+private fun stackedLayout(first: Rect, second: Rect, firstTouch: Boolean, area: Size, alignTop: Boolean, reserve: Float): List<ScreenPart> {
+    val ratio = first.height / first.width + second.height / second.width
+    val width = min(area.width, (area.height - reserve).coerceAtLeast(area.height * 0.4f) / ratio)
     val firstH = first.height * width / first.width
     val secondH = second.height * width / second.width
     val left = (area.width - width) / 2f

@@ -1,8 +1,14 @@
+/* Le noir et le blanc de ReBoy, le lagon et la crème de ReBoy Zero, le vert du Z peint. */
 :root {
+  color-scheme: dark;
   --black: #000;
   --white: #fff;
-  --muted: #5c5c5c;
-  --line: #d9d9d9;
+  --muted: #a3a8aa;
+  --line: #34393b;
+  --lagoon: #1b5361;
+  --lagoon-deep: #123c47;
+  --cream: #fbe9bf;
+  --paint: #26c0b4;
 }
 
 * {
@@ -15,8 +21,8 @@ html {
 }
 
 body {
-  background: var(--white);
-  color: var(--black);
+  background: var(--black);
+  color: var(--white);
   font-size: 1.125rem;
   line-height: 1.5;
 }
@@ -27,7 +33,7 @@ a {
 }
 
 a:focus-visible {
-  outline: 3px solid var(--black);
+  outline: 3px solid var(--cream);
   outline-offset: 4px;
 }
 
@@ -38,8 +44,8 @@ h2 {
 }
 
 h1 {
-  font-size: clamp(1.625rem, 1.2rem + 1.7vw, 2.5rem);
-  line-height: 1.15;
+  font-size: clamp(2.25rem, 1.4rem + 3.8vw, 4.5rem);
+  line-height: 1.02;
   letter-spacing: -0.02em;
 }
 
@@ -50,37 +56,93 @@ h2 {
 }
 
 .wrap {
-  width: min(100% - 2.5rem, 70rem);
+  width: min(100% - 2.5rem, 76rem);
   margin-inline: auto;
 }
 
 .top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 0.75rem 2rem;
   padding-block: 1.5rem;
+}
+
+.top nav {
+  display: flex;
+  gap: 1.5rem;
+}
+
+.top nav a {
+  text-decoration: none;
+}
+
+.top nav a:hover {
+  text-decoration: underline;
 }
 
 .brand {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  font-size: 1.375rem;
+  font-size: 1.625rem;
   font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
-.logo {
-  height: 1.75rem;
+.mark {
+  height: 1.5rem;
+}
+
+.mark-pixel {
+  fill: var(--paint);
 }
 
 .hero {
-  padding-block: clamp(1.5rem, 5vw, 4rem) clamp(3rem, 7vw, 5.5rem);
+  padding-block: clamp(2.5rem, 7vw, 6rem) clamp(3rem, 7vw, 5.5rem);
+}
+
+.hero h1 {
+  max-width: 21ch;
+}
+
+.products {
+  display: grid;
+}
+
+.product {
+  display: grid;
+  align-content: start;
+  padding: clamp(2rem, 5vw, 4.5rem) max(1.25rem, 4vw);
+  border-top: 1px solid var(--line);
+  scroll-margin-top: 1rem;
+}
+
+.zero {
+  border-top-color: transparent;
+  background: linear-gradient(var(--lagoon), var(--lagoon-deep));
+  --muted: #b9d3d8;
+}
+
+.sign {
+  display: flex;
+  align-items: end;
+  gap: 0.75rem;
+  height: clamp(4.5rem, 9vw, 8.5rem);
+}
+
+.sign img {
+  width: auto;
+  height: 100%;
 }
 
 .cubes {
   display: block;
-  width: 100%;
+  height: 100%;
+  max-width: 100%;
   overflow: visible;
+  fill: var(--white);
 }
 
 .cube {
@@ -102,41 +164,68 @@ h2 {
   }
 }
 
-.intro {
-  display: grid;
-  gap: 2rem;
-  margin-top: clamp(2rem, 5vw, 4rem);
+.product h2 {
+  margin-top: 2rem;
+  font-size: 2rem;
+}
+
+.pitch {
+  max-width: 34rem;
+  margin-top: 0.5rem;
+}
+
+.capture {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-block: 2rem;
 }
 
 .downloads {
   display: grid;
   gap: 1.25rem;
+  width: min(100%, 26rem);
 }
 
 /* Le coin coupé reprend la forme des cartouches de l'appli. */
 .button {
   --cut: 1rem;
   display: block;
+  width: 100%;
   padding: 1.125rem 2rem 1.125rem 1.5rem;
-  background: var(--black);
-  color: var(--white);
+  border: 0;
+  background: var(--white);
+  color: var(--black);
+  font: inherit;
   font-size: 1.1875rem;
   font-weight: 600;
+  text-align: left;
   text-decoration: none;
+  cursor: pointer;
   clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%);
 }
 
 .button:hover {
-  background: #333;
+  background: #d4d4d4;
 }
 
-.button:active {
-  background: #555;
+.zero .button {
+  background: var(--cream);
+}
+
+.zero .button:hover {
+  background: #ecd59c;
+}
+
+.zero .button:disabled {
+  background: #ffffff24;
+  color: var(--white);
+  cursor: default;
 }
 
 /* clip-path couperait un contour placé à l'extérieur. */
 .button:focus-visible {
-  outline: 3px solid var(--white);
+  outline: 3px solid var(--black);
   outline-offset: -7px;
 }
 
@@ -150,39 +239,85 @@ h2 {
   font-size: 1rem;
 }
 
-.capture {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-.about,
-.install {
+.code {
   display: grid;
-  gap: 1.5rem;
-  padding-block: clamp(3rem, 7vw, 5.5rem);
+  gap: 0.375rem;
 }
 
-.about p {
+.code input {
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--muted);
+  border-radius: 0;
+  background: var(--lagoon-deep);
+  color: inherit;
+  font: inherit;
+}
+
+.code input:focus-visible,
+.link:focus-visible {
+  outline: 3px solid var(--cream);
+  outline-offset: 2px;
+}
+
+.error:empty {
+  display: none;
+}
+
+.error {
+  color: var(--cream);
+  font-weight: 600;
+}
+
+.soon {
+  font-weight: 600;
+}
+
+.link {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.switch {
+  padding-block: clamp(3rem, 7vw, 6rem);
+}
+
+.switch h2 {
+  color: var(--cream);
+  max-width: 14ch;
+  font-size: clamp(2.25rem, 1.5rem + 4vw, 4.5rem);
+  line-height: 1;
+  letter-spacing: -0.035em;
+}
+
+.switch p {
   max-width: 34rem;
+  margin-top: 1.5rem;
 }
 
-.about p + p {
+.columns {
+  display: grid;
+  gap: 3rem 4rem;
+  padding-block: clamp(2.5rem, 5vw, 4rem) clamp(3rem, 7vw, 5.5rem);
+  border-top: 1px solid var(--line);
+}
+
+.columns p {
   margin-top: 1rem;
 }
 
-.install {
-  gap: 3rem;
-  padding-top: 0;
-}
-
-.install ol {
+.columns ol {
   margin-top: 1rem;
   padding-left: 1.25rem;
-  max-width: 30rem;
 }
 
-.install li + li {
+.columns li + li {
   margin-top: 0.625rem;
 }
 
@@ -197,18 +332,24 @@ h2 {
   font-size: 1rem;
 }
 
-@media (min-width: 52rem) {
-  .intro,
-  .about,
-  .install {
+.bottom p {
+  max-width: 44rem;
+}
+
+@media (min-width: 60rem) {
+  .products {
     grid-template-columns: 1fr 1fr;
-    column-gap: 4rem;
   }
 
-  .downloads {
-    grid-template-columns: 1fr;
-    justify-self: end;
-    width: min(100%, 24rem);
+  .columns {
+    grid-template-columns: 1.3fr 1fr 1fr;
+  }
+
+  .switch .wrap {
+    display: grid;
+    grid-template-columns: 3fr 2fr;
+    align-items: end;
+    gap: 4rem;
   }
 }
 

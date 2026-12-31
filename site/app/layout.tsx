@@ -5,12 +5,12 @@ import "./globals.css";
 const font = Familjen_Grotesk({ subsets: ["latin"], display: "swap" });
 
 export const metadata: Metadata = {
-  title: "ReBoy, émulateur pour Android et Windows",
+  title: "AethN, les créateurs de ReBoy et ReBoy Zero",
   description:
-    "Télécharge ReBoy gratuitement et joue à tes jeux Game Boy Color, Game Boy Advance, Nintendo DS, 3DS, Nintendo 64 et RPG Maker sur ton téléphone et ton PC, et à tes jeux Wii U sur ton PC.",
+    "AethN conçoit ReBoy et ReBoy Zero. Télécharge ReBoy gratuitement et joue à tes jeux Game Boy Color, Game Boy Advance, Nintendo DS, 3DS, Nintendo 64 et RPG Maker sur ton téléphone et ton PC, et à tes jeux Wii U sur ton PC.",
 };
 
-export const viewport: Viewport = { themeColor: "#ffffff" };
+export const viewport: Viewport = { themeColor: "#000000", colorScheme: "dark" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

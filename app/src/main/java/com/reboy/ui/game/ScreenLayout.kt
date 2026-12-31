@@ -128,21 +128,23 @@ private fun stackedLayout(first: Rect, second: Rect, firstTouch: Boolean, area: 
 
 /**
  * Mode ReBoy Remote : l'image part sur le PC. GBA / GBC : plus rien à afficher sur le téléphone
- * (il sert de manette) ; NDS / 3DS : seul l'écran tactile (bas) reste, aussi grand que possible.
+ * (il sert de manette) ; NDS / 3DS : seul l'écran tactile (bas) reste, aussi grand que possible sans le déformer.
+ * [reserve] = hauteur laissée à la manette, dessous.
  */
 fun computeRemoteLayout(
     platform: Platform,
     area: Size,
-    scale: ScaleMode,
     srcWidth: Int = platform.frameWidth,
     srcHeight: Int = platform.frameHeight,
+    reserve: Float = 0f,
 ): List<ScreenPart> {
     if (!platform.isDualScreen) return emptyList()
     val w = srcWidth.toFloat()
     val sh = srcHeight / 2f
     val bw = if (platform == Platform.N3DS) w * 320f / 400f else w
     val bx = (w - bw) / 2f
-    val dst = fit(bw, sh, Rect(Offset.Zero, area), scale)
+    val free = Size(area.width, (area.height - reserve).coerceAtLeast(area.height * 0.4f))
+    val dst = fit(bw, sh, Rect(Offset.Zero, free), ScaleMode.FIT)
     return listOf(ScreenPart(Rect(bx, sh, bx + bw, sh * 2), dst, dst.width / bw, true))
 }
 

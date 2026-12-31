@@ -370,6 +370,10 @@ private fun stackedUnit(width: Dp, sizePercent: Int): Dp = 1.dp * minOf(sizePerc
 /** NDS debout : hauteur qu'il faut au moins à la manette sous les écrans. */
 fun ndsPadHeight(width: Dp, sizePercent: Int): Dp = stackedUnit(width, sizePercent) * 196f
 
+/** NDS et 3DS debout, quand seul l'écran tactile est sur le téléphone : place de la manette, dessous. */
+fun touchPadHeight(platform: Platform, width: Dp, sizePercent: Int): Dp =
+    stackedUnit(width, sizePercent) * if (platform == Platform.N3DS) 340f else 300f
+
 /**
  * NDS debout, rangée comme DraStic : L, Start, Select et R sur une ligne, la croix et les boutons dessous,
  * le menu tout en bas au milieu. Rien ne recouvre l'écran tactile, sauf sur un téléphone trop court.

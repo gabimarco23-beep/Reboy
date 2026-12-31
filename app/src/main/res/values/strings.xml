@@ -218,6 +218,8 @@
     <string name="remote_manual_ip">Adresse du PC (ex. 192.168.1.20)</string>
     <string name="remote_connect">Connecter</string>
     <string name="remote_section_bluetooth">Bluetooth</string>
+    <string name="remote_bt_off">Le Bluetooth du téléphone est éteint : allume-le, puis réessaie.</string>
+    <string name="remote_bt_unreachable">ReBoy PC ne répond pas. Vérifie que le Bluetooth du PC est allumé, que ReBoy PC est ouvert et que « Recevoir les jeux de mon téléphone » est activé dans ses réglages.</string>
     <string name="remote_bt_allow">Autoriser le Bluetooth</string>
     <string name="remote_bt_none">Aucun appareil jumelé.</string>
     <string name="remote_bt_hint">Jumelle d\'abord le PC dans les réglages Bluetooth du téléphone. Le Bluetooth est plus lent : l\'image peut être moins fluide qu\'en Wi-Fi ou par câble. PC Windows uniquement pour l\'instant.</string>
@@ -301,7 +303,6 @@
     <string name="cast_title">Diffusion sur le PC</string>
     <string name="cast_hint">Toute l\'interface sur l\'écran du PC, le téléphone devient la manette</string>
     <string name="cast_intro">Tout ReBoy s\'affiche sur le PC : l\'accueil, la bibliothèque, les paramètres et les jeux. Le téléphone devient la manette pour naviguer (croix pour se déplacer, A pour valider, B pour revenir), puis pour jouer. En DS, l\'écran tactile du bas reste sur le téléphone.</string>
-    <string name="cast_on">ReBoy s\'affiche sur %1$s</string>
     <string name="cast_stop">Arrêter la diffusion</string>
     <string name="cast_hint_menu">Navigue dans ReBoy depuis le téléphone.
 Croix : se déplacer · A : valider · B : retour</string>

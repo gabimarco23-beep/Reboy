@@ -32,7 +32,12 @@ object RemoteProtocol {
     /** ReBoy PC : accepte [VIDEO_RGB24] et l'image du jeu seule pendant la diffusion. L'ancien logiciel ne l'envoie pas. */
     const val MSG_FULL_COLOR = 0x85
 
+    /** Le PC sait lire [VIDEO_H264] : les jeux partent dans la définition du téléphone. */
+    const val MSG_PLAYS_H264 = 0x86
+
     const val VIDEO_KEYFRAME = 0x01
     /** Trois octets par pixel (rouge, vert, bleu) au lieu de RGB565. */
     const val VIDEO_RGB24 = 0x02
+    /** Vidéo H.264 (Annexe B) au lieu de pixels : voir [VideoEncoder]. */
+    const val VIDEO_H264 = 0x04
 }

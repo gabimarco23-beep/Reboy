@@ -1,5 +1,5 @@
 """Faux téléphone : diffuse un jeu vers ReBoy PC. Lancé par scripts/cast-test.sh <dossier des captures>."""
-import socket, struct, subprocess, sys, threading, time, zlib
+import os, socket, struct, subprocess, sys, threading, time, zlib
 
 out = sys.argv[1]
 
@@ -38,7 +38,7 @@ head = exact(s, 6)
 exact(s, head[5])
 ok("accueil", head[:5] == b"RBRM\x01")
 
-got = {"buttons": [], "pong": 0, "color": False, "key": 0}
+got = {"buttons": [], "pong": 0, "color": False, "h264": False, "key": 0}
 
 
 def receive():
@@ -52,6 +52,7 @@ def receive():
             got["pong"] += kind == 0x84
             got["key"] += kind == 0x82
             got["color"] |= kind == 0x85
+            got["h264"] |= kind == 0x86
     except (EOFError, OSError):
         got["closed"] = True
 
@@ -97,6 +98,20 @@ video(2, bytes([250 ^ 20, 0, 230 ^ 20]) * 240 * 160)
 time.sleep(1)
 c = pixel("diffusion-jeu", 640, 400)
 ok(f"un jeu le remplace, en différence et en couleurs complètes {c}", c[2] > 200 and c[0] < 60)
+# Haute définition : le même faux jeu en vidéo H.264, rouge puis bleu
+media = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../test-media/rouge-bleu")
+with open(media + ".h264", "rb") as f, open(media + ".txt") as t:
+    stream, second = f.read(), int(t.read())
+session(2, 48, 32, b"NDS")
+for flags, d in (5, stream[:second]), (4, stream[second:]):
+    send(2, struct.pack("<BI", flags, 0) + d)
+    time.sleep(0.8)
+    c = pixel("diffusion-video", 640, 400)
+    ok(f"vidéo {c}", c[0 if flags == 5 else 2] > 200 and c[2 if flags == 5 else 0] < 60)
+ok("le PC annonce qu'il lit la vidéo", got["h264"])
+session(0, 240, 160, "Pokémon".encode())
+video(3, bytes([20, 20, 250]) * 240 * 160)
+time.sleep(0.4)
 ok("le PC accepte les couleurs complètes, répond aux signes de vie", got["color"] and got["pong"] > 10)
 subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "ReBoy", "windowfocus"], check=True)
 time.sleep(0.3)

@@ -8,18 +8,17 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CastConnected
-import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,7 +29,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.Canvas
@@ -47,31 +46,42 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.Edit
 import android.view.KeyEvent
 import com.reboy.R
 import com.reboy.core.EmuButton
 import com.reboy.core.Platform
+import com.reboy.data.ConsoleSettings
 import com.reboy.data.GeneralSettings
+import com.reboy.data.PadPlacement
 import com.reboy.remote.CastGame
 import com.reboy.remote.ReBoyCast
 import com.reboy.remote.RemoteSession
 import com.reboy.ui.components.findActivity
 import com.reboy.ui.game.RemotePanel
+import com.reboy.ui.game.TypingOverlay
 import com.reboy.ui.game.VirtualGamepad
+import com.reboy.ui.game.fittingPadSize
 import com.reboy.ui.game.rememberPadHaptics
+import com.reboy.ui.game.touchPadHeight
 import com.reboy.ui.game.virtualPadBottomHeight
 import com.reboy.ui.game.virtualPadTopHeight
 import com.reboy.ui.navigation.rememberApp
 import com.reboy.ui.theme.ReBoyColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Paramètres > ReBoy sur le PC : choisir le PC où afficher toute l'interface. */
 @Composable
@@ -108,6 +118,26 @@ fun CastControllerScreen() {
     val game by ReBoyCast.game.collectAsStateWithLifecycle()
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
     val platform = game?.platform ?: Platform.NDS
+    val consoleFlow = remember(platform) { app.settings.console(platform) }
+    val console by consoleFlow.collectAsStateWithLifecycle(ConsoleSettings())
+    // Disposition des touches en cours de modification ; null = on joue
+    val editing by ReBoyCast.editingPad.collectAsStateWithLifecycle()
+    var draft by remember(platform, editing) { mutableStateOf<Map<String, PadPlacement>?>(null) }
+    BackHandler(enabled = editing) { ReBoyCast.editPad(false) }
+    // Dans les menus du PC, et dans les jeux qui ont un clavier
+    val canType = game == null || game?.typeText != null
+    var keyboardAsked by remember { mutableStateOf(false) }
+    val typing = keyboardAsked && canType && !editing
+    val screen = LocalConfiguration.current
+    val padSize = fittingPadSize(platform, console.padSize, screen.screenWidthDp, screen.screenHeightDp, portrait)
+    // NDS et 3DS debout : l'écran tactile en pleine largeur, les touches dessous, comme sans le PC
+    val stacked = portrait && game?.platform?.isDualScreen == true
+    val padTop = if (portrait && !stacked) virtualPadTopHeight(platform, padSize) else 0.dp
+    val padBottom = when {
+        stacked -> touchPadHeight(platform, screen.screenWidthDp.dp, padSize)
+        portrait -> virtualPadBottomHeight(platform, padSize)
+        else -> 8.dp
+    }
     val scope = rememberCoroutineScope()
 
     // Écran allumé et plein écran tant que le téléphone sert de manette
@@ -142,21 +172,19 @@ fun CastControllerScreen() {
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        // Barre du haut : PC, délai, arrêter
-        Row(
+        // Barre du haut, la même que celle du mode ReboyRemote
+        if (!editing) Row(
             Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(horizontal = 12.dp, vertical = 4.dp)
-                .padding(top = if (EmuButton.L in platform.buttons && portrait) virtualPadTopHeight(platform, 100) else 0.dp)
-                .widthIn(max = 520.dp).fillMaxWidth()
-                .background(ReBoyColors.SurfaceHigh, RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 2.dp),
+                .padding(top = padTop).widthIn(max = 380.dp).fillMaxWidth()
+                .background(ReBoyColors.SurfaceHigh, RoundedCornerShape(50)).padding(start = 18.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Filled.CastConnected, null, tint = Color(0xFF4ADE80))
-            Spacer(Modifier.width(10.dp))
             val connected = state as? RemoteSession.State.Connected
+            Box(Modifier.padding(end = 10.dp).size(9.dp).background(if (connected != null) Color(0xFF4ADE80) else Color(0xFFFBBF24), RoundedCornerShape(50)))
             Column(Modifier.weight(1f)) {
                 Text(
-                    stringResource(R.string.cast_on, connected?.pcName ?: "PC"),
-                    color = Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                    connected?.pcName ?: "PC",
+                    color = Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 if (connected != null && connected.rttMs >= 0) {
                     Text(stringResource(R.string.remote_delay, (connected.rttMs + 1) / 2), color = ReBoyColors.Muted, style = MaterialTheme.typography.bodySmall)
@@ -165,17 +193,19 @@ fun CastControllerScreen() {
             game?.let { g ->
                 IconButton(onClick = g.openMenu) { Icon(Icons.Filled.Menu, stringResource(R.string.ingame_menu), tint = Color.White) }
             }
-            IconButton(onClick = { ReBoyCast.stop() }) { Icon(Icons.Filled.LinkOff, stringResource(R.string.cast_stop), tint = Color.White) }
+            if (canType) IconButton(onClick = { keyboardAsked = !keyboardAsked }) { Icon(Icons.Filled.Keyboard, stringResource(R.string.rpgm_keyboard), tint = Color.White) }
+            IconButton(onClick = { keyboardAsked = false; ReBoyCast.editPad(true) }) { Icon(Icons.Filled.Edit, stringResource(R.string.pad_customize), tint = Color.White) }
+            IconButton(onClick = { ReBoyCast.stop() }) { Icon(Icons.Filled.Close, stringResource(R.string.cast_stop), tint = Color.White) }
         }
 
         // Milieu : écran tactile NDS en jeu, sinon le rappel des touches
         Box(
             Modifier.fillMaxSize().safeDrawingPadding()
                 .padding(
-                    top = 56.dp + if (portrait) virtualPadTopHeight(platform, 100) else 0.dp,
-                    bottom = if (portrait) virtualPadBottomHeight(platform, 100) else 8.dp,
-                    start = if (portrait) 8.dp else 200.dp,
-                    end = if (portrait) 8.dp else 200.dp,
+                    top = 56.dp + padTop,
+                    bottom = padBottom,
+                    start = if (stacked) 0.dp else if (portrait) 8.dp else 200.dp,
+                    end = if (stacked) 0.dp else if (portrait) 8.dp else 200.dp,
                 ),
             contentAlignment = Alignment.Center,
         ) {
@@ -190,10 +220,22 @@ fun CastControllerScreen() {
             }
         }
 
-        VirtualGamepad(
+        if (!typing) VirtualGamepad(
             platform = platform,
             opacity = 1f,
-            sizePercent = 100,
+            sizePercent = padSize,
+            skin = console.padSkin,
+            layout = draft ?: console.remotePadLayout,
+            stacked = stacked,
+            editing = editing,
+            onLayoutChange = { draft = it },
+            onEditDone = {
+                val done = draft
+                scope.launch {
+                    if (done != null) app.settings.updateConsole(platform) { it.copy(remotePadLayout = done) }
+                    ReBoyCast.editPad(false)
+                }
+            },
             haptics = rememberPadHaptics(general.vibration, general.vibrationStrength),
             fastForward = false,
             onButton = ::onButton,
@@ -202,6 +244,17 @@ fun CastControllerScreen() {
             onRightStick = game?.setRightStick,
             portrait = portrait,
         )
+
+        if (typing) {
+            TypingOverlay(
+                onSendText = { text, enter ->
+                    game?.typeText?.invoke(text) ?: ReBoyCast.type(text)
+                    if (enter) ReBoyCast.special(13)
+                },
+                onSpecialKey = { code, _ -> ReBoyCast.special(code) },
+                onClose = { keyboardAsked = false },
+            )
+        }
     }
 }
 
@@ -250,29 +303,35 @@ private fun TouchScreenPad(game: CastGame) {
         if (pixels == null) {
             Text(stringResource(R.string.cast_touch_screen), color = ReBoyColors.Muted, textAlign = TextAlign.Center, modifier = Modifier.padding(12.dp))
         } else {
-            // Écran du bas (NDS / 3DS), mis à jour à chaque image du téléphone
-            val bitmap = remember(game.platform) { android.graphics.Bitmap.createBitmap(bottomW, srcH, android.graphics.Bitmap.Config.ARGB_8888) }
-            val image = remember(bitmap) { bitmap.asImageBitmap() }
-            var tick by remember { mutableLongStateOf(0L) }
-            LaunchedEffect(game) {
-                var last = -1L
+            // Écran du bas (NDS / 3DS), dans la définition du jeu. Double tampon, rempli hors du fil de l'interface.
+            var shown by remember(pixels) { mutableStateOf<Bitmap?>(null) }
+            LaunchedEffect(pixels) {
+                var spare: Bitmap? = null
+                var last = 0L
                 while (true) {
                     withFrameNanos { }
-                    val v = game.bottomVersion.get()
-                    if (v != last) {
-                        last = v
-                        synchronized(pixels) { bitmap.setPixels(pixels, bottomX, srcW, 0, 0, bottomW, srcH) }
-                        tick = v
+                    if (pixels.version == last) continue
+                    val next = withContext(Dispatchers.Default) {
+                        synchronized(pixels) {
+                            last = pixels.version
+                            val k = pixels.scale
+                            val b = spare?.takeIf { it.width == bottomW * k } ?: Bitmap.createBitmap(bottomW * k, srcH * k, Bitmap.Config.ARGB_8888)
+                            b.setPixels(pixels.pixels, bottomX * k, srcW * k, 0, 0, b.width, b.height)
+                            b
+                        }
                     }
+                    spare = shown
+                    shown = next
                 }
             }
             Canvas(Modifier.fillMaxSize()) {
-                tick // redessine à chaque nouvelle image
-                drawImage(
-                    image,
-                    dstSize = IntSize(size.width.toInt(), size.height.toInt()),
-                    filterQuality = FilterQuality.None,
-                )
+                shown?.let {
+                    drawImage(
+                        it.asImageBitmap(),
+                        dstSize = IntSize(size.width.toInt(), size.height.toInt()),
+                        filterQuality = if (it.width == bottomW) FilterQuality.None else FilterQuality.Low,
+                    )
+                }
             }
         }
     }

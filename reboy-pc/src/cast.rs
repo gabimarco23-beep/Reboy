@@ -7,6 +7,7 @@
 use crate::platform::{Button, Platform};
 use crate::sync::computer_name;
 use flate2::read::ZlibDecoder;
+use openh264::formats::YUVSource;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
@@ -31,10 +32,14 @@ const KEYFRAME: u8 = 0x82;
 const PONG: u8 = 0x84;
 /// Ce PC accepte les couleurs complètes et l'image du jeu à sa définition d'origine.
 const FULL_COLOR: u8 = 0x85;
+/// Ce PC sait lire une vidéo H.264 : le téléphone peut envoyer ses jeux en haute définition.
+const PLAYS_H264: u8 = 0x86;
 
 // Drapeaux de VIDEO
 const COMPLETE: u8 = 1;
 const RGB24: u8 = 2;
+/// Vidéo H.264 (Annexe B) au lieu de pixels.
+const H264: u8 = 4;
 
 const MAX_MESSAGE: usize = 8 << 20;
 /// Son en attente : au-delà (0,3 s), la fenêtre ne le lit plus.
@@ -153,6 +158,14 @@ impl Cast {
                 }
             }
         }
+    }
+
+    /// Pourquoi le Bluetooth ne marche pas, s'il ne marche pas ; le Wi-Fi et le câble restent possibles.
+    pub fn bluetooth_problem(&self) -> Option<String> {
+        #[cfg(windows)]
+        return self.shared.as_ref().and_then(|_| crate::bluetooth::problem());
+        #[cfg(not(windows))]
+        None
     }
 
     fn state(&self) -> Option<MutexGuard<'_, State>> {
@@ -333,6 +346,7 @@ fn serve(me: &Shared, mut stream: TcpStream, id: &mut u64) -> io::Result<()> {
         *id = s.owner;
         s.writer = Some(stream.try_clone()?);
         send(&mut s, FULL_COLOR, &[]);
+        send(&mut s, PLAYS_H264, &[]);
     }
 
     let mut decoder = Decoder::default();
@@ -400,12 +414,17 @@ struct Decoder {
     width: usize,
     height: usize,
     last: Vec<u8>,
+    h264: Option<openh264::decoder::Decoder>,
 }
 
 impl Decoder {
     /// `None` : image abîmée, ou la première a été manquée.
     fn decode(&mut self, m: &[u8]) -> Option<Picture> {
         let (flags, z) = (*m.first()?, m.get(5..)?);
+        if flags & H264 != 0 {
+            self.last.clear();
+            return self.decode_h264(flags & COMPLETE != 0, z);
+        }
         let depth = if flags & RGB24 != 0 { 3 } else { 2 };
         let size = self.width * self.height * depth;
         let mut raw = Vec::with_capacity(size);
@@ -433,6 +452,45 @@ impl Decoder {
         }
         Some(Picture { width: self.width as u32, height: self.height as u32, pixels })
     }
+
+    fn decode_h264(&mut self, complete: bool, data: &[u8]) -> Option<Picture> {
+        // Une vidéo ne se lit qu'à partir d'une image complète
+        if self.h264.is_none() && complete {
+            self.h264 = openh264::decoder::Decoder::new().ok();
+        }
+        let picture = match self.h264.as_mut()?.decode(data) {
+            Ok(Some(yuv)) => {
+                let (width, height) = yuv.dimensions();
+                ((1..=2048).contains(&width) && (1..=2048).contains(&height))
+                    .then(|| Picture { width: width as u32, height: height as u32, pixels: to_rgba((yuv.y(), yuv.u(), yuv.v()), yuv.strides(), width, height) })
+            }
+            _ => None,
+        };
+        if picture.is_none() {
+            self.h264 = None;
+        }
+        picture
+    }
+}
+
+/// YUV 4:2:0 → RGBA, en BT.601 à plage réduite, ce que demande VideoEncoder.kt sur le téléphone.
+fn to_rgba((y, u, v): (&[u8], &[u8], &[u8]), (sy, su, sv): (usize, usize, usize), width: usize, height: usize) -> Vec<u8> {
+    let mut out = vec![255; width * height * 4];
+    let half = width.div_ceil(2);
+    for (row, line) in out.chunks_exact_mut(width * 4).enumerate() {
+        let (y, u, v) = (&y[row * sy..][..width], &u[row / 2 * su..][..half], &v[row / 2 * sv..][..half]);
+        for (((pair, y), &u), &v) in line.chunks_mut(8).zip(y.chunks(2)).zip(u).zip(v) {
+            let (u, v) = (u as i32 - 128, v as i32 - 128);
+            let (r, g, b) = (409 * v + 128, -100 * u - 208 * v + 128, 516 * u + 128);
+            for (p, &y) in pair.chunks_exact_mut(4).zip(y) {
+                let y = 298 * (y as i32 - 16);
+                for (p, c) in p.iter_mut().zip([r, g, b]) {
+                    *p = ((y + c) >> 8).clamp(0, 255) as u8;
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -456,6 +514,26 @@ mod tests {
         // Plus de données que l'image n'en contient : refusé sans tout décompresser
         assert!(d.decode(&video(COMPLETE, &[0; 100_000])).is_none());
         assert!(d.decode(&[1, 2]).is_none());
+    }
+
+    #[test]
+    fn plays_h264() {
+        // Deux images de 48 × 32, rouge puis bleue, faites par ffmpeg ; le .txt dit où commence la seconde
+        let whole = include_bytes!("../test-media/rouge-bleu.h264");
+        let second = include!("../test-media/rouge-bleu.txt");
+        let message = |flags: u8, d: &[u8]| [&[flags | H264, 0, 0, 0, 0][..], d].concat();
+        let near = |p: &Picture, c: [i32; 3]| {
+            assert_eq!((p.width, p.height), (48, 32));
+            p.pixels.chunks_exact(4).all(|p| p[3] == 255 && c.iter().zip(p).all(|(a, b)| (a - *b as i32).abs() < 12))
+        };
+        let mut d = Decoder { width: 48, height: 32, ..Default::default() };
+        assert!(d.decode(&message(0, &whole[second..])).is_none()); // la première image manque
+        assert!(near(&d.decode(&message(COMPLETE, &whole[..second])).unwrap(), [255, 0, 0]));
+        assert!(near(&d.decode(&message(0, &whole[second..])).unwrap(), [0, 0, 255]));
+        assert!(d.decode(&message(0, b"n'importe quoi")).is_none());
+        // Retour aux pixels, dans la même diffusion
+        assert!(d.decode(&video(0, &[0; 48 * 32 * 2])).is_none());
+        assert!(d.decode(&video(COMPLETE, &[0; 48 * 32 * 2])).is_some());
     }
 
     #[test]

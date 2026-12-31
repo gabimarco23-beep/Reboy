@@ -560,6 +560,9 @@ impl App {
             None if self.settings.receive_cast => "Prêt. Sur le téléphone : Paramètres, « Diffusion sur le PC », puis choisis ce PC. Pour un seul jeu : menu du jeu, « Diffuser ce jeu sur le PC ».".into(),
             None => "Le téléphone fait tourner le jeu, ce PC l'affiche avec tes filtres, joue le son et prête son clavier ou sa manette. Remplace l'ancien logiciel ReBoy Remote.".into(),
         }).small().color(MUTED));
+        if let Some(e) = self.cast.bluetooth_problem() {
+            ui.label(RichText::new(e).small().color(MUTED));
+        }
         ui.add_space(12.0);
         for p in self.sync.phones() {
             w::row(ui, &p.name, |ui| {

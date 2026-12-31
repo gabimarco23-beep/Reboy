@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -92,7 +93,9 @@ import com.reboy.emulator.FrameBuffer
 import com.reboy.emulator.LaunchRequest
 import com.reboy.emulator.MotionSensors
 import com.reboy.input.InputHub
+import com.reboy.remote.CastBottom
 import com.reboy.remote.CastGame
+import com.reboy.remote.castBottomScale
 import com.reboy.remote.LocalCastScreen
 import com.reboy.remote.ReBoyCast
 import com.reboy.remote.RemoteSession
@@ -182,15 +185,19 @@ private fun GameSession(
     val baseW = platform.frameWidth
     val baseHalfH = platform.frameHeight / 2
     val scaledTop = remember(game.id) { IntArray(remote.width * remote.height) }
-    // NDS / 3DS en diffusion : l'écran du bas est recopié (en 1×) pour s'afficher sur le téléphone
-    val castBottom = remember(game.id) { if (casting && platform.isDualScreen) IntArray(baseW * baseHalfH) else null }
-    val castVersion = remember(game.id) { java.util.concurrent.atomic.AtomicLong() }
+    // NDS / 3DS en diffusion : l'écran du bas est recopié pour s'afficher sur le téléphone
+    val castBottom = remember(game.id) { if (casting && platform.isDualScreen) CastBottom() else null }
     val loop = remember(game.id) {
         EmulationLoop(core, frame, audio, if (platform == com.reboy.core.Platform.N3DS || platform == com.reboy.core.Platform.N64) CpuHint(context) else null) { pixels, fw, fh ->
             renderer.submit(pixels, fw, fh)
             val curScale = (fw / baseW).coerceAtLeast(1)
+            // Un PC qui lit la vidéo reçoit l'image du téléphone telle quelle, packs de textures compris
+            fun send(to: RemoteSession) =
+                to.submitGame(platform, game.title, pixels, remote.width * curScale, remote.height * curScale, video = true)
             if (curScale == 1) {
                 remote.submitFrame(pixels)
+            } else if (remote.connected && remote.highDefinition) {
+                send(remote)
             } else if (remote.connected) {
                 downsample(pixels, fw, 0, scaledTop, remote.width, remote.height, curScale)
                 remote.submitFrame(scaledTop)
@@ -198,20 +205,15 @@ private fun GameSession(
             if (casting && ReBoyCast.nativeGame && ReBoyCast.session.fullColor) {
                 if (curScale == 1) {
                     ReBoyCast.session.submitGame(platform, game.title, pixels, remote.width, remote.height)
+                } else if (ReBoyCast.session.highDefinition) {
+                    send(ReBoyCast.session)
                 } else {
                     downsample(pixels, fw, 0, scaledTop, remote.width, remote.height, curScale)
                     ReBoyCast.session.submitGame(platform, game.title, scaledTop, remote.width, remote.height)
                 }
             }
-            if (castBottom != null) {
-                synchronized(castBottom) {
-                    if (curScale == 1) {
-                        System.arraycopy(pixels, castBottom.size, castBottom, 0, castBottom.size)
-                    } else {
-                        downsample(pixels, fw, baseHalfH * curScale, castBottom, baseW, baseHalfH, curScale)
-                    }
-                }
-                castVersion.incrementAndGet()
+            castBottom?.write(baseW, baseHalfH, castBottomScale(curScale)) { dst, k ->
+                downsample(pixels, fw, baseHalfH * curScale, dst, baseW * k, baseHalfH * k, curScale / k)
             }
         }
             .also {
@@ -235,7 +237,9 @@ private fun GameSession(
     var padDraft by remember { mutableStateOf<Map<String, PadPlacement>?>(null) }
     val editingPad = padDraft != null
     val sessionStart = remember { System.currentTimeMillis() }
-    val paused = menuOpen || editingPad || lifecyclePaused || loadError != null || !loaded
+    // En diffusion, les touches à déplacer sont sur le téléphone, pas ici
+    val castEditing by ReBoyCast.editingPad.collectAsStateWithLifecycle()
+    val paused = menuOpen || editingPad || casting && castEditing || lifecyclePaused || loadError != null || !loaded
 
     LaunchedEffect(resScale) {
         if (platform == com.reboy.core.Platform.N3DS) {
@@ -415,7 +419,8 @@ private fun GameSession(
                         setAnalog = { x, y -> core.setAnalog(x, y) },
                         setRightStick = if (hasCStick) core::setRightStick else null,
                         bottomScreen = castBottom,
-                        bottomVersion = castVersion,
+                        typeText = if (platform == com.reboy.core.Platform.RPGM) { text -> scope.launch(Dispatchers.IO) { core.typeText(text) } } else null,
+                        sendKey = { code, down -> core.sendKey(code, code, down) },
                     ),
                 )
             }
@@ -431,23 +436,35 @@ private fun GameSession(
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
     val padShown = showPad || editingPad
     val ndsLayout = effective.ndsLayout(portrait)
-    // 3DS debout : les deux écrans collés en pleine largeur, comme Azahar, et la manette posée dessous
-    val stacked = platform == com.reboy.core.Platform.N3DS && portrait && ndsLayout == NdsLayout.VERTICAL &&
-        effective.scale != ScaleMode.INTEGER && !remoteOn && !casting
+    // NDS et 3DS debout : les deux écrans collés en pleine largeur, comme DraStic et Azahar, et la manette posée dessous
+    // (de même quand l'écran du haut est sur le PC : il ne reste ici que l'écran tactile)
+    val stacked = platform.isDualScreen && portrait && !casting &&
+        (remoteOn || ndsLayout == NdsLayout.VERTICAL && effective.scale != ScaleMode.INTEGER)
     val reservePadSpace = padShown && portrait && !console.padOverlay && !stacked
+
+    // La manette de la NDS tient sous les écrans ; celle de la 3DS, plus chargée, monte sur l'écran du bas
+    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+    val stackedReserve = with(LocalDensity.current) {
+        when {
+            !stacked || !padShown -> 0f
+            remoteOn -> touchPadHeight(platform, screenWidth, console.padSize).toPx()
+            platform == com.reboy.core.Platform.NDS && !console.padOverlay -> ndsPadHeight(screenWidth, console.padSize).toPx()
+            else -> 0f
+        }
+    }
 
     // ---- Affichage ----
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         var area by remember { mutableStateOf(IntSize.Zero) }
         val frameW = baseW * resScale
         val frameH = platform.frameHeight * resScale
-        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens, remoteOn, casting, frameW, frameH, stacked, padShown) {
+        val layoutParts = remember(area, effective.scale, ndsLayout, console.ndsSwapScreens, remoteOn, casting, frameW, frameH, stacked, padShown, stackedReserve) {
             val size = Size(area.width.toFloat(), area.height.toFloat())
             when {
                 area == IntSize.Zero -> emptyList()
-                remoteOn -> computeRemoteLayout(platform, size, effective.scale, frameW, frameH)
+                remoteOn -> computeRemoteLayout(platform, size, frameW, frameH, stackedReserve)
                 casting && platform.isDualScreen -> computeCastLayout(platform, size, effective.scale, frameW, frameH)
-                else -> computeLayout(platform, size, effective.scale, ndsLayout, console.ndsSwapScreens, frameW, frameH, stacked, alignTop = padShown)
+                else -> computeLayout(platform, size, effective.scale, ndsLayout, console.ndsSwapScreens, frameW, frameH, stacked, alignTop = padShown, reserve = stackedReserve)
             }
         }
         SideEffect {
@@ -549,7 +566,7 @@ private fun GameSession(
 
         if (!menuOpen && !editingPad && !casting) { // en diffusion, le menu s'ouvre depuis le téléphone
             Row(
-                // 3DS debout : tout en bas, pour ne rien poser sur l'écran du haut
+                // NDS et 3DS debout : tout en bas, pour ne rien poser sur l'écran du haut
                 if (stacked && showPad) Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 8.dp)
                 else Modifier.align(Alignment.TopCenter).safeDrawingPadding(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -650,7 +667,10 @@ private fun GameSession(
                         Toast.makeText(context, R.string.screenshot_saved, Toast.LENGTH_SHORT).show()
                     }
                 },
-                onEditPad = { padDraft = console.padLayout; menuOpen = false },
+                onEditPad = {
+                    if (casting) ReBoyCast.editPad(true) else padDraft = console.padLayout
+                    menuOpen = false
+                },
                 onReset = { core.reset(); menuOpen = false },
                 onQuit = { menuOpen = false; onExit() },
             )

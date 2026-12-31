@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.util.Log
+import com.reboy.R
 import com.reboy.core.EmuButton
 import com.reboy.core.Platform
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.io.BufferedOutputStream
 import java.io.Closeable
 import java.io.DataInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
@@ -28,6 +30,9 @@ import java.util.zip.Deflater
  * Deux fils par connexion : l'envoi (image, son, ping) et la réception (pong, touches du clavier du PC).
  * L'envoi garde toujours la dernière image seulement : si la liaison est lente (Bluetooth), on saute
  * des images au lieu de prendre du retard.
+ *
+ * Un jeu en haute définition, ou n'importe quelle image en Bluetooth, part en vidéo H.264 ([VideoEncoder]) ;
+ * le reste part en pixels exacts.
  */
 class RemoteSession(
     /** Contenu annoncé au PC : 0 GBA, 1 GBC, 2 NDS, 3 interface de ReBoy (diffusion complète)… Voir remoteKind. */
@@ -67,11 +72,17 @@ class RemoteSession(
     val isConnected get() = _state.value is State.Connected
 
     /** Ce que contient [pending], annoncé au PC par un message SESSION à chaque changement. */
-    private data class Format(val kind: Int, val width: Int, val height: Int, val title: String)
+    private data class Format(val kind: Int, val width: Int, val height: Int, val title: String, val video: Boolean = false)
 
     /** Le PC est ReBoy PC : couleurs complètes, et image du jeu seule pendant la diffusion. */
     @Volatile var fullColor = false
         private set
+
+    @Volatile private var playsVideo = false
+    @Volatile private var encoderFailed = false
+
+    /** Un jeu peut partir dans la définition du téléphone, avec [submitGame]. Sinon, à celle de la console. */
+    val highDefinition get() = playsVideo && !encoderFailed
 
     private val lock = Object()
     private var pending = IntArray(width * height)
@@ -97,9 +108,24 @@ class RemoteSession(
                 is RemoteTarget.Bluetooth -> {
                     val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
                         ?: error("pas de Bluetooth sur ce téléphone")
-                    val socket: BluetoothSocket = adapter.getRemoteDevice(target.address)
-                        .createRfcommSocketToServiceRecord(RemoteProtocol.BT_SERVICE_UUID)
-                    socket.connect()
+                    check(adapter.isEnabled) { context.getString(R.string.remote_bt_off) }
+                    val device = adapter.getRemoteDevice(target.address)
+                    fun open(): BluetoothSocket {
+                        val socket = device.createRfcommSocketToServiceRecord(RemoteProtocol.BT_SERVICE_UUID)
+                        try {
+                            socket.connect()
+                        } catch (e: IOException) {
+                            runCatching { socket.close() }
+                            throw e
+                        }
+                        return socket
+                    }
+                    // La première tentative réveille souvent le PC sans aboutir. Le message d'Android
+                    // (« read failed, socket might closed ») ne dit pas quoi faire : le nôtre, si.
+                    val socket = runCatching { open() }.recoverCatching { Thread.sleep(500); open() }.getOrElse {
+                        Log.i(TAG, "Bluetooth : ${it.message}")
+                        error(context.getString(R.string.remote_bt_unreachable))
+                    }
                     Connection(socket, socket.inputStream, BufferedOutputStream(socket.outputStream, 1 shl 15), lowBandwidth = true)
                 }
             }
@@ -116,6 +142,8 @@ class RemoteSession(
         connection = conn
         needKeyframe = true
         fullColor = false
+        playsVideo = false
+        encoderFailed = false
         audioQueue.clear()
         synchronized(lock) { hasFrame = false }
         _state.value = State.Connected(target, pcName)
@@ -126,6 +154,8 @@ class RemoteSession(
     private fun tcp(host: String, port: Int, lowBandwidth: Boolean): Connection {
         val socket = Socket()
         socket.tcpNoDelay = true
+        // Peu d'attente possible entre le téléphone et le PC : une liaison lente saute des images, sans retard
+        socket.sendBufferSize = 256 * 1024
         socket.connect(InetSocketAddress(host, port), 3000)
         socket.soTimeout = 0
         return Connection(socket, socket.getInputStream(), BufferedOutputStream(socket.getOutputStream(), 1 shl 16), lowBandwidth)
@@ -178,9 +208,12 @@ class RemoteSession(
         System.arraycopy(argb, 0, it, 0, width * height) // NDS : l'écran du haut = première moitié
     }
 
-    /** Image d'un jeu à la place de l'interface, à sa définition d'origine : le PC l'agrandit avec ses filtres. */
-    fun submitGame(platform: Platform, title: String, argb: IntArray, w: Int, h: Int) =
-        submit(Format(platform.remoteKind, w, h, title)) { System.arraycopy(argb, 0, it, 0, w * h) }
+    /**
+     * Image d'un jeu, à la place de l'interface pendant la diffusion. À la définition d'origine de la console, le PC
+     * l'agrandit avec ses filtres ; plus grande ([video], si [highDefinition]), elle garde le rendu du téléphone.
+     */
+    fun submitGame(platform: Platform, title: String, argb: IntArray, w: Int, h: Int, video: Boolean = false) =
+        submit(Format(platform.remoteKind, w, h, title, video)) { System.arraycopy(argb, 0, it, 0, w * h) }
 
     /** Variante sans copie intermédiaire : [fill] écrit l'image (ARGB, width × height) directement. */
     fun submitFrame(fill: (IntArray) -> Unit) = submit(Format(kind, width, height, gameTitle), fill)
@@ -216,8 +249,14 @@ class RemoteSession(
         var prev = ByteArray(0)
         var delta = ByteArray(0)
         var packed = ByteArray(64 * 1024)
+        var encoder: VideoEncoder? = null
+        var bitrate: VideoBitrate? = null
+        val startedAt = System.nanoTime()
+        var videoAt = 0L
+        var completeAt = 0L
         var seq = 0
         var lastPing = 0L
+        val videos = ArrayList<Pair<ByteArray, Boolean>>()
         var frames = 0
         var second = System.nanoTime()
         try {
@@ -227,8 +266,13 @@ class RemoteSession(
                 var frameReady: Boolean
                 var next = shown
                 synchronized(lock) {
-                    if (!hasFrame && audioQueue.isEmpty()) lock.wait(100)
-                    frameReady = hasFrame
+                    // En Bluetooth, 30 images par seconde suffisent à remplir la liaison ; et une première image en
+                    // pixels la bloquerait des secondes : on laisse au PC le temps de dire qu'il lit la vidéo
+                    val t = System.nanoTime()
+                    val early = conn.lowBandwidth && (if (playsVideo) t - videoAt < 30_000_000L else t - startedAt < 700_000_000L)
+                    val coming = (encoder?.pending ?: 0) > 0
+                    if ((!hasFrame || early) && audioQueue.isEmpty()) lock.wait(if (coming || early) 4 else 100)
+                    frameReady = hasFrame && !early
                     if (frameReady) {
                         next = format
                         if (work.size != pending.size) work = IntArray(pending.size)
@@ -252,8 +296,45 @@ class RemoteSession(
                         putLong(p, 0, now)
                         putInt(p, 8, rttUs)
                         writeMessage(conn.output, RemoteProtocol.MSG_PING, p)
+                        if (st != null && st.rttMs >= 0 && bitrate?.measured(st.rttMs) == true) encoder?.setBitrate(bitrate!!.value)
                     }
-                    if (frameReady) {
+                    if (frameReady && highDefinition && (next.video || conn.lowBandwidth)) {
+                        try {
+                            var e = encoder?.takeIf { it.sourceWidth == next.width && it.sourceHeight == next.height }
+                            if (e == null) {
+                                encoder?.release()
+                                encoder = null
+                                val (w, h) = videoSize(next.width, next.height, conn.lowBandwidth)
+                                val b = VideoBitrate(w, h, conn.lowBandwidth)
+                                e = VideoEncoder(next.width, next.height, w, h, b.value, if (conn.lowBandwidth) 30 else 60)
+                                encoder = e
+                                bitrate = b
+                            }
+                            val wire = next.copy(width = e.width, height = e.height, video = true)
+                            if (wire != shown) {
+                                writeMessage(conn.output, RemoteProtocol.MSG_SESSION, sessionPayload(wire, conn.lowBandwidth))
+                                shown = wire
+                                needKeyframe = true
+                            }
+                            // Pas plus de deux images complètes par seconde : elles pèsent lourd
+                            val now2 = System.nanoTime()
+                            if (needKeyframe && now2 - completeAt > 500_000_000L) {
+                                needKeyframe = false
+                                completeAt = now2
+                                e.requestComplete()
+                            }
+                            videoAt = now2
+                            e.draw(work)
+                        } catch (e: Exception) {
+                            // Puce vidéo refusée ou perdue : la diffusion continue en pixels
+                            Log.w(TAG, "vidéo impossible", e)
+                            encoderFailed = true
+                            encoder?.release()
+                            encoder = null
+                        }
+                    } else if (frameReady && !next.video) {
+                        encoder?.release()
+                        encoder = null
                         // Seuls les jeux ont peu de pixels : l'interface reste en RGB565, comme le Bluetooth
                         val colors = fullColor && next.kind != KIND_INTERFACE && !conn.lowBandwidth
                         if (next != shown || colors != rgb24 || cur.isEmpty()) {
@@ -303,6 +384,24 @@ class RemoteSession(
                         writeMessage(conn.output, RemoteProtocol.MSG_VIDEO, packed, n)
                         frames++
                     }
+                    encoder?.takeIf { it.pending > 0 }?.let { e ->
+                        try {
+                            e.drain(if (frameReady) 8 else 0) { data, complete -> videos += data to complete }
+                        } catch (x: IllegalStateException) {
+                            Log.w(TAG, "vidéo interrompue", x)
+                            encoderFailed = true
+                            e.release()
+                            encoder = null
+                        }
+                        for ((data, complete) in videos) {
+                            val head = ByteArray(5)
+                            head[0] = (RemoteProtocol.VIDEO_H264 or if (complete) RemoteProtocol.VIDEO_KEYFRAME else 0).toByte()
+                            putInt(head, 1, seq++)
+                            writeMessage(conn.output, RemoteProtocol.MSG_VIDEO, head + data)
+                            frames++
+                        }
+                        videos.clear()
+                    }
                     conn.output.flush()
                 }
                 val now = System.nanoTime()
@@ -318,6 +417,7 @@ class RemoteSession(
             lost(conn, gen, e)
         } finally {
             deflater.end()
+            encoder?.release()
         }
     }
 
@@ -389,6 +489,7 @@ class RemoteSession(
                     }
                     RemoteProtocol.MSG_KEYFRAME -> needKeyframe = true
                     RemoteProtocol.MSG_FULL_COLOR -> fullColor = true
+                    RemoteProtocol.MSG_PLAYS_H264 -> playsVideo = true
                 }
             }
         } catch (e: Exception) {

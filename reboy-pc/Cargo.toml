@@ -1,6 +1,6 @@
 [package]
 name = "reboy-pc"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "ReBoy pour PC : émulateur GBA, GBC, NDS, 3DS, N64, RPG Maker et Wii U"
@@ -27,6 +27,8 @@ ureq = "3"
 ring = "0.17"
 flate2 = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Jeux en haute définition venus du téléphone
+openh264 = { version = "0.9", default-features = false, features = ["source"] }
 
 # Vidéos en fond d'écran
 [target.'cfg(windows)'.dependencies]

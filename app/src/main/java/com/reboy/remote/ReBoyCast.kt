@@ -11,6 +11,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Display
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -34,12 +35,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.nio.ByteOrder
+import java.text.Normalizer
 
 /** true quand l'interface est affichée sur le PC (écran virtuel), et non sur le téléphone. */
 val LocalCastScreen = staticCompositionLocalOf { false }
@@ -49,6 +52,28 @@ private object KeyboardInputMode : InputModeManager {
     override val inputMode: InputMode get() = InputMode.Keyboard
     override fun requestInputMode(inputMode: InputMode): Boolean = inputMode == InputMode.Keyboard
 }
+
+/** NDS et 3DS : dernière image de l'écran du bas, à montrer sur le téléphone. Lue et écrite sous son verrou. */
+class CastBottom {
+    var pixels = IntArray(0)
+        private set
+    /** 1 = définition d'origine de la console. */
+    var scale = 1
+        private set
+    @Volatile var version = 0L
+        private set
+
+    @Synchronized fun write(width: Int, height: Int, scale: Int, fill: (IntArray, Int) -> Unit) {
+        val size = width * height * scale * scale
+        if (pixels.size != size) pixels = IntArray(size)
+        this.scale = scale
+        fill(pixels, scale)
+        version++
+    }
+}
+
+/** Définition de l'écran du bas pour un jeu calculé en [scale] fois : un téléphone n'en montre pas plus de 4 ou 5. */
+fun castBottomScale(scale: Int): Int = (minOf(scale, 5) downTo 1).first { scale % it == 0 }
 
 /** Partie en cours pendant la diffusion : le téléphone (manette) la pilote directement. */
 class CastGame(
@@ -62,9 +87,11 @@ class CastGame(
     val setAnalog: (Float, Float) -> Unit = { _, _ -> },
     /** Stick C de la New 3DS ; null = pas de stick C. */
     val setRightStick: ((Float, Float) -> Unit)? = null,
-    /** NDS : image de l'écran du bas (256 × 192, ARGB) pour l'afficher sur le téléphone, et son compteur d'images. */
-    val bottomScreen: IntArray? = null,
-    val bottomVersion: java.util.concurrent.atomic.AtomicLong = java.util.concurrent.atomic.AtomicLong(),
+    val bottomScreen: CastBottom? = null,
+    /** Clavier du jeu ; null = il n'en a pas. */
+    val typeText: ((String) -> Unit)? = null,
+    /** Une touche du clavier : son code, enfoncée ou non. */
+    val sendKey: (Int, Boolean) -> Unit = { _, _ -> },
 )
 
 /**
@@ -103,6 +130,14 @@ object ReBoyCast {
      * d'origine, au lieu de celle de l'écran virtuel.
      */
     @Volatile var nativeGame = false
+
+    private val _editingPad = MutableStateFlow(false)
+    /** Le joueur déplace les touches sur le téléphone ; la partie attend. */
+    val editingPad: StateFlow<Boolean> = _editingPad.asStateFlow()
+
+    fun editPad(on: Boolean) {
+        _editingPad.value = on
+    }
 
     private var activity: ComponentActivity? = null
     private var display: VirtualDisplay? = null
@@ -175,6 +210,7 @@ object ReBoyCast {
     private fun hide() {
         _active.value = false
         _game.value = null
+        _editingPad.value = false
         nativeGame = false
         runCatching { presentation?.dismiss() }
         presentation = null
@@ -228,6 +264,39 @@ object ReBoyCast {
     fun key(code: Int, pressed: Boolean, repeat: Int = 0) {
         val now = SystemClock.uptimeMillis()
         dispatchKey(KeyEvent(now, now, if (pressed) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, code, repeat))
+    }
+
+    /** Texte tapé sur le téléphone, pour l'interface affichée sur le PC. */
+    fun type(text: String) {
+        val keys = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
+        for (c in text) {
+            // Une lettre accentuée que le clavier d'Android ignore perd son accent
+            val events = keys.getEvents(charArrayOf(c))
+                ?: keys.getEvents(charArrayOf(Normalizer.normalize(c.toString(), Normalizer.Form.NFD)[0])) ?: continue
+            events.forEach(::dispatchKey)
+        }
+    }
+
+    /** Touche à part du texte : 8 effacer, 9 tabulation, 13 Entrée, 27 Échap, 32 espace. */
+    fun special(code: Int) {
+        val g = _game.value
+        if (g != null) {
+            scope.launch {
+                g.sendKey(code, true)
+                delay(60)
+                g.sendKey(code, false)
+            }
+            return
+        }
+        val key = when (code) {
+            8 -> KeyEvent.KEYCODE_DEL
+            9 -> KeyEvent.KEYCODE_TAB
+            13 -> KeyEvent.KEYCODE_ENTER
+            27 -> KeyEvent.KEYCODE_BACK
+            else -> KeyEvent.KEYCODE_SPACE
+        }
+        key(key, true)
+        key(key, false)
     }
 
     /**

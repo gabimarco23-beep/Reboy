@@ -3,7 +3,6 @@ import { AethnMark } from "@/components/AethnMark";
 import { CubeWord } from "@/components/CubeWord";
 import { ZeroDownloads } from "@/components/ZeroDownloads";
 import { getAndroid, getWindows, REPO_URL, type Download } from "@/lib/releases";
-import { zeroAccess } from "@/lib/zero";
 import capture from "@/public/reboy-pc.png";
 import captureZero from "@/public/reboy-zero.png";
 import paintedZ from "@/public/zero-z.png";
@@ -77,7 +76,7 @@ export default async function Home() {
               image de fond, et tu choisis la couleur de l'interface.
             </p>
             <Image className="capture" src={captureZero} alt="L'accueil de ReBoy Zero sur téléphone : le jeu choisi remplit le fond de l'écran." sizes="(min-width: 60rem) 40vw, 92vw" priority />
-            <ZeroDownloads open={zeroAccess() !== null} />
+            <ZeroDownloads />
           </section>
         </div>
 

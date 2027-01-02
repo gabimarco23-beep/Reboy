@@ -72,7 +72,7 @@ export default async function Home() {
             </div>
             <h2 id="titre-zero">ReBoy Zero</h2>
             <p className="pitch">
-              Tout ReBoy, avec un moteur Switch expérimental sur Android. Ta musique continue pendant les jeux, chaque jeu a son
+              Tout ReBoy, avec un moteur Switch expérimental sur Android et sur PC. Ta musique continue pendant les jeux, chaque jeu a son
               image de fond, et tu choisis la couleur de l'interface.
             </p>
             <Image className="capture" src={captureZero} alt="L'accueil de ReBoy Zero sur téléphone : le jeu choisi remplit le fond de l'écran." sizes="(min-width: 60rem) 40vw, 92vw" priority />
@@ -82,10 +82,11 @@ export default async function Home() {
 
         <section className="switch" aria-labelledby="titre-switch">
           <div className="wrap">
-            <h2 id="titre-switch">La Switch arrive sur ReBoy Zero PC</h2>
+            <h2 id="titre-switch">La Switch est en test sur ReBoy Zero PC</h2>
             <p>
-              Elle marche déjà en test sur Android. La version Windows est en préparation, et la version à télécharger
-              aujourd'hui ne lance pas encore les jeux Switch.
+              La version 0.5.0 contient le moteur Switch, comme sur Android. Importe les clés et le firmware de ta console
+              dans Paramètres, page Switch, puis commence en qualité Équilibré. C'est un premier essai : attends-toi à des
+              bugs.
             </p>
           </div>
         </section>

@@ -98,7 +98,9 @@ pub struct App {
     settings: Settings,
     games: Vec<Game>,
     /// Recherche des jeux en cours, dans son propre fil.
-    scan: Option<Receiver<Vec<Game>>>,
+    scan: Option<Receiver<library::Found>>,
+    /// Ce que la dernière recherche a laissé de côté, et pourquoi.
+    scan_notes: Vec<String>,
     /// Copie d'une carte SD 3DS en cours ; donne le message de fin.
     importing: Option<Receiver<String>>,
     /// Le joueur a demandé la recherche : on lui dit ce qu'elle donne.
@@ -185,6 +187,7 @@ impl App {
         let mut app = App {
             games: vec![],
             scan: None,
+            scan_notes: vec![],
             importing: None,
             announce_scan: false,
             scanned_once: false,
@@ -251,6 +254,10 @@ impl App {
     }
 
     fn play(&mut self, game: &Game) {
+        if let Some(why) = game.missing() {
+            self.error = Some(why);
+            return;
+        }
         let paths = SavePaths::new(&self.root, game, &self.settings.profile);
         if self.shot.is_none() && paths.saved_at().is_none() {
             let names = paths.other_profiles(game, &self.settings.profile);
@@ -370,8 +377,8 @@ impl App {
 
     fn scan_result(&mut self) {
         let Some(found) = &self.scan else { return };
-        let games = match found.try_recv() {
-            Ok(g) => g,
+        let library::Found { games, notes } = match found.try_recv() {
+            Ok(f) => f,
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => {
                 self.scan = None;
@@ -390,7 +397,9 @@ impl App {
             }),
             _ => None,
         };
-        self.toasts.extend(text.map(|t| (t, Instant::now())));
+        let more = if self.announce_scan && !notes.is_empty() { ". Des fichiers n'ont pas pu servir : voir Paramètres > Jeux" } else { "" };
+        self.toasts.extend(text.map(|t| (t + more, Instant::now())));
+        self.scan_notes = notes;
         self.scanned_once = true;
         self.announce_scan = false;
         self.games = games;
@@ -707,7 +716,7 @@ impl App {
     }
 
     fn games_tab(&mut self, ui: &mut Ui) {
-        ui.label("ReBoy range tout seul chaque jeu dans sa console (.gba, .gb, .gbc, .nds, .3ds, .z64, .n64, .v64, .wua, .wux, .wud), même dans les sous-dossiers.");
+        ui.label("ReBoy range tout seul chaque jeu dans sa console (.gba, .gb, .gbc, .nds, .3ds, .z64, .n64, .v64, .wua, .wux, .wud, .iso, .wuhb, title.tmd), même dans les sous-dossiers.");
         ui.label(RichText::new("La liste se met à jour quand tu reviens sur ReBoy. Tu peux aussi glisser un jeu ou un dossier dans la fenêtre.").small().color(MUTED));
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
@@ -737,6 +746,9 @@ impl App {
             w::row(ui, p.name(), |ui| ui.label(if n > 1 { format!("{n} jeux") } else { format!("{n} jeu") }));
         }
         ui.add_space(8.0);
+        for note in &self.scan_notes {
+            ui.label(RichText::new(note).small().color(MUTED));
+        }
         let mut remove = None;
         for (i, f) in self.settings.folders.iter().chain(&self.settings.files).enumerate() {
             ui.horizontal(|ui| {
@@ -800,7 +812,7 @@ impl App {
         changed
     }
 
-    /// Les images disque (.wud, .wux) sont chiffrées : leurs clés viennent de la console du joueur.
+    /// Les images disque (.wud, .wux, .iso) sont chiffrées : leurs clés viennent de la console du joueur.
     fn wii_u_keys(&mut self, ui: &mut Ui) {
         let keys = self.root.join("system/wiiu/Cemu/keys.txt");
         w::row(ui, "Clés des disques", |ui| {
@@ -814,7 +826,7 @@ impl App {
                 }
             }
         });
-        ui.label(RichText::new("Pour les jeux .wud et .wux seulement. ReBoy n'en fournit pas : elles se lisent sur ta propre Wii U.").small().color(MUTED));
+        ui.label(RichText::new("Pour les jeux .wud, .wux et .iso seulement. ReBoy n'en fournit pas : elles se lisent sur ta propre Wii U.").small().color(MUTED));
         ui.add_space(8.0);
     }
 
@@ -1047,7 +1059,13 @@ impl App {
             // Cemu ne dit pas pourquoi : seul son journal le sait
             self.failed.store(true, Ordering::Relaxed);
             let log = self.root.join("system/wiiu/Cemu/log.txt");
-            self.error = Some(format!("Cemu n'a pas pu lancer ce jeu. Le fichier est peut-être abîmé ou incomplet, ou sa clé manque.\n\nDétails : {}", log.display()));
+            let disc = lock(&self.stage).session.as_ref().is_some_and(|s| s.game.is_wii_u_image());
+            let why = if disc {
+                "Les images .wud, .wux et .iso sont chiffrées : importe ton fichier keys.txt dans Paramètres > Wii U, ou mets la clé à côté du jeu, sous le même nom avec l'extension .key. Si c'est déjà fait, le fichier est peut-être abîmé."
+            } else {
+                "Le fichier est peut-être abîmé ou incomplet."
+            };
+            self.error = Some(format!("Cemu n'a pas pu lancer ce jeu. {why}\n\nDétails : {}", log.display()));
             self.quit_game();
         } else if libretro::ended() && !fatal {
             // « Quitter » choisi dans le jeu

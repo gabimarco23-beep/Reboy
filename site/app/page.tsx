@@ -84,7 +84,7 @@ export default async function Home() {
           <div className="wrap">
             <h2 id="titre-switch">La Switch est en test sur ReBoy Zero PC</h2>
             <p>
-              La version 0.5.0 contient le moteur Switch, comme sur Android. Importe les clés et le firmware de ta console
+              Cette version contient le moteur Switch, comme sur Android. Importe les clés et le firmware de ta console
               dans Paramètres, page Switch, puis commence en qualité Équilibré. C'est un premier essai : attends-toi à des
               bugs.
             </p>

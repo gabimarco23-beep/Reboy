@@ -5,7 +5,7 @@ import { PART, ZERO, type ZeroFile } from "@/lib/zero";
 
 const CONSOLES = {
   android: { label: "Télécharger pour Android", consoles: "Switch en test, GBC, GBA, DS, 3DS, N64 et RPG Maker", needs: "Android 10 ou plus récent, puce Snapdragon conseillée pour la Switch" },
-  windows: { label: "Télécharger pour Windows", consoles: "GBC, GBA, DS, 3DS, N64, Wii U et RPG Maker", needs: "Windows 64 bits" },
+  windows: { label: "Télécharger pour Windows", consoles: "Switch en test, GBC, GBA, DS, 3DS, N64, Wii U et RPG Maker", needs: "Windows 64 bits, PC de jeu conseillé pour la Switch" },
 };
 
 async function getPart(file: ZeroFile, part: number) {

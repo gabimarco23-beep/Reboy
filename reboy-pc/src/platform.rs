@@ -13,7 +13,7 @@ pub enum Platform {
     N3ds,
     /// Fan games RPG Maker XP, VX et VX Ace. Un « jeu » est un dossier avec son `Game.ini`.
     Rpgm,
-    /// Wii U : image disque, archive `.wua` ou dossier de jeu avec son `code/*.rpx`.
+    /// Wii U : image disque, archive `.wua`, dossier de jeu avec son `code/*.rpx`, ou `title.tmd` et ses `.app`.
     WiiU,
     N64,
 }
@@ -181,7 +181,7 @@ impl Platform {
             // « app » (Android) n'y est pas : ce serait chaque élément d'un dossier « sdmc »
             Platform::N3ds => &["3ds", "cci", "cxi", "3dsx", "z3ds", "z3dsx", "zcci", "zcxi"],
             Platform::Rpgm => &[], // reconnus par leur dossier, voir library.rs
-            Platform::WiiU => &["wua", "wux", "wud", "rpx"],
+            Platform::WiiU => &["wua", "wux", "wud", "iso", "rpx", "wuhb", "tmd"],
             Platform::N64 => &["z64", "n64", "v64"],
         }
     }

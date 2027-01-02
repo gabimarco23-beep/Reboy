@@ -371,13 +371,18 @@ impl App {
         p.add(Shape::closed_line(w::cartridge_outline(card, 22.0, 12.0), Stroke::new(2.0, WHITE.gamma_multiply(pulse))));
         p.text(card.center(), Align2::CENTER_CENTER, "+", FontId::proportional(64.0), WHITE);
         let text = if self.scan.is_some() {
-            "Recherche des jeux…"
+            "Recherche des jeux…".to_string()
         } else if self.settings.folders.is_empty() {
-            "Choisis le dossier où sont tes jeux. GBA, GBC, NDS, 3DS, N64, RPG Maker et Wii U peuvent être mélangés."
+            "Choisis le dossier où sont tes jeux. GBA, GBC, NDS, 3DS, N64, RPG Maker et Wii U peuvent être mélangés.".to_string()
         } else {
-            "Aucun jeu trouvé dans les dossiers choisis. Ajoute un autre dossier."
+            let mut lines = vec!["Aucun jeu trouvé dans les dossiers choisis. Ajoute un autre dossier.".to_string()];
+            lines.extend(self.scan_notes.iter().cloned());
+            lines.join("\n")
         };
-        p.text(card.center_bottom() + vec2(0.0, 26.0), Align2::CENTER_CENTER, text, FontId::proportional(15.0), MUTED);
+        let mut job = egui::text::LayoutJob::simple(text, FontId::proportional(15.0), MUTED, (rect.width() - 48.0).max(200.0));
+        job.halign = Align::Center;
+        let g = p.layout_job(job);
+        p.galley(card.center_bottom() + vec2(0.0, 18.0), g, MUTED);
         if r.clicked() {
             self.pick_folder();
         }
